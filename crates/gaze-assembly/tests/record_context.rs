@@ -506,6 +506,15 @@ fn record_spellings_closer_to_the_declared_value_are_never_less_protected() {
             false,
         ),
         (WORD_NAME, "Summer Lindqvist called", "Summer", true),
+        (WORD_NAME, "summer Lindqvist called", "summer", true),
+        (WORD_NAME, "Summer LINDQVIST called", "Summer", true),
+        (WORD_NAME, "Summer LINDQVISTIAN called", "Summer", false),
+        (
+            r#"{"record":{"first_name":"Summer","last_name":"GROSS"}}"#,
+            "İ Groß summer called",
+            "summer",
+            true,
+        ),
         // Full names: case and whitespace spellings, never reordered names.
         (FULL, "Maren Okafor called", "Maren Okafor", true),
         (FULL, "MAREN OKAFOR called", "MAREN OKAFOR", true),
