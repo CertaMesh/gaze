@@ -6,6 +6,8 @@ use regex::Regex;
 
 use crate::{RecognizerError, Result};
 
+mod chat_alias;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum NormalizerKind {
@@ -551,6 +553,7 @@ impl RegexDetector {
         source_regex: Option<&Regex>,
     ) -> Vec<LabelledValueScan> {
         let view = source_regex.and_then(|_| crate::source_regex::View::new(input, source_spans));
+        let alias_strings = std::cell::OnceCell::new();
         let mut search_at = Some(0);
         let matches = std::iter::from_fn(|| {
             while let Some(at) = search_at {
@@ -610,9 +613,11 @@ impl RegexDetector {
                         .next()
                         .map(|ch| full.start + ch.len_utf8())
                 };
-                if let Some(mut span) =
-                    span.filter(|scan| self.boundary_accepts(input, &scan.span, source_spans))
-                {
+                if let Some(mut span) = span.filter(|scan| {
+                    self.boundary_accepts(input, &scan.span, source_spans)
+                        && (self.source != "username.chat_mention"
+                            || chat_alias::accepts(input, &full, &scan.span, &alias_strings))
+                }) {
                     // The guard judges only the regex evidence, never groups found later by the
                     // scanner. A rejected capture still reaches the audit veto path.
                     span.rejected = self.reject_match_regex.as_ref().is_some_and(|guard| {

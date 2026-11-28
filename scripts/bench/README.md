@@ -800,9 +800,12 @@ generator v8, which defines the `core` capture profile policy. The per-profile
 capture loop lives in `scripts/ci/known_record_normalization_capture.py`,
 which the specification does not cover; each K `capture.json` pins it in
 `arm.harness`.
-The [current specification](../../docs/reference/benchmarks/specifications/5638391fdd8bf08259170326679fe5132afa495bcf773274153bbd0b24bf2792.json)
+The [credential specification](../../docs/reference/benchmarks/specifications/5638391fdd8bf08259170326679fe5132afa495bcf773274153bbd0b24bf2792.json)
 adds generator v34's credential-form and agent-text cells and the prose
 credential recognizers to the validation vocabulary.
+The [current specification](../../docs/reference/benchmarks/specifications/294378774c0ca0958c14f07b2d8067330b7cf97ed5117eb40a64bc7e5e4e7887.json)
+adds generator v35's chat mentions, serialized aliases and bare repeats, and
+adds `username.chat_mention` to the validation vocabulary.
 Previous manifests retain their original identities.
 Preserve old manifests when the specification changes. Binary, policy, models, host,
 and measured Git revision remain subject provenance. Changing those subject

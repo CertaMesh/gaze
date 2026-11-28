@@ -30,8 +30,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # generator_version and these hashes together: a silent corpus change would
 # make base and candidate scorecards measure different documents.
 PINNED_CORPUS_SHA256 = {
-    "dev": "f42d69d58bff2ec5912407a95e3a811f7c2ed2b7bb9983b025992eb1a6a5abf8",
-    "test": "d6adae47fce905c26d5b386cce83ea7c264e8c4f566ac7813b24de901a36c37a",
+    "dev": "0a71a065890b2d01d6e16ddf9c2c51253cf97fb43fce4bea298725ccd4f3d8ef",
+    "test": "c55bff0fd2251614ca04611cc8397d881cf49af3c7b7776239dc789896a0a21f",
 }
 # v9: everything before the URL cells.
 V9_CORPUS_SHA256 = {
@@ -321,7 +321,11 @@ class GeneratorTests(unittest.TestCase):
                 continue
             encoded = bytearray(record.text.encode("utf-8"))
             for gold in record.gold:
-                encoded[gold.start : gold.end] = b" " * (gold.end - gold.start)
+                start = gold.start
+                if gold.label == "USERNAME":
+                    # Chat mention markup (`<@` or `<@!`) directly before the user ID is not an email.
+                    start -= 3 if encoded[start - 3 : start] == b"<@!" else 2
+                encoded[start : gold.end] = b" " * (gold.end - start)
             rest = encoded.decode("utf-8", errors="replace")
             self.assertNotIn("@", rest, record.uid)
             for name in agentic.GIVEN_NAMES["test"] + agentic.SURNAMES["test"]:
