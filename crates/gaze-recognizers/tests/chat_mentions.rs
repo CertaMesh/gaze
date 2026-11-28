@@ -68,7 +68,7 @@ fn a_user_mention_protects_the_whole_value_inside_its_markup() {
 #[test]
 fn a_serialized_display_name_stays_inside_its_mention() {
     let value = format!("U02QX7LMNP|{}", "x\"".repeat(40));
-    let mut message = format!("<@{value}>");
+    let mut message = format!("[review] cc <@{value}>");
     for _ in 0..3 {
         let raw = serde_json::to_string(&message).unwrap();
         let (_, after_open) = raw.split_once("<@").unwrap();
@@ -86,6 +86,7 @@ fn an_unclosed_or_overlong_alias_does_not_consume_json_fields() {
         "c": format!("<@W02QX7LMNP|{}>", "\\".repeat(81)),
     })
     .to_string();
+    raw = format!("tool result: {raw}");
     for _ in 0..3 {
         let (clean, spans) = clean_and_usernames(&raw);
         assert!(spans.is_empty());

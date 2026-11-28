@@ -19,12 +19,33 @@ fn strings(text: &str, depth: usize) -> Strings {
     if !text.contains("<@") || depth > 8 {
         return out;
     }
-    if !text.trim_start().starts_with(['{', '[', '"']) {
-        out.push((0..text.len(), depth));
+    let trimmed = text.trim();
+    if trimmed.starts_with('"') && serde_json::from_str::<String>(trimmed).is_ok() {
+        string_leaves(text, 0..text.len(), depth, &mut out);
         return out;
     }
-    let mut cursor = 0;
-    while let Some(next) = text[cursor..].find('"') {
+    let mut plain = 0;
+    let mut at = 0;
+    while let Some(next) = text[at..].find(['{', '[']) {
+        let start = at + next;
+        let mut doc =
+            serde_json::Deserializer::from_str(&text[start..]).into_iter::<serde_json::Value>();
+        if !matches!(doc.next(), Some(Ok(_))) {
+            at = start + 1;
+            continue;
+        }
+        at = start + doc.byte_offset();
+        out.push((plain..start, depth));
+        string_leaves(text, start..at, depth, &mut out);
+        plain = at;
+    }
+    out.push((plain..text.len(), depth));
+    out
+}
+
+fn string_leaves(text: &str, carrier: Range<usize>, depth: usize, out: &mut Strings) {
+    let mut cursor = carrier.start;
+    while let Some(next) = text[cursor..carrier.end].find('"') {
         let quote = cursor + next;
         let mut token = serde_json::Deserializer::from_str(&text[quote..]).into_iter::<String>();
         let Some(Ok(decoded)) = token.next() else {
@@ -48,7 +69,6 @@ fn strings(text: &str, depth: usize) -> Strings {
             out.push((project(leaf.start)..project(leaf.end), encoding));
         }
     }
-    out
 }
 
 pub(super) fn accepts(input: &str, span: &Range<usize>, cache: &OnceCell<Strings>) -> bool {
