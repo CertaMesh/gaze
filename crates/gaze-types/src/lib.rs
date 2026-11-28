@@ -4925,6 +4925,22 @@ impl Candidate {
     }
 }
 
+/// Source ranges of CR/LF delimited rows containing an interior tab. Leading
+/// and trailing whitespace alone do not turn prose into a tabular record. The
+/// edge flags retain the whole leaf's classification in a clipped window.
+pub fn tabular_rows(text: &str, edges: (bool, bool)) -> impl Iterator<Item = Range<usize>> + '_ {
+    text.split_inclusive(['\n', '\r'])
+        .scan(0, move |start, line| {
+            let range = *start..*start + line.len();
+            *start = range.end;
+            let tabular = line.trim().contains('\t')
+                || (edges.0 && range.start == 0)
+                || (edges.1 && range.end == text.len());
+            Some(tabular.then_some(range))
+        })
+        .flatten()
+}
+
 /// Context supplied to recognizers during detection.
 #[non_exhaustive]
 pub struct DetectContext<'a> {
@@ -4937,6 +4953,9 @@ pub struct DetectContext<'a> {
     /// The caller is scanning a structured document or one of its typed leaves,
     /// rather than free prose. Does not declare any field public or non-sensitive.
     pub structured_carrier: bool,
+    /// The first and last row of this window, respectively, are known to be
+    /// tabular from the complete leaf (an owned token can hide the tab).
+    pub tabular_edges: (bool, bool),
     /// Whether a recognizer degraded due to unavailable optional capability.
     pub degraded: Cell<bool>,
     /// For each byte of the detection input, the byte range of the caller's source text it
@@ -4957,6 +4976,7 @@ impl<'a> DetectContext<'a> {
             dictionaries,
             fields: None,
             structured_carrier: false,
+            tabular_edges: (false, false),
             degraded: Cell::new(false),
             source_spans: None,
             prior_candidates: None,

@@ -130,6 +130,7 @@ fn prose_ids_protect_one_whole_token_and_restore_its_source_bytes() {
         ("FN: ", "6412\u{200b}5072", "."),
         ("The customer ID is ", "nx_6418/z2", "."),
         ("Employee ID: ", "qr-701829", " was entered."),
+        ("Field\tcol2_40718=17\r\n\tMember ID: ", "GX81432", ".\n"),
         ("[handoff] My case ", "Q73", " is open."),
         ("My case number ", "Q73", "."),
         ("My claim ID: ", "X42", "."),
@@ -158,6 +159,34 @@ fn prose_ids_protect_one_whole_token_and_restore_its_source_bytes() {
 }
 
 #[test]
+fn owned_tokens_keep_prose_detection_inside_eligible_rows() {
+    let (pipeline, active) = stock();
+    let dictionaries = DictionaryBundle::default();
+    let context = gaze::ProtectionContext::strict(active.as_slice(), &dictionaries);
+    let session = Session::new(Scope::Ephemeral).unwrap();
+    let mut tx = session.begin_transaction();
+    let token = pipeline
+        .protect_text_transaction(&mut tx, "synthetic@example.invalid", context)
+        .unwrap();
+    let row = format!("Field\t{token} col2_40718=17");
+    let input = format!("{row}\nMember ID: GX81432.");
+    let out = pipeline
+        .protect_text_transaction(&mut tx, &input, context)
+        .unwrap();
+    assert!(
+        out.starts_with(&format!("{row}\nMember ID: <")) && !out.contains("GX81432"),
+        "{out}"
+    );
+    let json = format!(r#"{{"comment":"{token}","name":"ACCT_57293"}}"#);
+    assert_eq!(
+        pipeline
+            .protect_text_transaction(&mut tx, &json, context)
+            .unwrap(),
+        json
+    );
+}
+
+#[test]
 fn carrier_and_artifact_names_are_not_prose_record_ids() {
     let (pipeline, active) = stock();
     for text in [
@@ -172,6 +201,7 @@ fn carrier_and_artifact_names_are_not_prose_record_ids() {
         "Build tag=ACCT_57293.",
         "The build number is `ACCT_57293`.",
         "Draft AX-4111111111111112.",
+        "Member ID: GX81432\tcol2_40718=17",
         r#"{"comment":"＂","name":"ACCT_57293"}"#,
     ] {
         let session = Session::new(Scope::Ephemeral).unwrap();

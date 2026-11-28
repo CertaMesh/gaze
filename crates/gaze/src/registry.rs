@@ -1380,6 +1380,7 @@ impl RecognizerRegistry {
         prior_ctx.source_spans = ctx.source_spans;
         prior_ctx.fields = ctx.fields;
         prior_ctx.structured_carrier = ctx.structured_carrier;
+        prior_ctx.tabular_edges = ctx.tabular_edges;
         prior_ctx.degraded.set(ctx.degraded.get());
         let mut added = Vec::new();
         for recognizer in self.entries.iter().filter(|recognizer| {
@@ -1495,6 +1496,7 @@ impl RecognizerRegistry {
                 locale_ctx.source_spans = ctx.source_spans;
                 locale_ctx.fields = ctx.fields;
                 locale_ctx.structured_carrier = ctx.structured_carrier;
+                locale_ctx.tabular_edges = ctx.tabular_edges;
                 locale_ctx.degraded.set(ctx.degraded.get());
                 let mut class_candidates = Vec::new();
                 for (index, recognizer) in self

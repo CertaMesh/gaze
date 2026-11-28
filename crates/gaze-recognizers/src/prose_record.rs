@@ -249,6 +249,16 @@ impl Recognizer for ProseRecordRecognizer {
         // Effective-action inheritance needs both spans and their original classes.
         matches.sort_unstable_by_key(|r| (r.start, r.end));
         matches.dedup();
+        // An interior tab may separate columns or groups of the same ID. A
+        // prose claim on either side can hide context from later detectors.
+        // Do not infer ownership on that row. Indentation is not a column.
+        if input.contains('\t') || ctx.tabular_edges != (false, false) {
+            let mut rows = gaze_types::tabular_rows(input, ctx.tabular_edges).peekable();
+            matches.retain(|span| {
+                while rows.next_if(|row| row.end <= span.start).is_some() {}
+                rows.peek().is_none_or(|row| span.end <= row.start)
+            });
+        }
         Ok(matches
             .into_iter()
             .map(|span| self.candidate(span))

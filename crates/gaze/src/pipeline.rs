@@ -1299,16 +1299,40 @@ impl Pipeline {
         document_kind: DocumentKind,
         locale_chain: &[crate::LocaleTag],
         dictionaries: &DictionaryBundle,
+        protection_trace: Option<&mut ProtectionTraceCollector<'_>>,
+        field: Option<gaze_types::FieldContext<'_>>,
+    ) -> Result<CleanText> {
+        let context = DetectContext::new(locale_chain, dictionaries);
+        self.redact_text_in_window(
+            target,
+            text,
+            field_name,
+            document_kind,
+            context,
+            protection_trace,
+            field,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn redact_text_in_window(
+        &self,
+        target: &mut ProtectionTarget<'_, '_>,
+        text: &str,
+        field_name: Option<&str>,
+        document_kind: DocumentKind,
+        context: DetectContext<'_>,
         mut protection_trace: Option<&mut ProtectionTraceCollector<'_>>,
         field: Option<gaze_types::FieldContext<'_>>,
     ) -> Result<CleanText> {
+        let locale_chain = context.locale_chain;
         gaze_types::perf_count!("input_bytes", text.len());
         let normalized = normalize(text);
         // Where each captured value sits decides the spelling its token records.
         let json_literals = JsonStringLiterals::scan(text);
         let spans = &normalized.spans;
-        let mut ctx = DetectContext::new(locale_chain, dictionaries).with_source_spans(spans);
-        ctx.structured_carrier =
+        let mut ctx = context.with_source_spans(spans);
+        ctx.structured_carrier |=
             document_kind == DocumentKind::Structured || json_literals.is_document();
         // Field spans arrive in source coordinates; recognizers read the normalized view.
         let projected;
