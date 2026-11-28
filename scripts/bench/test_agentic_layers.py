@@ -30,8 +30,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # generator_version and these hashes together: a silent corpus change would
 # make base and candidate scorecards measure different documents.
 PINNED_CORPUS_SHA256 = {
-    "dev": "7b308b538d0f70699b40a3a5cbdac30e5be81096907a10d4c1ac07b1d83ffcfa",
-    "test": "047f14ef2b7d85418d03a2e1f84fbf1b28c9dca04f7fde1032438ed22b36e3ce",
+    "dev": "f42d69d58bff2ec5912407a95e3a811f7c2ed2b7bb9983b025992eb1a6a5abf8",
+    "test": "d6adae47fce905c26d5b386cce83ea7c264e8c4f566ac7813b24de901a36c37a",
 }
 # v9: everything before the URL cells.
 V9_CORPUS_SHA256 = {
