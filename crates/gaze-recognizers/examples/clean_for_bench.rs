@@ -3147,18 +3147,13 @@ mod legacy_class_debug_tests {
         )
         .with_ambiguity_record(record);
         let row = legacy_class_debug(&format!("{entry:?}"));
-        for expected in [
-            r#"{ source: "rule", recognizer_id: None, recognizer_version_id: None, class: Custom("postal_code"), "#,
-            r#"ambiguity_class: Custom("family:ids"), "#,
-            r#"LosingCandidate { class: Custom("phone"), "#,
-            r#"LosingCandidate { class: Email, "#,
-            r#"member_class: Some(Custom("iban")) "#,
-            r#"field_name: Some("note: , class: Phone, stays")"#,
-        ] {
-            assert!(row.contains(expected), "missing {expected} in {row}");
-        }
-        for current in ["PostalCode", "Ambiguous(", "Some(Iban)"] {
-            assert!(!row.contains(current), "{current} survived in {row}");
-        }
+        let mut historical = entry;
+        historical.class = PiiClass::Custom("postal_code".into());
+        let ambiguity = historical.ambiguity_record.as_mut().unwrap();
+        ambiguity.ambiguity_class = PiiClass::Custom("family:ids".into());
+        ambiguity.losing_candidates[0].class = PiiClass::Custom("phone".into());
+        ambiguity.derived_action.as_mut().unwrap().member_class =
+            Some(PiiClass::Custom("iban".into()));
+        assert_eq!(row, format!("{historical:?}"));
     }
 }
