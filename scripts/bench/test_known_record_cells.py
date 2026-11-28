@@ -254,6 +254,31 @@ class KnownRecordCellTests(unittest.TestCase):
         word = pair_of(self.pairs, "word_name_alone").positive
         self.assertEqual(cells.model_matches(word.text, word.record), [])
 
+    def test_word_veto_rejects_one_benign_byte_even_when_total_leaks_fall(self) -> None:
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as tmp:
+            base, candidate = (Path(tmp) / side for side in ("base", "candidate"))
+            for side in (base, candidate):
+                for profile in cells.CAPTURE_PROFILES:
+                    directory = side if profile == "default" else side / profile
+                    directory.mkdir()
+                    for version in (1, 2):
+                        per_cell = {p.counterweight.cell: {"documents": 1, "utf8_bytes": {"pii": 0, "false_positive": 0}}
+                                    for p in self.pairs}
+                        if (side, profile, version) == (candidate, "core", 2):
+                            lure = pair_of(self.pairs, "case_both", 1).counterweight
+                            per_cell[lure.cell]["utf8_bytes"]["false_positive"] = 1
+                        card = {"arm": {"layer": "K", "profile": profile, "generator": cells.manifest(self.pairs)},
+                                "scoring": {"scored_label_contract": {"version": version}},
+                                "runs": [{"metrics": {"utf8_bytes": {"leaked": 20 if side == base else 0}}, "per_cell": per_cell}]}
+                        (directory / f"scorecard-v{version}.json").write_text(json.dumps(card))
+            self.assertEqual([(r['profile'], r['contract'], r['bucket']) for r in cells.word_veto(base, candidate) if r['veto']],
+                             [("core", 2, "control_case_varied_word_name")])
+            del card["runs"][0]["per_cell"][lure.cell]
+            (candidate / "core" / "scorecard-v2.json").write_text(json.dumps(card))
+            with self.assertRaises(KeyError):
+                cells.word_veto(base, candidate)
+
     def test_corroborated_lure_fails_generation(self) -> None:
         twin = pair_of(self.pairs, "listed_adjacent_peer").counterweight
         surname = twin.record[1].raw

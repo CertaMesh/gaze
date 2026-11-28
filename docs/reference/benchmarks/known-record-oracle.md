@@ -89,6 +89,8 @@ Report the `control_case_varied_word_name` counterweights alongside the v7
 word-name controls; any increase in their false positives vetoes the gate
 within that profile and scored-label contract. No exception offsets it with
 recall elsewhere. The original 122 pairs retain their v8 digest and labels.
+Run `python scripts/bench/known_record_cells.py word-veto --base BASE_K --candidate CANDIDATE_K`
+on the two K capture directories. This checks only the word-name veto, not the full gate.
 
 The K gate compares each profile separately, under every gated scored-label
 contract. The no-regression clauses hold in each profile on its own: leaked

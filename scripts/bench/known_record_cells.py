@@ -1318,10 +1318,47 @@ def prove(args: argparse.Namespace) -> dict[str, object]:
     }
 
 
+def word_veto(base: Path, candidate: Path) -> list[dict[str, object]]:
+    """Compare word-name counterweights only, not the other K gain or integrity gates."""
+    pairs = generate()
+    inventory = manifest(pairs)
+    buckets = (ControlKind.UNCORROBORATED_WORD_NAME, ControlKind.CASE_VARIED_WORD_NAME)
+    rows = []
+    for profile in CAPTURE_PROFILES:
+        for version in (1, 2):
+            totals = []
+            for root in (base, candidate):
+                directory = root if profile == "default" else root / profile
+                card = json.loads((directory / f"scorecard-v{version}.json").read_text())
+                if (card["arm"]["layer"] != LAYER or card["arm"]["profile"] != profile
+                        or card["arm"]["generator"] != inventory
+                        or card["scoring"]["scored_label_contract"]["version"] != version):
+                    raise CellError(f"{directory}: wrong K population, profile or scored-label contract")
+                run, = card["runs"]
+                counts = Counter()
+                for pair in pairs:
+                    twin = pair.counterweight
+                    if twin.bucket in buckets:
+                        cell = run["per_cell"][twin.cell]
+                        value = cell["utf8_bytes"]["false_positive"]
+                        if cell["documents"] != 1 or cell["utf8_bytes"]["pii"] != 0 or type(value) is not int or value < 0:
+                            raise CellError(f"invalid benign cell: {twin.cell}")
+                        counts[twin.bucket] += value
+                totals.append(counts)
+            for bucket in buckets:
+                before, after = (counts[bucket] for counts in totals)
+                rows.append(dict(profile=profile, contract=version, bucket=bucket.value,
+                                 base_fp_bytes=before, candidate_fp_bytes=after, veto=after > before))
+    return rows
+
+
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--jsonl", type=Path, help="write the cells as JSON lines")
     sub = parser.add_subparsers(dest="command")
+    veto = sub.add_parser("word-veto", help="check v7/v9 word-name counterweights on both K profiles and contracts")
+    veto.add_argument("--base", required=True, type=Path)
+    veto.add_argument("--candidate", required=True, type=Path)
     proof = sub.add_parser("prove", help="score layer K with no record, default kinds, and probe kinds on")
     proof.add_argument("--repo", type=Path, default=Path.cwd())
     proof.add_argument("--binary", required=True, type=Path, help="a Known-Record build of clean_for_bench")
@@ -1339,6 +1376,10 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
+    if args.command == "word-veto":
+        rows = word_veto(args.base, args.candidate)
+        print(json.dumps(rows, indent=2))
+        return int(any(row["veto"] for row in rows))
     if args.command == "prove":
         report = prove(args)
         args.output.parent.mkdir(parents=True, exist_ok=True)
