@@ -1,15 +1,16 @@
-"""CC0 chat-platform user mentions, generator v33.
+"""CC0 chat-platform user mentions, generator v35.
 
 Slack user IDs, enterprise user IDs and Discord snowflakes are minted per
 partition and name no real account; display names are invented. Layer A carries
 EN/DE chat, tool-result JSON and agent prose with Slack `<@U…>` / `<@W…>`
 mentions (some with the client's `|display.name`) and Discord `<@…>` / `<@!…>`
 mentions; the value inside the mention markup is gold. Layer R repeats each
-mention. Layer D carries the same markup with no person in it: channel, user
+value without markup. Layer D carries the same markup with no person in it: channel, user
 group and broadcast mentions, Discord role, channel, emoji and timestamp
 markup, slash-command markup, workspace IDs, Java type annotations inside generics,
 HTML tags, team `@` handles, decorators and Slack app IDs in angle brackets.
 """
+import json
 
 SURFACE_PREFIX = "chat_mentions_"
 
@@ -99,7 +100,7 @@ TEMPLATES = {
 
 
 def records(api, partition):
-    rng = api.Rng(api.PARTITION_SEEDS[partition], "chat-mentions-v33")
+    rng = api.Rng(api.PARTITION_SEEDS[partition], "chat-mentions-v35")
     templates = TEMPLATES[partition]
     result = []
 
@@ -158,6 +159,14 @@ def records(api, partition):
         return rng.choice(["null", "Long.valueOf(0)", "Void.TYPE.cast(null)"])
 
     for index in range(api.DOCS_PER_FAMILY):
+        # JSON encoders may spell one display letter with six source characters.
+        alias = rng.choice(GIVEN[partition]) + " " + rng.choice(["Ω", "Æ", "É"]) * rng.between(15, 22)
+        source_alias = json.dumps(alias, ensure_ascii=True)[1:-1]
+        value = "U0" + chars(8) + "|" + source_alias
+        emit("A", "slack_json_alias", "slack_json_alias", index, '{"text":"<@{V}>"}',
+             {"V": (value, "USERNAME")}, "en")
+        emit("D", "benign", "channel_json_alias", index, '{"text":"{D}"}',
+             {"D": ("<#C0" + chars(8) + "|" + source_alias + ">", None)}, "en")
         for family, mint in (("slack", slack), ("discord", discord)):
             for language in ("en", "de"):
                 for surface, template in enumerate(templates[f"{family}_{language}"]):
@@ -167,8 +176,7 @@ def records(api, partition):
                     filled = template.replace("<@{V}>", "<@!{V}>" if value.startswith("!") else "<@{V}>")
                     emit("A", f"{family}_{language}", f"{family}_{surface}", index, filled,
                          {"V": (gold_value, "USERNAME")}, language)
-                    repeat = "\nAgain: " if language == "en" else "\nNochmal: "
-                    repeat += "<@!{V}>" if value.startswith("!") else "<@{V}>"
+                    repeat = "\nAgain: {V}" if language == "en" else "\nNochmal: {V}"
                     emit("R", f"{family}_{language}", f"{family}_repeat_{surface}", index,
                          filled + repeat, {"V": (gold_value, "USERNAME")}, language)
         for surface, (template, kind) in enumerate(templates["benign"]):

@@ -42,6 +42,7 @@ const CASES: &[(&str, &str, &str)] = &[
         "4111 1111 1111 1111",
     ),
     ("ip_address", "Router IP 10.1.2.3", "10.1.2.3"),
+    ("username", "Thanks <@U07RW7V7TU>, merged", "U07RW7V7TU"),
     (
         "eth_address",
         "Wallet 0x52908400098527886E0F7030069857D2E4169EE7",

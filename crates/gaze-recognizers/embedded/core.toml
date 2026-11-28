@@ -777,7 +777,7 @@ locale_basis = "document"
 
 [recognizers.match]
 kind = "regex"
-pattern = '''<@(?:!?(\d{17,20})|([UW][A-Z0-9][A-Z0-9_]{5,30}(?:\|[^<>|\r\n]{1,80})?))>'''
+pattern = '''<@(?:!?(\d{17,20})|([UW][A-Z0-9][A-Z0-9_]{5,30}(?:\|(?:[^<>|\r\n]|\\+(?:["\\/bfnrt]|u[[:xdigit:]]{4}|u[dD][89aAbB][[:xdigit:]]{2}\\+u[dD][c-fC-F][[:xdigit:]]{2})){1,80})?))>'''
 capture_groups = [1, 2]
 
 [recognizers.scoring]

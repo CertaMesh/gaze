@@ -61,6 +61,19 @@ fn a_user_mention_protects_the_whole_value_inside_its_markup() {
 }
 
 #[test]
+fn a_serialized_display_name_stays_inside_its_mention() {
+    let value = format!("U02QX7LMNP|{}", "x\"".repeat(40));
+    let mut message = format!("<@{value}>");
+    for _ in 0..3 {
+        let raw = serde_json::to_string(&message).unwrap();
+        let (_, after_open) = raw.split_once("<@").unwrap();
+        let (source_value, _) = after_open.split_once('>').unwrap();
+        assert_eq!(usernames(&raw), [source_value]);
+        message = raw;
+    }
+}
+
+#[test]
 fn mention_markup_without_a_person_stays_raw() {
     for raw in [
         "Alerts go to <#C0WBJXRVX0|general> now.",

@@ -36,7 +36,7 @@ Manifest correlation distinguishes `Uncovered`, `PartialBleed`, and
 `SafetyNet` has no replacement-text return value or mutable manifest access.
 The core's `SafetyNetPolicy` decides whether to observe (`Strict`, `Tolerant`),
 replace spans (`Redact`), or tokenize and scan again (`Resolve`). Policy-less
-entry points use `SafetyNetPolicy::default()`: `Resolve` + `Redact`.
+entry points use `SafetyNetPolicy::default()`: `Resolve` + `Refuse`.
 
 `Pipeline::clean_with_safety_net_detect_context` cleans, records token spans,
 checks the successful output with registered nets, and returns
@@ -361,8 +361,12 @@ span's class, not its label and threshold, and the CLI refuses the combination.
 
 ### Runtime
 
-ONNX Runtime on CPU with deterministic compute, one inter-op thread and one
-intra-op thread by default (`--nym-intra-threads`, `GAZE_NYM_INTRA_THREADS`).
+ONNX Runtime on CPU with deterministic compute, one inter-op thread and four
+intra-op threads by default (`--nym-intra-threads` on the CLI, `GAZE_NYM_INTRA_THREADS`
+for the library's `NymConfig::from_env`).
+Piece scores are bit-identical across thread counts; the
+[thread-count proof](../../reference/benchmarks/gates/nym-intra-threads/README.md)
+records the evidence.
 The model weights are embedding-int8 with fp16 body weights and fp32 compute,
 so there is no int8-kernel speedup.
 

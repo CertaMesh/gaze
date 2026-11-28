@@ -1,4 +1,4 @@
-"""Keep the v33 chat mention cells independent of detector output."""
+"""Keep the v35 chat mention cells independent of detector output."""
 import hashlib
 import re
 import unittest
@@ -6,9 +6,9 @@ import unittest
 import agentic_layers as api
 import chat_mention_cells as cells
 
-V32_CORPUS_SHA256 = {
-    "dev": "dc6691f6e149a969db2f4a978e26df4940610feb26abbba010bc1f6488315971",
-    "test": "2ec777e6577f7e304f4d6a20a85f34f63bf8d06f1c00c7c77fcb9ac5a0c0744b",
+V34_CORPUS_SHA256 = {
+    "dev": "f42d69d58bff2ec5912407a95e3a811f7c2ed2b7bb9983b025992eb1a6a5abf8",
+    "test": "d6adae47fce905c26d5b386cce83ea7c264e8c4f566ac7813b24de901a36c37a",
 }
 # The platforms' own user-mention syntax: a Slack user ID (U or W, then uppercase letters and
 # digits) with an optional display name, or a Discord snowflake.
@@ -21,7 +21,7 @@ class ChatMentionCellsTests(unittest.TestCase):
             records = cells.records(api, partition)
             self.assertEqual(
                 {layer: sum(r.layer == layer for r in records) for layer in "ADR"},
-                {"A": 90, "D": 140, "R": 90},
+                {"A": 100, "D": 150, "R": 90},
             )
             for record in records:
                 self.assertTrue(record.surface.startswith(cells.SURFACE_PREFIX))
@@ -30,8 +30,11 @@ class ChatMentionCellsTests(unittest.TestCase):
                 for gold in record.gold:
                     self.assertEqual(gold.label, "USERNAME")
                     self.assertEqual(record.text.encode()[gold.start:gold.end].decode(), gold.value)
-                # Gold is exactly the value inside each user mention, never the markup around it.
-                self.assertEqual(USER_MENTION.findall(record.text), [g.value for g in record.gold], record.uid)
+                self.assertEqual(USER_MENTION.findall(record.text), [g.value for g in record.gold[:1]], record.uid)
+                if record.layer == "R":
+                    repeated = record.gold[0].value
+                    self.assertEqual(record.gold[1].value, repeated)
+                    self.assertEqual(record.text.rsplit(": ", 1)[-1], repeated)
 
     def test_both_platforms_and_display_names_are_measured(self):
         values = [g.value for r in cells.records(api, "test") if r.layer == "A" for g in r.gold]
@@ -44,9 +47,9 @@ class ChatMentionCellsTests(unittest.TestCase):
         self.assertFalse({r.text for r in dev} & {r.text for r in test})
         self.assertFalse({g.value for r in dev for g in r.gold} & {g.value for r in test for g in r.gold})
 
-    def test_generator_v32_rebuilds_byte_for_byte(self):
-        for partition, expected in V32_CORPUS_SHA256.items():
-            rows = api.records_as_of(32, api.generate(partition))
+    def test_generator_v34_rebuilds_byte_for_byte(self):
+        for partition, expected in V34_CORPUS_SHA256.items():
+            rows = api.records_as_of(34, api.generate(partition))
             self.assertEqual(hashlib.sha256(api.corpus_bytes(rows)).hexdigest(), expected)
 
 

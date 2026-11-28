@@ -836,6 +836,22 @@ and a metadata-only audit row; address fields and other Nym labels remain
 eligible. The measured Nym rows below identify the source revision of each
 guard version.
 
+Nym's plate digit-run guard v1 refuses a `LICENSE_PLATE` span that is a
+standalone run of more than eight ASCII digits. All-digit plates exist; the
+longest standard scheme we know of, Israel's `123-45-678`, has eight digits.
+Decode takes the argmax over all labels, so such a span reaches the guard only
+when the model already ranked the identifier labels lower than plate. The
+guard costs recall only where a real identifier is mislabelled as a plate and
+no primary recognizer covers it. The refusal is typed
+`nym_license_plate_digit_run_v1` telemetry with a metadata-only audit row.
+Plates with letters or separators, runs of eight digits or fewer, runs cut out
+of a longer token, and other Nym labels on the same digits stay eligible. In a
+counterfactual over the v0.17.0 generator-v30 record, which predates the guard,
+this shape covers no gold bytes in any layer. It covers 27 false-positive
+bytes in layer D: two nine-digit `deviceSerial` values on the BSN benign twin
+`ref_number_9`, which caused that twin's 0 → 18 Nym credit-guard failure, and
+one nine-digit vehicle ID in a government log.
+
 The retained v0.17 candidate ablations use byte-quality measurements, including concurrent runs; they establish no latency or RSS comparison. The GLiNER DOB cost figures below retain their separately pinned historical quiet-host evidence and were not re-measured for that candidate.
 
 The retained v0.17 Nym safety-net ablation **fails both v2 and v1 credit guards**: enabling Nym adds 18 false-positive bytes on the benign BSN counterweight (0 → 18). The fresh v0.16.0 → v0.17.0 release comparison has 18 bytes on both sides for that counterweight, and its numeric gain gates pass. The other five retained v0.17 candidate mechanism ablations pass both contracts. The failed component verdict remains in [`mechanism-arms.json`](mechanism-arms.json).
@@ -2005,7 +2021,11 @@ report exact restores and valid manifests for the common population.
 every exact-restore or valid-manifest count drop fails. This option does not
 change scored-label contracts. Generator v30 keeps the same corpus; the
 versioned semantics live in `scripts/bench/benchmark-protocol.json`, which is
-part of the immutable measuring specification. The [refusal contract v2 specification](specifications/8ac741d84038b62a6e7fe6d89fd47195d44eb66d954ceb9bee4ada41070c0742.json) pins these inputs; the [pipeline-producer specification](specifications/c34bc8b6e52ecf1aabf37041d901742a508a506e68ba0e9789ba00f67b3770e2.json) adds the pipeline producer pin; the [field-labelled record-ID specification](specifications/46e98b98074e3ae9735fbd6b46990ed6f34b39ec01346e56f6d15fac64599ce1.json) adds the field-labelled record-ID rules to the validation vocabulary; the [generator v31 specification](specifications/f40ee93555008dd3c722e80f72112da50f21415a5bdbad7ed0d7973860f32068.json) adds generator v31's prose credential cells; the [JSON structure census specification](specifications/009210b045af6d35139d7f8a5961316d852c136335641ddd5dae6ed55ffc9f10.json) differs from it only by adding the JSON structure census to the measuring closure; the [known-record cell v7 specification](specifications/50cbff0d4b72e27443a0821d24f3e52abfe10f76e1461120e06c84df3460b71f.json) differs from that only in the known-record cell and arm harness digests (cell generator v7); the [generator v32 credential specification](specifications/ba775e34c3e2be867a8ed27ef07739f60dfc09dd85eae61b956fe8aec9fcd939.json) adds the generator v32 credential-form and agent-text cells and the prose credential recognizers to the validation vocabulary; and the [current specification](specifications/4d7bd89ef042f9f620c1a289faefddc0593c2b7539066f506da041aa6a32b54d.json) adds generator v33's chat mention cells and `username.chat_mention` to the validation vocabulary.
+part of the immutable measuring specification. The [refusal contract v2 specification](specifications/8ac741d84038b62a6e7fe6d89fd47195d44eb66d954ceb9bee4ada41070c0742.json) pins these inputs; the [pipeline-producer specification](specifications/c34bc8b6e52ecf1aabf37041d901742a508a506e68ba0e9789ba00f67b3770e2.json) adds the pipeline producer pin; the [field-labelled record-ID specification](specifications/46e98b98074e3ae9735fbd6b46990ed6f34b39ec01346e56f6d15fac64599ce1.json) adds the field-labelled record-ID rules to the validation vocabulary; the [generator v31 specification](specifications/f40ee93555008dd3c722e80f72112da50f21415a5bdbad7ed0d7973860f32068.json) adds generator v31's prose credential cells; the [JSON structure census specification](specifications/009210b045af6d35139d7f8a5961316d852c136335641ddd5dae6ed55ffc9f10.json) differs from it only by adding the JSON structure census to the measuring closure; the [known-record specification](specifications/50cbff0d4b72e27443a0821d24f3e52abfe10f76e1461120e06c84df3460b71f.json) differs from that only in the known-record cell and arm harness digests (cell generator v7); and the [capture-closure specification](specifications/0ab3d4fd1c56b40e6248fd718aa4838327dc551c50351cacb80a1b116855cbf0.json) adds per-layer sub-specifications and the capture closure, which let the gate and the capture cache ignore harness files that cannot reach C, A, D or R.
+The [comma-address specification](specifications/bf210cfc9d84d50a740b0536992466edd593237ab61b548d9207ce03892aa609.json) adds comma-separated address and benign table cells.
+Following that, the [prose record-ID specification](specifications/b75c0525a54b518f896f859c850f5ef075fa7455002529e4cc93e0911e2c1a12.json) adds the complete prose ID cells and their counterweights; the [known-record core profile specification](specifications/6f19bc591b57cc328a818d609eb8e250002cf8627cde2f2d2fcd951f929438bb.json) differs from it only in the `known_record_cells.py` digest (cell generator v8, with the `core` capture profile).
+The [credential specification](specifications/5638391fdd8bf08259170326679fe5132afa495bcf773274153bbd0b24bf2792.json) adds the generator v34 credential-form and agent-text cells and the prose credential recognizers to the validation vocabulary.
+Finally, the [current specification](specifications/294378774c0ca0958c14f07b2d8067330b7cf97ed5117eb40a64bc7e5e4e7887.json) adds Slack and Discord user mentions, bare repeats and channel counterweights in generator v35.
 
 Final protection evidence optionally carries `protection_outcome`, serialized
 from `ProtectionOutcome`. `PossiblySensitive(reason)` protection counts
@@ -2558,15 +2578,37 @@ byte-for-byte; its contract is frozen as
 | --- | ---: | ---: | ---: | ---: |
 | v30 | 19,687 | 8,832 | 12,611 | 41,130 |
 | v31 | 19,917 | 9,032 | 12,801 | 41,750 |
-| v32 | 20,177 | 9,212 | 12,801 | 42,190 |
+| v32 | 19,935 | 9,048 | 12,801 | 41,784 |
+| v33 | 20,735 | 9,653 | 12,801 | 43,189 |
+| v34 | 20,995 | 9,833 | 12,801 | 43,629 |
 
-No release has been measured on generator v31 or v32 yet. The v30 history rows
+No release has been measured on generator v31, v32, v33 or v34 yet. The v30 history rows
 above stay bound to the v30 specification; the backfill runs outside the PR
 critical path.
 
-### Credential forms and agent text (generator v32)
+### Prose record IDs (generator v33)
 
-The same generator module adds `credential_agent_text_` cells: 210 documents
+The [record-ID cells](../../../scripts/bench/prose_record_id_cells.py) add 800 A
+and 605 D documents per partition. Layer A scores the whole identifier, not
+just the first digit run. It covers personal case, claim, member, medical,
+customer and employee records in English and German, including a numeric case
+and `Fall-Nr.` immediately followed by digits. Employee and account keys also
+appear in running text without a field cue. Dev and test use different wording
+and value pools. Layer D reuses the exact uncued keys as public release or
+reference codes and tool selectors. Ten login values per partition are also
+used unchanged as plain release names, backtick-quoted release tags, and build
+tags. Another ten lowercase and ten title-case logins per partition pair a word
+with an underscore and five digits. The exact same spellings name software
+counters in D; only their use as a person's login is gold. Each personal numeric `case` value also
+appears in a benign switch arm and in prose naming a software test case.
+Dotted tool names, public paths and field
+cues with no value carry no gold. Layer R is unchanged. The v32 corpus
+rebuilds byte-for-byte under its [frozen contract](scored-labels-agentic-generator-v32.json).
+No detector or release has been measured as part of this addition.
+
+### Credential forms and agent text (generator v34)
+
+The same generator module adds `credential_agent_text_` cells: 440 documents
 per partition (260 A, 180 D). Layer A holds credential forms the v31 cells do
 not write: quoted spaced passphrases that end in a word, passwords with an
 inner apostrophe or a closed bracket, quoted passwords inside JSON-escaped
@@ -2584,8 +2626,9 @@ regions, job and function identifiers, environment variable names, database
 column names, filesystem paths, CVE identifiers, quoted UI strings and
 hyphenated adjectives. Dev holds the phrasings a
 review of the credential rules reported; test is worded and valued apart from
-them. Generator v31 rebuilds byte-for-byte; its contract is frozen as
-[`scored-labels-agentic-generator-v31.json`](scored-labels-agentic-generator-v31.json).
+them. Generator v33, which adds the prose record-ID cells, rebuilds
+byte-for-byte; its contract is frozen as
+[`scored-labels-agentic-generator-v33.json`](scored-labels-agentic-generator-v33.json).
 
 ### Measured adjacency layer history
 

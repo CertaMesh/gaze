@@ -30,8 +30,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # generator_version and these hashes together: a silent corpus change would
 # make base and candidate scorecards measure different documents.
 PINNED_CORPUS_SHA256 = {
-    "dev": "bc23fcfd779d66cdec63de0ceb79acc3e4d23bee76eab9531a0f2479a3242288",
-    "test": "657440e5929a9bcc64212b1c8657211bac7ea6e1bce516dc2bf9d54af9a27391",
+    "dev": "0a71a065890b2d01d6e16ddf9c2c51253cf97fb43fce4bea298725ccd4f3d8ef",
+    "test": "c55bff0fd2251614ca04611cc8397d881cf49af3c7b7776239dc789896a0a21f",
 }
 # v9: everything before the URL cells.
 V9_CORPUS_SHA256 = {
@@ -148,7 +148,13 @@ class GeneratorTests(unittest.TestCase):
                 )
 
     def test_previous_partition_documents_are_byte_identical(self) -> None:
+        v33_hashes = {
+            "dev": "01f148c88b6f438f66cea88e98ef5d160480b7c2fcb23250473ee16badbc2b6a",
+            "test": "30c18e267516f1203e9592285a83d5a1563c0f7365618024fb101e6840e95ee2",
+        }
         for partition, records in self.corpora.items():
+            v33 = agentic.records_as_of(33, records)
+            self.assertEqual(hashlib.sha256(agentic.corpus_bytes(v33)).hexdigest(), v33_hashes[partition])
             v9 = agentic.records_as_of(9, records)
             self.assertEqual(hashlib.sha256(agentic.corpus_bytes(v9)).hexdigest(), V9_CORPUS_SHA256[partition])
             v8 = agentic.records_as_of(8, records)
@@ -473,7 +479,11 @@ class RepeatSliceTests(unittest.TestCase):
     def test_layer_a_and_d_records_carry_no_decoy_key(self) -> None:
         # Address cells record their benign designators as decoys.
         for record in agentic.generate("test"):
-            if record.layer != agentic.LAYER_REPEATS and not record.surface.startswith(("address_", "tel_", "cue_", "block_", "url_", "gov_", "zipage_", "coverage_", "recordids_", "fullnames_", "structured_")):
+            if record.surface == "inventory_count_csv":
+                (count,) = record.decoys
+                self.assertEqual(record.gold, ())
+                self.assertEqual(count.value, record.text.splitlines()[1].split(",")[1].strip())
+            elif record.layer != agentic.LAYER_REPEATS and not record.surface.startswith(("address_", "tel_", "cue_", "block_", "url_", "gov_", "zipage_", "coverage_", "recordids_", "fullnames_", "structured_")):
                 self.assertNotIn("decoys", record.to_json())
 
 
@@ -3213,3 +3223,17 @@ class RulepackPathDeltaTests(unittest.TestCase):
             self.assertEqual(agentic.gate(cards["base"], cards["candidate"], policy_delta=delta)["verdict"], "not_comparable")
             delta.write_text('[mechanism_delta]\nappend_rulepack_paths=["base-core.toml"]\n')
             self.assertEqual(agentic.gate(cards["base"], cards["candidate"], policy_delta=delta)["verdict"], "not_comparable")
+
+
+def test_gate_refuses_sides_captured_on_different_machines():
+    import copy as _copy
+    base = _scorecard(dict.fromkeys(("C", "A", "D", "R"), 0))
+    machine = {"system": "Linux", "os_build_sha256": "a" * 64, "hardware_sha256": "b" * 64}
+    base.setdefault("runner_provenance", {})["machine"] = machine
+    candidate = _copy.deepcopy(base)
+    assert agentic.compare_layers(base, candidate)["verdict"] != "not_comparable"
+    for other in ({**machine, "hardware_sha256": "c" * 64}, None):
+        candidate["runner_provenance"]["machine"] = other
+        result = agentic.compare_layers(base, candidate)
+        assert result["verdict"] == "not_comparable"
+        assert "capture_machine" in result["differing"]
