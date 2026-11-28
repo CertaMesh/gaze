@@ -4,6 +4,10 @@ use gaze_assembly::CorePipelineConfig;
 
 /// The username spans of `raw` under the default `core` bundle, after a strict restore round trip.
 fn usernames(raw: &str) -> Vec<String> {
+    clean_and_usernames(raw).1
+}
+
+fn clean_and_usernames(raw: &str) -> (String, Vec<String>) {
     let core = CorePipelineConfig::new()
         .with_locale(&[LocaleTag::parse("en-US").unwrap()])
         .build()
@@ -28,11 +32,12 @@ fn usernames(raw: &str) -> Vec<String> {
             .unwrap(),
         raw
     );
-    spans
+    let usernames = spans
         .iter()
         .filter(|span| matches!(&span.class, gaze::PiiClass::Custom(class) if class == "username"))
         .map(|span| raw[span.raw_span.clone()].to_string())
-        .collect()
+        .collect();
+    (clean, usernames)
 }
 
 #[test]
@@ -70,6 +75,22 @@ fn a_serialized_display_name_stays_inside_its_mention() {
         let (source_value, _) = after_open.split_once('>').unwrap();
         assert_eq!(usernames(&raw), [source_value]);
         message = raw;
+    }
+}
+
+#[test]
+fn an_unclosed_or_overlong_alias_does_not_consume_json_fields() {
+    let mut raw = serde_json::json!({
+        "a": "<@U02QX7LMNP|incomplete",
+        "b": "public>",
+        "c": format!("<@W02QX7LMNP|{}>", "\\".repeat(81)),
+    })
+    .to_string();
+    for _ in 0..3 {
+        let (clean, spans) = clean_and_usernames(&raw);
+        assert!(spans.is_empty());
+        assert_eq!(clean, raw);
+        raw = serde_json::to_string(&raw).unwrap();
     }
 }
 
