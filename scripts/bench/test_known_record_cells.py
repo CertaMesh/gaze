@@ -16,8 +16,8 @@ import known_record_cells as cells
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # A generator change must bump GENERATOR_VERSION and this hash together.
-PINNED_CORPUS_SHA256 = "61a56f5ea2c7cf920500aa587c84adb2cb1c4029c6ca7bcc90d7f167f4c78dc1"
-PAIRS = 122
+PINNED_CORPUS_SHA256 = "b6876e99a34c116fe49f81fa460462902d15ca808a49819bc9263bda173b3dc2"
+PAIRS = 138
 
 
 def recorder_kind(text: str, raw: str) -> str:
@@ -96,6 +96,7 @@ class KnownRecordCellTests(unittest.TestCase):
         legacy = [
             p for p in self.pairs
             if not p.positive.variant.startswith("term_")
+            and p.positive.bucket is not cells.ControlKind.CASE_VARIED_WORD_NAME
             and p.positive.variant not in {"unlisted_alone", "word_name_alone", "unlisted_field"}
         ]
         self.assertEqual(len(legacy), 80)
@@ -111,7 +112,7 @@ class KnownRecordCellTests(unittest.TestCase):
 
     def test_v7_pairs_keep_identical_bytes(self) -> None:
         import hashlib
-        v7 = [p for p in self.pairs if p.positive.variant != "unlisted_field"]
+        v7 = [p for p in self.pairs[:122] if p.positive.variant != "unlisted_field"]
         self.assertEqual(len(v7), 120)
         self.assertEqual(
             hashlib.sha256(cells.corpus_bytes(v7)).hexdigest(),
@@ -119,6 +120,9 @@ class KnownRecordCellTests(unittest.TestCase):
         )
 
     def test_generation_is_deterministic_and_pinned(self) -> None:
+        import hashlib
+        self.assertEqual(hashlib.sha256(cells.corpus_bytes(self.pairs[:122])).hexdigest(),
+                         "61a56f5ea2c7cf920500aa587c84adb2cb1c4029c6ca7bcc90d7f167f4c78dc1")
         again = cells.generate()
         self.assertEqual(cells.corpus_bytes(again), cells.corpus_bytes(self.pairs))
         manifest = cells.manifest(self.pairs)
@@ -219,10 +223,23 @@ class KnownRecordCellTests(unittest.TestCase):
                 else:
                     self.assertEqual(hits, [], positive.uid)
 
-    def test_counterweights_never_match_a_record_value(self) -> None:
+    def test_only_mutual_word_counterweights_can_match_record_values(self) -> None:
         for pair in self.pairs:
             twin = pair.counterweight
-            self.assertEqual(cells.model_matches(twin.text, twin.record), [], twin.uid)
+            mutual = twin.bucket is cells.ControlKind.CASE_VARIED_WORD_NAME and twin.record[0].raw == "Will"
+            expected = [(t.slot, t.start, t.end) for t in twin.targets] if mutual else []
+            self.assertEqual(cells.model_matches(twin.text, twin.record), expected, twin.uid)
+            if mutual:
+                self.assertEqual([target_text(twin, t).lower() for t in twin.targets], ["will", "park"])
+                self.assertEqual(twin.to_document().spans, ())
+
+    def test_word_name_case_matrix_is_independent_on_each_surface(self) -> None:
+        for surface in cells.SURFACES:
+            cases = [p.positive for p in self.pairs if p.positive.surface == surface
+                     and p.positive.bucket is cells.ControlKind.CASE_VARIED_WORD_NAME]
+            self.assertEqual(len({c.record for c in cases}), 1)
+            self.assertEqual({tuple(g.value != f.raw for g, f in zip(c.gold, c.record, strict=True)) for c in cases},
+                             {(False, False), (True, False), (False, True), (True, True)})
 
     def test_name_controls_follow_the_common_name_dictionaries(self) -> None:
         for name in (*cells.UNLISTED_NAMES, *cells.FIELD_NAMES, *cells.FIELD_NAME_TWINS.values()):
@@ -245,10 +262,10 @@ class KnownRecordCellTests(unittest.TestCase):
         with self.assertRaisesRegex(cells.CellError, "match is True, expected False"):
             cells._check_cell(corroborated)
 
-    def test_listed_name_needs_corroboration_and_its_capital(self) -> None:
+    def test_listed_name_needs_corroboration_regardless_of_case(self) -> None:
         record = (cells.RecordField("Name", "Mark"), cells.RecordField("Name", "Okafor"))
         self.assertEqual(cells.model_matches("Mark the date.", record), [])
-        self.assertEqual(cells.model_matches("mark Okafor", record), [(1, 5, 11)])
+        self.assertEqual(cells.model_matches("mark Okafor", record), [(0, 0, 4), (1, 5, 11)])
         self.assertEqual(cells.model_matches("Mark Okafor", record), [(0, 0, 4), (1, 5, 11)])
         full = (cells.RecordField("Name", "Mark"), cells.RecordField("Name", "Mark Okafor"))
         self.assertEqual(cells.model_matches("Mark Okafor left. Hi Mark, ok", full), [(0, 21, 25), (1, 0, 11)])

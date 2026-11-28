@@ -514,6 +514,11 @@ capture profile (bundled `core`, no NER or safety net). The capture writes the
 core profile's record and scorecards to `<output>/core`. It has 122 pairs; the
 pinned v8 corpus hash is
 `61a56f5ea2c7cf920500aa587c84adb2cb1c4029c6ca7bcc90d7f167f4c78dc1`.
+Generator version 9 keeps those 122 pairs byte-for-byte and appends 16
+case-varied name/peer positives with no-gold twins. The two words in
+“we will park here” are both eligible record hits, but neither is PII.
+The pinned 138-pair corpus hash is
+`b6876e99a34c116fe49f81fa460462902d15ca808a49819bc9263bda173b3dc2`.
 The model-free tests pin all pre-existing v5 pairs byte for byte, including
 their match kinds and buckets. Keep historical v5 results under their original
 specification; compare each implementation against the same v6 cells.

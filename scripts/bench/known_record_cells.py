@@ -37,7 +37,7 @@ import agentic_layers as agentic
 import gaze_bench_score as score
 from known_record_attribution import normalized_match_text
 
-GENERATOR_VERSION = 8
+GENERATOR_VERSION = 9
 SEED = 2026092901
 LAYER = "K"
 SOURCE_POSITIVE = "known-record-kind-cells"
@@ -120,6 +120,7 @@ class ControlKind(str, Enum):
     # A coined declared name as a whole `contact` field value; a superstring
     # value under the same key stays raw.
     EXACT_UNLISTED_FIELD_NAME = "control_exact_unlisted_field_name"
+    CASE_VARIED_WORD_NAME = "control_case_varied_word_name"
 
 
 Bucket = MatchKind | ControlKind
@@ -133,6 +134,7 @@ CONTROL_MEASURED_KIND = {
     ControlKind.CASE_FOLDED_AFTER_SPACE_FOLDING: "case_folded",
     ControlKind.UNCORROBORATED_WORD_NAME: MatchKind.CORROBORATED_SINGLE.value,
     ControlKind.EXACT_UNLISTED_FIELD_NAME: "exact",
+    ControlKind.CASE_VARIED_WORD_NAME: MatchKind.CORROBORATED_SINGLE.value,
 }
 
 
@@ -510,6 +512,12 @@ CORROBORATED_VARIANTS = (
     "listed_greeting_full_name",
     "listed_greeting_before_full_name",
 )
+CASE_VARIANTS = {
+    "case_declared": (False, False),
+    "case_name_only": (True, False),
+    "case_peer_only": (False, True),
+    "case_both": (True, True),
+}
 
 
 # --------------------------------------------------------------------------
@@ -616,6 +624,40 @@ def _street_variant(language: str, rng: agentic.Rng) -> tuple[Fill, Fill, tuple[
 
 
 def _corroborated_variant(variant: str, index: int, rng: agentic.Rng) -> tuple[Fill, Fill, tuple[RecordField, ...]]:
+    if variant in CASE_VARIANTS:
+        # Keep the record, surface and sentence fixed across the four case arms.
+        given, peer = (("Summer", "Lindqvist"), ("Will", "Park"), ("Dawn", "Groß"), ("Ivy", "Okafor"))[index]
+        change_given, change_peer = CASE_VARIANTS[variant]
+        first, last = given.lower() if change_given else given, peer.upper() if change_peer else peer
+        listed = ("name_single", MatchKind.CORROBORATED_SINGLE.value)
+
+        def positive(b: Builder) -> list[Target]:
+            b.add("The caller was ")
+            left = b.gold_span(first, "FIRSTNAME")
+            b.add(" ")
+            right = b.gold_span(last, "SURNAME")
+            b.add(".")
+            return [_target(left, 0, listed), _target(right, 1, ("name_single", matcher_kind(last, "Name", peer)))]
+
+        def counterweight(b: Builder) -> list[Target]:
+            if given == "Will":
+                # Both declared words occur adjacently without naming anyone.
+                b.add("We " if change_given else "")
+                left = b.add(first)
+                b.add(" ")
+                right = b.add("park")
+                b.add(" here after lunch." if change_given else " fees rise again?")
+                return [_target(left, 0, listed), _target(right, 1, listed)]
+            b.add("The forecast: ")
+            left = b.add(first)
+            if given == "Summer":
+                b.add(f" {last}ian weather patterns are returning.")
+            else:
+                b.add(" light arrives early." if given == "Dawn" else " growth remains steady.")
+            return [_target(left, 0, listed, False)]
+
+        return positive, counterweight, (RecordField("Name", given), RecordField("Name", peer))
+
     surname = SURNAMES[rng.below(len(SURNAMES))]
     if variant == "unlisted_alone":
         given = UNLISTED_NAMES[index % len(UNLISTED_NAMES)]
@@ -746,6 +788,7 @@ VARIANTS: dict[Bucket, tuple[str, ...]] = {
     ),
     ControlKind.UNCORROBORATED_WORD_NAME: ("word_name_alone",),
     ControlKind.EXACT_UNLISTED_FIELD_NAME: ("unlisted_field",),
+    ControlKind.CASE_VARIED_WORD_NAME: tuple(CASE_VARIANTS),
 }
 
 
@@ -758,7 +801,7 @@ def surfaces_for(variant: str) -> tuple[str, ...]:
 
 
 def _english_only(variant: str) -> bool:
-    return variant in CORROBORATED_VARIANTS or variant in {"unlisted_alone", "word_name_alone", "unlisted_field"}
+    return variant in CORROBORATED_VARIANTS or variant in CASE_VARIANTS or variant in {"unlisted_alone", "word_name_alone", "unlisted_field"}
 
 
 def _term_variant(variant: str) -> tuple[Fill, Fill, tuple[RecordField, ...]]:
@@ -933,8 +976,6 @@ def _name_position(text: str, start: int, end: int) -> bool:
 
 def _corroborated(text: str, start: int, end: int, slot: int, record: Sequence[RecordField]) -> bool:
     own = record[slot].raw
-    if text[start] != own[0]:
-        return False
     for other, field in enumerate(record):
         if other == slot or field.class_name != "Name":
             continue
@@ -943,16 +984,12 @@ def _corroborated(text: str, start: int, end: int, slot: int, record: Sequence[R
                 if _name_position(text, start, end):
                     return True
             continue
-        at = text.find(field.raw)
-        while at != -1:
-            peer_end = at + len(field.raw)
-            if _boundary(text, at, peer_end):
-                between = text[peer_end:start] if peer_end <= start else text[end:at] if end <= at else None
-                if between is not None and len(between.encode("utf-8")) <= 16 and all(
-                    ch.isspace() or ch in ",-’'" for ch in between
-                ):
-                    return True
-            at = text.find(field.raw, at + 1)
+        for at, peer_end in _occurrences(text, field.raw, True):
+            between = text[peer_end:start] if peer_end <= start else text[end:at] if end <= at else None
+            if between is not None and len(between.encode("utf-8")) <= 16 and all(
+                ch.isspace() or ch in ",-’'" for ch in between
+            ):
+                return True
     return False
 
 
