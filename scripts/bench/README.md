@@ -794,12 +794,14 @@ The [capture-closure specification](../../docs/reference/benchmarks/specificatio
 adds `capture_closure`, which makes per-layer sub-specifications possible (see below).
 The [comma-address specification](../../docs/reference/benchmarks/specifications/bf210cfc9d84d50a740b0536992466edd593237ab61b548d9207ce03892aa609.json) adds comma-separated address and benign table cells.
 The [prose record-ID specification](../../docs/reference/benchmarks/specifications/b75c0525a54b518f896f859c850f5ef075fa7455002529e4cc93e0911e2c1a12.json) adds generator v33's prose ID cells and pins their rule IDs. Identical values appear as personal logins, release tags and software counters.
-The [current specification](../../docs/reference/benchmarks/specifications/6f19bc591b57cc328a818d609eb8e250002cf8627cde2f2d2fcd951f929438bb.json)
+The [known-record core specification](../../docs/reference/benchmarks/specifications/6f19bc591b57cc328a818d609eb8e250002cf8627cde2f2d2fcd951f929438bb.json)
 differs from it only in the `known_record_cells.py` digest: cell
 generator v8, which defines the `core` capture profile policy. The per-profile
 capture loop lives in `scripts/ci/known_record_normalization_capture.py`,
 which the specification does not cover; each K `capture.json` pins it in
 `arm.harness`.
+The [current specification](../../docs/reference/benchmarks/specifications/53d235d0c137263e02d6131328180d23bbd3b5b054a3d2d98e3fc35428b72e5f.json)
+changes only the identity checker: refused documents without paired clean timings still count toward identity, but not latency.
 Previous manifests retain their original identities.
 Preserve old manifests when the specification changes. Binary, policy, models, host,
 and measured Git revision remain subject provenance. Changing those subject
