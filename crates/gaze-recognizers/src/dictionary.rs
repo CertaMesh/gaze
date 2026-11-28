@@ -241,6 +241,7 @@ impl Recognizer for DictionaryRecognizer {
                 text: folded,
                 starts,
                 ends,
+                case_folded: self.unicode_case_insensitive,
             });
             hits
         } else {
@@ -440,6 +441,7 @@ struct FoldedInput {
     text: String,
     starts: HashMap<usize, usize>,
     ends: HashMap<usize, usize>,
+    case_folded: bool,
 }
 
 fn corroborated_record_name(
@@ -451,21 +453,6 @@ fn corroborated_record_name(
     own_name: &str,
 ) -> bool {
     let normalized_input = folded.map_or(input, |view| view.text.as_str());
-    let matched = &input[start..end];
-    let Some(first) = matched.chars().next() else {
-        return false;
-    };
-    // A single-token dictionary hit must keep the record's capitalization.
-    let Some(own) = ctx
-        .dictionaries
-        .get(own_name)
-        .and_then(|entry| entry.terms().first())
-    else {
-        return false;
-    };
-    if first != own.chars().next().unwrap_or_default() {
-        return false;
-    }
     if ctx.prior_candidates.is_some_and(|prior| {
         prior.iter().any(|candidate| {
             candidate.class == PiiClass::Name
@@ -486,7 +473,7 @@ fn corroborated_record_name(
         .any(|(_, entry)| {
             entry.terms().iter().any(|term| {
                 if term.split_whitespace().count() > 1 {
-                    let folded_own = own.case_fold().collect::<String>();
+                    let folded_own = input[start..end].case_fold().collect::<String>();
                     let contains_own = term
                         .split_whitespace()
                         .any(|piece| piece.case_fold().collect::<String>() == folded_own);
@@ -518,8 +505,24 @@ fn corroborated_record_name(
                             })
                         && name_position(input, start, end);
                 }
-                input.match_indices(term).any(|(peer_start, _)| {
-                    let peer_end = peer_start + term.len();
+                let folded_term;
+                let needle = if folded.is_some_and(|view| view.case_folded) {
+                    folded_term = term.case_fold().collect::<String>();
+                    &folded_term
+                } else {
+                    term
+                };
+                normalized_input.match_indices(needle).any(|(at, hit)| {
+                    let (peer_start, peer_end) = if let Some(view) = folded {
+                        let (Some(&start), Some(&end)) =
+                            (view.starts.get(&at), view.ends.get(&(at + hit.len())))
+                        else {
+                            return false;
+                        };
+                        (start, end)
+                    } else {
+                        (at, at + hit.len())
+                    };
                     if !is_token_boundary_match(input, peer_start, peer_end, ctx.source_spans) {
                         return false;
                     }
@@ -1069,10 +1072,10 @@ mod tests {
         let flagged = DetectContext::new(&[LocaleTag::Global], &bundle)
             .with_prior_candidates(std::slice::from_ref(&person));
         assert_eq!(recognizer.detect("Will called", &flagged).unwrap().len(), 1);
-        assert!(recognizer
-            .detect("will called", &flagged)
-            .unwrap()
-            .is_empty());
+        assert_eq!(
+            recognizer.detect("will called", &flagged).unwrap()[0].span,
+            0..4
+        );
     }
 
     #[test]
@@ -1118,8 +1121,13 @@ mod tests {
         let ctx = DetectContext::new(&[LocaleTag::Global], &bundle).with_source_spans(&spans);
         let recognizer =
             DictionaryRecognizer::new("context/name", PiiClass::Name, &own, true, "counter")
-                .with_record_matching()
-                .with_unicode_case_insensitive();
+                .with_record_matching();
+        let literal_ctx = DetectContext::new(&[LocaleTag::Global], &bundle);
+        let literal_hits = recognizer
+            .detect("Dear May, may  schmidt.", &literal_ctx)
+            .unwrap();
+        assert_eq!(literal_hits[0].span, 5..8);
+        let recognizer = recognizer.with_unicode_case_insensitive();
         let hits = recognizer.detect(input, &ctx).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(&input[hits[0].span.clone()], "May");
