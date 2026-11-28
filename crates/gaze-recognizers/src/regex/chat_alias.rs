@@ -16,7 +16,7 @@ fn decode(mut raw: Cow<'_, str>, depth: usize) -> Option<Cow<'_, str>> {
 // that spell the quotes of an inner object. No source-wide offset array is needed.
 fn strings(text: &str, depth: usize) -> Strings {
     let mut out = Vec::new();
-    let Some(last_mention) = text.rfind("<@") else {
+    let Some(last_delimiter) = text.rfind(['<', '>']) else {
         return out;
     };
     if depth > 8 {
@@ -30,7 +30,7 @@ fn strings(text: &str, depth: usize) -> Strings {
     let mut plain = 0;
     let mut at = 0;
     while let Some(next) = text
-        .get(at..last_mention)
+        .get(at..last_delimiter)
         .and_then(|before| before.find(['{', '[']))
     {
         let start = at + next;
@@ -41,9 +41,10 @@ fn strings(text: &str, depth: usize) -> Strings {
             continue;
         }
         at = start + doc.byte_offset();
-        // A bracketed number inside a display name is part of the name, not
-        // a carrier of the mention. Only an enclosing object/array splits text.
-        if !text[start..at].contains("<@") {
+        // An island between the two delimiters (e.g. `[42]` in a display
+        // name) owns neither endpoint. One holding either endpoint separates
+        // the surrounding prose from its string leaves.
+        if !text[start..at].contains(['<', '>']) {
             continue;
         }
         out.push((plain..start, depth));
@@ -82,7 +83,12 @@ fn string_leaves(text: &str, carrier: Range<usize>, depth: usize, out: &mut Stri
     }
 }
 
-pub(super) fn accepts(input: &str, span: &Range<usize>, cache: &OnceCell<Strings>) -> bool {
+pub(super) fn accepts(
+    input: &str,
+    mention: &Range<usize>,
+    span: &Range<usize>,
+    cache: &OnceCell<Strings>,
+) -> bool {
     let Some((_, alias)) = input[span.clone()].split_once('|') else {
         return true;
     };
@@ -92,8 +98,8 @@ pub(super) fn accepts(input: &str, span: &Range<usize>, cache: &OnceCell<Strings
     let ranges = cache.get_or_init(|| strings(input, 0));
     let index = ranges.partition_point(|(r, _)| r.end <= span.start);
     ranges.get(index).is_some_and(|(r, depth)| {
-        r.start <= span.start
-            && span.end <= r.end
+        r.start <= mention.start
+            && mention.end <= r.end
             && decode(Cow::Borrowed(alias), *depth).is_some_and(|text| {
                 !text.contains(['<', '>', '|', '\r', '\n']) && text.chars().count() <= 80
             })

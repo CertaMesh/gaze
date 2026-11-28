@@ -616,7 +616,7 @@ impl RegexDetector {
                 if let Some(mut span) = span.filter(|scan| {
                     self.boundary_accepts(input, &scan.span, source_spans)
                         && (self.source != "username.chat_mention"
-                            || chat_alias::accepts(input, &scan.span, &alias_strings))
+                            || chat_alias::accepts(input, &full, &scan.span, &alias_strings))
                 }) {
                     // The guard judges only the regex evidence, never groups found later by the
                     // scanner. A rejected capture still reaches the audit veto path.

@@ -81,6 +81,14 @@ fn a_serialized_display_name_stays_inside_its_mention() {
 
 #[test]
 fn an_unclosed_or_overlong_alias_does_not_consume_json_fields() {
+    for input in [
+        r#"cc <@U02QX7LMNP|incomplete {"public":"keep>"}"#,
+        r#"log {"message":"<@U02QX7LMNP|incomplete"} keep>"#,
+    ] {
+        let (clean, spans) = clean_and_usernames(input);
+        assert!(spans.is_empty());
+        assert_eq!(clean, input);
+    }
     let mut raw = serde_json::json!({
         "a": "<@U02QX7LMNP|incomplete",
         "b": "public>",
