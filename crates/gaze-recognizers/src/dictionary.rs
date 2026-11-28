@@ -274,14 +274,16 @@ impl Recognizer for DictionaryRecognizer {
                         .record_allowed_kinds()
                         .unwrap_or(&self.record_allowed_kinds),
                 ) && (!corroborate_single_name
-                    || corroborated_record_name(
-                        input,
-                        normalized_text.as_ref(),
-                        *start,
-                        *end,
-                        ctx,
-                        &self.dictionary_name,
-                    ))
+                    || normalized_text.as_ref().is_some_and(|view| {
+                        corroborated_record_name(
+                            input,
+                            view,
+                            *start,
+                            *end,
+                            ctx,
+                            &self.dictionary_name,
+                        )
+                    }))
             })
             .filter(|(start, end, _)| emitted_spans.insert((*start, *end)))
             .map(|(start, end, index)| {
@@ -446,13 +448,12 @@ struct FoldedInput {
 
 fn corroborated_record_name(
     input: &str,
-    folded: Option<&FoldedInput>,
+    view: &FoldedInput,
     start: usize,
     end: usize,
     ctx: &DetectContext<'_>,
     own_name: &str,
 ) -> bool {
-    let normalized_input = folded.map_or(input, |view| view.text.as_str());
     if ctx.prior_candidates.is_some_and(|prior| {
         prior.iter().any(|candidate| {
             candidate.class == PiiClass::Name
@@ -472,59 +473,39 @@ fn corroborated_record_name(
         .filter(|(name, _)| *name != own_name && name.starts_with(own_prefix))
         .any(|(_, entry)| {
             entry.terms().iter().any(|term| {
-                if term.split_whitespace().count() > 1 {
-                    let folded_own = input[start..end].case_fold().collect::<String>();
-                    let contains_own = term
-                        .split_whitespace()
-                        .any(|piece| piece.case_fold().collect::<String>() == folded_own);
-                    let folded_term = term.case_fold().collect::<String>();
-                    return contains_own
-                        && normalized_input
-                            .match_indices(&folded_term)
-                            .any(|(span_start, _)| {
-                                let span_end = span_start + folded_term.len();
-                                // Preserve folded lexical rules; translate only the extra
-                                // source-gap evidence through length-changing case folds.
-                                let before_gap = folded
-                                    .and_then(|view| view.starts.get(&span_start))
-                                    .is_some_and(|&at| {
-                                        crate::source_regex::is_gap(ctx.source_spans, at)
-                                    });
-                                let after_gap = folded
-                                    .and_then(|view| view.ends.get(&span_end))
-                                    .is_some_and(|&at| {
-                                        crate::source_regex::is_gap(ctx.source_spans, at)
-                                    });
-                                token_boundaries_allow(
-                                    normalized_input,
-                                    span_start,
-                                    span_end,
-                                    before_gap,
-                                    after_gap,
-                                )
-                            })
-                        && name_position(input, start, end);
-                }
                 let folded_term;
-                let needle = if folded.is_some_and(|view| view.case_folded) {
+                let needle = if view.case_folded {
                     folded_term = term.case_fold().collect::<String>();
                     &folded_term
                 } else {
                     term
                 };
-                normalized_input.match_indices(needle).any(|(at, hit)| {
-                    let (peer_start, peer_end) = if let Some(view) = folded {
-                        let (Some(&start), Some(&end)) =
-                            (view.starts.get(&at), view.ends.get(&(at + hit.len())))
-                        else {
-                            return false;
-                        };
-                        (start, end)
-                    } else {
-                        (at, at + hit.len())
+                let full_name = needle.split_whitespace().count() > 1;
+                if full_name {
+                    let own = &input[start..end];
+                    if !name_position(input, start, end)
+                        || !needle.split_whitespace().any(|piece| {
+                            if view.case_folded {
+                                piece.chars().eq(own.case_fold())
+                            } else {
+                                piece == own
+                            }
+                        })
+                    {
+                        return false;
+                    }
+                }
+                view.text.match_indices(needle).any(|(at, hit)| {
+                    let (Some(&peer_start), Some(&peer_end)) =
+                        (view.starts.get(&at), view.ends.get(&(at + hit.len())))
+                    else {
+                        return false;
                     };
                     if !is_token_boundary_match(input, peer_start, peer_end, ctx.source_spans) {
                         return false;
+                    }
+                    if full_name {
+                        return true;
                     }
                     let between = if peer_end <= start {
                         &input[peer_end..start]
@@ -1124,10 +1105,18 @@ mod tests {
                 .with_record_matching();
         let literal_ctx = DetectContext::new(&[LocaleTag::Global], &bundle);
         let literal_hits = recognizer
-            .detect("Dear May, may  schmidt.", &literal_ctx)
+            .detect("Dear May, May  Schmidt.", &literal_ctx)
             .unwrap();
         assert_eq!(literal_hits[0].span, 5..8);
+        assert!(recognizer
+            .detect("Dear May, may  schmidt.", &literal_ctx)
+            .unwrap()
+            .is_empty());
         let recognizer = recognizer.with_unicode_case_insensitive();
+        assert!(recognizer
+            .detect("Dear May, May Schmidẗ.", &literal_ctx)
+            .unwrap()
+            .is_empty());
         let hits = recognizer.detect(input, &ctx).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(&input[hits[0].span.clone()], "May");
