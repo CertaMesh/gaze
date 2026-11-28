@@ -836,6 +836,22 @@ and a metadata-only audit row; address fields and other Nym labels remain
 eligible. The measured Nym rows below identify the source revision of each
 guard version.
 
+Nym's plate digit-run guard v1 refuses a `LICENSE_PLATE` span that is a
+standalone run of more than eight ASCII digits. All-digit plates exist; the
+longest standard scheme we know of, Israel's `123-45-678`, has eight digits.
+Decode takes the argmax over all labels, so such a span reaches the guard only
+when the model already ranked the identifier labels lower than plate. The
+guard costs recall only where a real identifier is mislabelled as a plate and
+no primary recognizer covers it. The refusal is typed
+`nym_license_plate_digit_run_v1` telemetry with a metadata-only audit row.
+Plates with letters or separators, runs of eight digits or fewer, runs cut out
+of a longer token, and other Nym labels on the same digits stay eligible. In a
+counterfactual over the v0.17.0 generator-v30 record, which predates the guard,
+this shape covers no gold bytes in any layer. It covers 27 false-positive
+bytes in layer D: two nine-digit `deviceSerial` values on the BSN benign twin
+`ref_number_9`, which caused that twin's 0 → 18 Nym credit-guard failure, and
+one nine-digit vehicle ID in a government log.
+
 The retained v0.17 candidate ablations use byte-quality measurements, including concurrent runs; they establish no latency or RSS comparison. The GLiNER DOB cost figures below retain their separately pinned historical quiet-host evidence and were not re-measured for that candidate.
 
 The retained v0.17 Nym safety-net ablation **fails both v2 and v1 credit guards**: enabling Nym adds 18 false-positive bytes on the benign BSN counterweight (0 → 18). The fresh v0.16.0 → v0.17.0 release comparison has 18 bytes on both sides for that counterweight, and its numeric gain gates pass. The other five retained v0.17 candidate mechanism ablations pass both contracts. The failed component verdict remains in [`mechanism-arms.json`](mechanism-arms.json).
@@ -2007,7 +2023,8 @@ change scored-label contracts. Generator v30 keeps the same corpus; the
 versioned semantics live in `scripts/bench/benchmark-protocol.json`, which is
 part of the immutable measuring specification. The [refusal contract v2 specification](specifications/8ac741d84038b62a6e7fe6d89fd47195d44eb66d954ceb9bee4ada41070c0742.json) pins these inputs; the [pipeline-producer specification](specifications/c34bc8b6e52ecf1aabf37041d901742a508a506e68ba0e9789ba00f67b3770e2.json) adds the pipeline producer pin; the [field-labelled record-ID specification](specifications/46e98b98074e3ae9735fbd6b46990ed6f34b39ec01346e56f6d15fac64599ce1.json) adds the field-labelled record-ID rules to the validation vocabulary; the [generator v31 specification](specifications/f40ee93555008dd3c722e80f72112da50f21415a5bdbad7ed0d7973860f32068.json) adds generator v31's prose credential cells; the [JSON structure census specification](specifications/009210b045af6d35139d7f8a5961316d852c136335641ddd5dae6ed55ffc9f10.json) differs from it only by adding the JSON structure census to the measuring closure; the [known-record specification](specifications/50cbff0d4b72e27443a0821d24f3e52abfe10f76e1461120e06c84df3460b71f.json) differs from that only in the known-record cell and arm harness digests (cell generator v7); and the [capture-closure specification](specifications/0ab3d4fd1c56b40e6248fd718aa4838327dc551c50351cacb80a1b116855cbf0.json) adds per-layer sub-specifications and the capture closure, which let the gate and the capture cache ignore harness files that cannot reach C, A, D or R.
 The [comma-address specification](specifications/bf210cfc9d84d50a740b0536992466edd593237ab61b548d9207ce03892aa609.json) adds comma-separated address and benign table cells.
-Following that, the [prose-ID specification](specifications/b75c0525a54b518f896f859c850f5ef075fa7455002529e4cc93e0911e2c1a12.json) adds the complete prose ID cells and their counterweights; the [current specification](specifications/230b403596a01684ae0aecd1233b990242d4531dfd80676111c75da4544e76c6.json) differs from it only in the report-only `report_metrics.py` and `heldout_panels.py` digests, so every sub-specification is unchanged.
+Following that, the [prose record-ID specification](specifications/b75c0525a54b518f896f859c850f5ef075fa7455002529e4cc93e0911e2c1a12.json) adds the complete prose ID cells and their counterweights; the [core-profile specification](specifications/6f19bc591b57cc328a818d609eb8e250002cf8627cde2f2d2fcd951f929438bb.json) differs from it only in the `known_record_cells.py` digest (cell generator v8, with the `core` capture profile).
+In the [current specification](specifications/84c078c16b5fe64ec8cd6f3a2357bdb29bb049302d3dad1737a5a421fd79ee9e.json), the only additions are the report-only `report_metrics.py` and `heldout_panels.py` digests. Neither script changes a capture or layer sub-specification.
 
 Final protection evidence optionally carries `protection_outcome`, serialized
 from `ProtectionOutcome`. `PossiblySensitive(reason)` protection counts

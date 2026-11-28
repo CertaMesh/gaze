@@ -1,5 +1,5 @@
 {
-  "id": "gaze-benchmark-v1:230b403596a01684ae0aecd1233b990242d4531dfd80676111c75da4544e76c6",
+  "id": "gaze-benchmark-v1:6f19bc591b57cc328a818d609eb8e250002cf8627cde2f2d2fcd951f929438bb",
   "schema_version": 1,
   "inputs": {
     "corpus_sha256": "11614c80f6d0fe78feb4c592fc9674efac08d73fe5549ad1bed8dd057b7592d2",
@@ -77,7 +77,6 @@
       "scripts/bench/gold_gap_evidence.py": "ecaa9c4fa94a2fc7ef17b293eb3f603de0d92b34b62792dc7a03f1d040e75a5f",
       "scripts/bench/gold_gap_tiebreak.py": "e5b9071cff9df996d63e9a62840429a745b11296f4074b3fb827d206cb882d4e",
       "scripts/bench/government_id_cells.py": "027584c0ffd28a0fa07b266d7e640e6c15936195cfc0a24c26cfbd261697d6f8",
-      "scripts/bench/heldout_panels.py": "a0d9e223d8e489c1ee634acb5801cd3bebf305394a06b318fa86b76bfe7b9d9a",
       "scripts/bench/iban_trailing_word_enumeration.py": "83ba3d356cd7e4ee129e834b9cae60d97e73d428698cc497191f8ba1dc6081ee",
       "scripts/bench/inference_reuse_proof.py": "cfed22114bfc72f53b84ee92ec2244a6f71ec1ff3f2cf62f56ec5cf561616e59",
       "scripts/bench/invisible_separator_cells.py": "5d0e1d8beff7b01dac1971bd4c01e264ee5f9fc67795eb9e621ba071d4117324",
@@ -87,7 +86,7 @@
       "scripts/bench/jwt_payload_oracle.py": "d2b25a0baf7ef29d90fba7ac30513a703d93f6ee1b375d92006478b0bc906ec2",
       "scripts/bench/known_record_arm.py": "41e2a585eb2eb7707348123dddfeb64ae19638599e848e067d6c064c8718a997",
       "scripts/bench/known_record_attribution.py": "34e6f26aaab7378da4505306badb14cadd8c70932fd4460f0e0182f97d6d720f",
-      "scripts/bench/known_record_cells.py": "fd23bacc4cc0c74fc813bc3eb6ee81e1be9d811938e5107c81d3173137c46c04",
+      "scripts/bench/known_record_cells.py": "6ff3f7332261cb31a4159c77f5eca3273913cdb83303ed470b22fcc1790fc847",
       "scripts/bench/known_record_gain.py": "fe2007f6ed5e3f3a82bb3b1f7f9c3c17821488bcbabef62b0b6fa7557b1b2a6c",
       "scripts/bench/known_record_shipping_gate.py": "d78c3d9d8ce0a0146f56678befd5c722ec86d34cd562a3341e97346dfd6b8a6a",
       "scripts/bench/layer_display.py": "b37c4f763bc5f7eee4340ac0cfd041e4434f279449a31adf5177f30055434df1",
@@ -145,7 +144,6 @@
       "scripts/bench/render_agentic_adjacency_doc.py": "fd1b7e3734087f96cc89244ce6cfccd3c0406927c2be7151d26466192bc9909b",
       "scripts/bench/render_benchmark_doc.py": "a08ace21a122909b601a84ba8d4e912e960d88cade67dc0dab2164e95b587dce",
       "scripts/bench/replay_enumeration_proof.py": "103430afee59a9928a1968c5040aac3c1d4d7a452e86213cd98b41ae1211ab03",
-      "scripts/bench/report_metrics.py": "d6ddad2563f608a812103b1b28ac90d0ae76c9dc83744c19ed954f4f662b2081",
       "scripts/bench/rescore.py": "4d268d104ab2abe816e891f132f1d165054ccd1e14f11499d7a05b07811945cf",
       "scripts/bench/rescore_past_release.py": "8f4c4602d7f0fda5ce36374119e10d534ebbad38a15ff24f218164a98ce8cf42",
       "scripts/bench/rescore_safety_net.py": "cf19c2a4962744cd2eceb73c7e2fedfc7b706137b11463e99e195df0477437aa",
