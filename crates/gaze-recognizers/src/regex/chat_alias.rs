@@ -16,7 +16,10 @@ fn decode(mut raw: Cow<'_, str>, depth: usize) -> Option<Cow<'_, str>> {
 // that spell the quotes of an inner object. No source-wide offset array is needed.
 fn strings(text: &str, depth: usize) -> Strings {
     let mut out = Vec::new();
-    if !text.contains("<@") || depth > 8 {
+    let Some(last_mention) = text.rfind("<@") else {
+        return out;
+    };
+    if depth > 8 {
         return out;
     }
     let trimmed = text.trim();
@@ -26,7 +29,10 @@ fn strings(text: &str, depth: usize) -> Strings {
     }
     let mut plain = 0;
     let mut at = 0;
-    while let Some(next) = text[at..].find(['{', '[']) {
+    while let Some(next) = text
+        .get(at..last_mention)
+        .and_then(|before| before.find(['{', '[']))
+    {
         let start = at + next;
         let mut doc =
             serde_json::Deserializer::from_str(&text[start..]).into_iter::<serde_json::Value>();
@@ -35,6 +41,11 @@ fn strings(text: &str, depth: usize) -> Strings {
             continue;
         }
         at = start + doc.byte_offset();
+        // A bracketed number inside a display name is part of the name, not
+        // a carrier of the mention. Only an enclosing object/array splits text.
+        if !text[start..at].contains("<@") {
+            continue;
+        }
         out.push((plain..start, depth));
         string_leaves(text, start..at, depth, &mut out);
         plain = at;

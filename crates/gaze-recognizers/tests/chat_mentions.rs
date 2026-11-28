@@ -67,8 +67,9 @@ fn a_user_mention_protects_the_whole_value_inside_its_markup() {
 
 #[test]
 fn a_serialized_display_name_stays_inside_its_mention() {
-    let value = format!("U02QX7LMNP|{}", "x\"".repeat(40));
+    let value = format!("U02QX7LMNP|[42]{}", "x\"".repeat(38));
     let mut message = format!("[review] cc <@{value}>");
+    assert_eq!(usernames(&message), [value]);
     for _ in 0..3 {
         let raw = serde_json::to_string(&message).unwrap();
         let (_, after_open) = raw.split_once("<@").unwrap();
