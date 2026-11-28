@@ -148,7 +148,13 @@ class GeneratorTests(unittest.TestCase):
                 )
 
     def test_previous_partition_documents_are_byte_identical(self) -> None:
+        v33_hashes = {
+            "dev": "01f148c88b6f438f66cea88e98ef5d160480b7c2fcb23250473ee16badbc2b6a",
+            "test": "30c18e267516f1203e9592285a83d5a1563c0f7365618024fb101e6840e95ee2",
+        }
         for partition, records in self.corpora.items():
+            v33 = agentic.records_as_of(33, records)
+            self.assertEqual(hashlib.sha256(agentic.corpus_bytes(v33)).hexdigest(), v33_hashes[partition])
             v9 = agentic.records_as_of(9, records)
             self.assertEqual(hashlib.sha256(agentic.corpus_bytes(v9)).hexdigest(), V9_CORPUS_SHA256[partition])
             v8 = agentic.records_as_of(8, records)
