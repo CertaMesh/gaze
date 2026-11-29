@@ -1497,7 +1497,7 @@ def _run(args: argparse.Namespace) -> int:
 
     bypass = ("explicit_no_cache" if args.no_cache else "unbound_skip_build" if args.skip_build
               else "fresh_performance_required" if args.performance_gating else None)
-    if build_receipt["mode"] != "producer-build":
+    if bypass is None and build_receipt["mode"] != "producer-build":
         bypass = "unqualified_subject_build"
     if bypass is None:
         cache_key, bypass = read_key()
