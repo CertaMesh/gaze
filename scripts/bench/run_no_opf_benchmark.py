@@ -1533,10 +1533,12 @@ def _run(args: argparse.Namespace) -> int:
             layer_specs=benchmark_spec.layer_specs(spec),
         )
 
-    bypass = ("explicit_no_cache" if args.no_cache else "unbound_skip_build" if args.skip_build
-              else "fresh_performance_required" if args.performance_gating else None)
-    if build_receipt["mode"] != "producer-build":
-        bypass = "unqualified_subject_build"
+    bypass = ("independent_cross_check" if benchmark_spec.capture_protocol(args)["mode"] == "cross-check"
+              else "live_capture_required" if args.no_unit_reuse or args.measured_repetitions != 1
+              else "fresh_performance_required" if args.performance_gating
+              else "unbound_skip_build" if args.skip_build
+              else "unqualified_subject_build" if build_receipt["mode"] != "producer-build"
+              else "explicit_no_cache" if args.no_cache else None)
     if bypass is None:
         cache_key, bypass = read_key()
     if evidence is not None:
@@ -1578,9 +1580,7 @@ def _run(args: argparse.Namespace) -> int:
     # Per-document reuse needs the same verified inventory; --no-cache reads and
     # writes no unit, except that a shadow looks units up to assemble its copy.
     # Timing captures stay fully live.
-    if (not args.no_unit_reuse and not args.skip_build and not args.performance_gating
-            and args.measured_repetitions == 1 and build_receipt["mode"] == "producer-build"
-            and (cache_key is not None or (args.unit_shadow and bypass == "explicit_no_cache"))):
+    if cache_key is not None or (args.unit_shadow and bypass == "explicit_no_cache"):
         unit_key = cache_key if cache_key is not None else read_key()[0]
         if unit_key is not None:
             units = unit_cache.UnitCache(

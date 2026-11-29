@@ -664,14 +664,20 @@ class PolicyNerSettingsTests(unittest.TestCase):
                 uid="synthetic-cache-1", text="safe synthetic text", language="en",
                 region="US", source_dataset="unit-test", spans=(),
             )
-            cached = (
-                Path(__file__).resolve().parents[2]
-                / "docs/reference/benchmarks/observations-v0.15.1.jsonl.gz"
-            )
-            args = runner.parse_args([
-                "quick", "--dataset", str(dataset), "--output-dir", str(output),
-                "--no-agentic-layers", "--no-download",
-            ])
+            cache = root / "cache"
+            key = {"binary_sha256": score.sha256_file(dataset)}
+            cached = root / "record.gz"
+            runner.records._write_rows(cached, [{
+                "kind": "header", "schema_version": 1, "binary_sha256": key["binary_sha256"],
+                "documents": [], "corpus_sha256": "0" * 64, "scorecard": {
+                    "capture_cache": runner.benchmark_cache.provenance(key),
+                    "runs": [{"config": "synthetic"}], "dataset": {"integrity": {"sha256": "0" * 64}},
+                },
+            }])
+            runner.benchmark_cache.store_layers(cache, key, cached)
+            common = ["quick", "--dataset", str(dataset), "--output-dir", str(output),
+                      "--cache-dir", str(cache), "--no-agentic-layers", "--no-download"]
+            args = runner.parse_args(common)
             stack.enter_context(mock.patch.object(runner.benchmark_spec, "resolve", return_value=spec))
             stack.enter_context(mock.patch.object(
                 runner, "load_scored_label_contract",
@@ -698,10 +704,7 @@ class PolicyNerSettingsTests(unittest.TestCase):
                 return_value=({}, {"integrity": {"sha256": "0" * 64}}),
             ))
             stack.enter_context(mock.patch.object(
-                runner, "observation_cache_key", return_value=({"key": "exact"}, None),
-            ))
-            stack.enter_context(mock.patch.object(
-                runner.benchmark_cache, "restore_layers", return_value="hit",
+                runner, "observation_cache_key", return_value=(key, None),
             ))
             metadata = {"revision": "a" * 40, "dirty": False}
             cached_card = {"cached": True, "benchmark_spec": spec, "gaze": metadata,
@@ -732,6 +735,14 @@ class PolicyNerSettingsTests(unittest.TestCase):
             receipt = rebind.call_args.args[3]["subject_build"]
             rebind.assert_called_once_with(output / "quick" / "observations-v1.jsonl.gz", spec,
                                            receipt["binary_sha256"], {"gaze": metadata, "subject_build": receipt})
+
+            # The same available hit must never satisfy a request for live execution.
+            with mock.patch.object(score, "collect_validator_measurements", side_effect=InterruptedError), \
+                    mock.patch.object(runner.unit_cache, "UnitCache", side_effect=AssertionError("unit cache opened")):
+                for flags in (["--cross-check"], ["--no-unit-reuse"], ["--measured-repetitions", "2"],
+                              ["--performance-gating", "--compare-baseline", str(cached)], ["--no-cache"]):
+                    with self.subTest(flags=flags), self.assertRaises(InterruptedError):
+                        runner.run(runner.parse_args([*common, *flags]))
 
     def test_run_records_absent_ner_and_portable_policy_path(self) -> None:
         class StopAfterProvenance(Exception):
