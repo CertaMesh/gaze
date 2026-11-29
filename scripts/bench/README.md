@@ -861,8 +861,9 @@ generator v8, which defines the `core` capture profile policy. The per-profile
 capture loop lives in `scripts/ci/known_record_normalization_capture.py`,
 which the specification does not cover; each K `capture.json` pins it in
 `arm.harness`.
-The [report-only specification](../../docs/reference/benchmarks/specifications/84c078c16b5fe64ec8cd6f3a2357bdb29bb049302d3dad1737a5a421fd79ee9e.json) adds the `report_metrics.py` and `heldout_panels.py` digests. Neither script changes a capture or layer sub-specification.
-The [current specification](../../docs/reference/benchmarks/specifications/5d13bdf4055ca8c7480abaf3626b713bac86d32fe8104ce83fedcc1c307d0730.json) combines those report digests with the [generator v34 specification](../../docs/reference/benchmarks/specifications/5638391fdd8bf08259170326679fe5132afa495bcf773274153bbd0b24bf2792.json): credential-form and agent-text cells and the prose credential recognizers in the validation vocabulary.
+The [panel specification](../../docs/reference/benchmarks/specifications/84c078c16b5fe64ec8cd6f3a2357bdb29bb049302d3dad1737a5a421fd79ee9e.json) adds the report-only `report_metrics.py` and `heldout_panels.py` digests. Neither script changes a capture or layer sub-specification.
+The [identity-checker specification](../../docs/reference/benchmarks/specifications/6f2f8158ea957b4a6c7c6eec45abd0f0b9a02747e2e9b1afb8e4b6b944aaf2a6.json) changes only the identity checker relative to the panel specification. A missing clean timing excludes the pair from latency, not from identity comparisons.
+The [current specification](../../docs/reference/benchmarks/specifications/4fea3ff07a06a7095a18c995c906cac0a509aa73f9975733da861fd551e54abd.json) applies the same checker update to the [v34 credential and panel specification](../../docs/reference/benchmarks/specifications/5d13bdf4055ca8c7480abaf3626b713bac86d32fe8104ce83fedcc1c307d0730.json). The v34 corpus and capture closure are unchanged.
 Previous manifests retain their original identities.
 Preserve old manifests when the specification changes. Binary, policy, models, host,
 and measured Git revision remain subject provenance. Changing those subject
