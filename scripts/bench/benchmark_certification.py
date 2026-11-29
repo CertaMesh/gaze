@@ -261,8 +261,11 @@ def check(value: dict, *, root: Path, harness: Path, candidate: str,
         builtin = required_mechanisms == (BUILTIN_RULES,)
         if builtin != (BUILTIN_RULES in value) or (builtin and value.get('mechanisms')):
             raise CertificationError('absent_mechanism')
-        if not builtin and (not required_mechanisms or set(value['mechanisms']) != set(required_mechanisms)):
+        if not builtin and (not required_mechanisms or BUILTIN_RULES in required_mechanisms
+                            or set(value['mechanisms']) != set(required_mechanisms)):
             raise CertificationError('absent_mechanism')
+        if builtin and 'policy_delta' in value['gain']:
+            raise CertificationError('builtin_rule_policy_delta')
         gates = check_pair(value['gain'], root=root, harness=harness, spec=spec, candidate=candidate)
         if builtin:
             scope = check_builtin_rules(value, root=root, harness=harness, candidate=candidate)

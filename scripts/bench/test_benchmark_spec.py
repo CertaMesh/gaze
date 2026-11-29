@@ -930,6 +930,25 @@ def test_builtin_rule_change_certifies_on_its_gain_pair_only_within_scope(
                    required_mechanisms=('synthetic',))
 
 
+def test_builtin_rule_gain_refuses_a_policy_delta(tmp_path, evidence):
+    arm = evidence.pop('mechanisms')['synthetic']
+    evidence['gain'].update(candidate=arm['candidate'], policy_delta=arm['policy_delta'])
+    path = 'crates/gaze-recognizers/embedded/core.toml'
+    evidence[cert.BUILTIN_RULES] = {'base': 'b' * 40, 'changed_build_paths': [path],
+                                    'reviewer_confirmation': {'reviewer': 'independent-review', 'pair': 'gain'}}
+    with mock.patch.object(cert.subprocess, 'run', return_value=SimpleNamespace(stdout=path + '\0')):
+        with pytest.raises(cert.CertificationError, match='^builtin_rule_policy_delta$'):
+            cert.check(evidence, root=tmp_path, harness=ROOT, candidate=REVISION,
+                       required_mechanisms=(cert.BUILTIN_RULES,))
+
+
+def test_reserved_builtin_name_cannot_be_an_ordinary_mechanism(tmp_path, evidence):
+    evidence['mechanisms'][cert.BUILTIN_RULES] = evidence['mechanisms']['synthetic']
+    with pytest.raises(cert.CertificationError, match='^absent_mechanism$'):
+        cert.check(evidence, root=tmp_path, harness=ROOT, candidate=REVISION,
+                   required_mechanisms=('synthetic', cert.BUILTIN_RULES))
+
+
 def test_builtin_rule_scope_sees_both_sides_of_a_rename_and_requires_a_base_on_main(tmp_path, evidence):
     repo = tmp_path / 'repo'
     (repo / '.cargo').mkdir(parents=True)

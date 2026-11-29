@@ -238,6 +238,14 @@ contracts. This exception does not apply to ordinary phone or card recognizer ru
    candidate sha, scorecard paths, v2 and v1 leaked bytes per layer, false-positive bytes per layer,
    and refusals. A PR skips the block only by ticking "not a detection change and not a benchmark
    change".
+8. Exception to the gain requirement of rule 3 and to rule 4, for decided fail-closed defaults
+   only. It applies to a default change that does nothing but turn a one-way marker or a shipped
+   residual into a typed refusal, leaves every tokenized manifest identical, and is recorded as a
+   project decision in a tracked document in this repository (cite its path in the PR body). Such
+   a change is gated on identical full-corpus base/candidate scorecards under v2 and v1, refusal
+   counts included, plus targeted tests that drive the changed path through each affected surface.
+   Any other change, including any change to what is detected, tokenized or restored, follows
+   rules 1-7.
 
 Main stays certified. No detection change reaches main without full-corpus-equivalent evidence
 for the exact integrated candidate. Certification requires a full evaluation, a verified
@@ -252,9 +260,10 @@ A change to built-in rule definitions has no policy or rulepack delta to ablate.
 its mechanism pair (mechanism kind `builtin-rules`) when the build inputs that differ between base
 and candidate are only `crates/gaze-recognizers/embedded/*.toml` and `crates/gaze-recognizers/tests/` files, and the base is on `main`. The
 manifest names the base, the changed paths and the independent reviewer who confirmed that scope
-before measurement; the certifier recomputes the diff and refuses any other build change. Every
-other guard still applies: the gain gate under both contracts, provenance, full population and
-no new exposure.
+before measurement. The certifier recomputes the diff, requires identical policies and refuses
+any other build change. The full-population gain gate under both contracts checks aggregate
+bytes; a passing certificate does not establish that no individual document gained exposure.
+Check new exposure separately against the two observation records.
 
 Benchmark specifications have immutable version IDs. Never compare results across specifications.
 Integrity checks remain mandatory. Historical remeasurement is off the PR critical path:
