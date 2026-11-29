@@ -226,11 +226,17 @@ def check_builtin_rules(value: dict, *, root: Path, harness: Path, candidate: st
     if not isinstance(base, str) or not re.fullmatch("[0-9a-f]{40}", base) or claim.get("base") != base:
         raise CertificationError("builtin_rule_base_mismatch")
     try:
-        # The base must be on main, so no unmeasured commit hides between it and main.
-        subprocess.run(["git", "merge-base", "--is-ancestor", base, "refs/remotes/origin/main"],
-                       cwd=harness, check=True, capture_output=True)
+        main = subprocess.run(["git", "rev-parse", "--verify", "refs/remotes/origin/main^{commit}"],
+                              cwd=harness, check=True, capture_output=True, text=True).stdout.strip()
     except (OSError, subprocess.CalledProcessError) as error:
         raise CertificationError("builtin_rule_base_not_on_main") from error
+    if base != main:
+        raise CertificationError("builtin_rule_base_not_on_main")
+    try:
+        subprocess.run(["git", "merge-base", "--is-ancestor", base, candidate],
+                       cwd=harness, check=True, capture_output=True)
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise CertificationError("builtin_rule_candidate_not_integrated") from error
     try:
         # --no-renames lists both sides of a move; -z keeps unusual paths whole.
         output = subprocess.run(["git", "diff", "--no-renames", "--name-only", "-z", base, candidate,

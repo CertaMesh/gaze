@@ -258,7 +258,7 @@ off and on. The reviewer confirms the declared pair before anyone measures it; a
 mechanism, such as Nym off/on for a rule-only change, cannot certify the PR.
 A change to built-in rule definitions has no policy or rulepack delta to ablate. Its gain pair is
 its mechanism pair (mechanism kind `builtin-rules`) when the build inputs that differ between base
-and candidate are only `crates/gaze-recognizers/embedded/*.toml` and `crates/gaze-recognizers/tests/` files, and the base is on `main`. The
+and candidate are only `crates/gaze-recognizers/embedded/*.toml` and `crates/gaze-recognizers/tests/` files. Fetch `origin/main` before admission: the measured base must equal its tip and be an ancestor of the candidate. The
 manifest names the base, the changed paths and the independent reviewer who confirmed that scope
 before measurement. The certifier recomputes the diff, requires identical policies and refuses
 any other build change. The full-population gain gate under both contracts checks aggregate

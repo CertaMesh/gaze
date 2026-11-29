@@ -2028,7 +2028,7 @@ In the [panel specification](specifications/84c078c16b5fe64ec8cd6f3a2357bdb29bb0
 Relative to the panel specification, the [identity-checker specification](specifications/6f2f8158ea957b4a6c7c6eec45abd0f0b9a02747e2e9b1afb8e4b6b944aaf2a6.json) changes only the identity checker's handling of missing clean timings. The capture closure and compared fields are unchanged.
 Relative to that specification, the [K v9 specification](specifications/e0a171dc1281049687dd0c12ce9c9cacc76500b9671dfde98ce67da6a10f2dfd.json) changes only `known_record_cells.py` for K v9. C/A/D/R capture inputs and layer IDs are unchanged.
 Relative to K v9, the [Linux reuse specification](specifications/10370312be79e9cac1520f1dd6df77023f18b0e0de45a878d383d703d6930cc0.json) updates Linux cache resolution and cache diagnostics. All four layer IDs change because they bind the capture code; the populations and scoring contracts do not change.
-Relative to Linux reuse, the [current specification](specifications/c4c953ce9a61bd9da7af7df0f480caec37284b91c087478e55c0bb272e1e35b0.json) adds certification for isolated built-in rule changes. Only the certifier digest changes; all four layer IDs bind it.
+Relative to Linux reuse, the [current specification](specifications/f18c03a980243ab1a107d3c772c29c14a03157ce9c224f72028f99b717f91e53.json) adds certification for isolated built-in rule changes measured against the exact main predecessor. Only the certifier digest changes; all four layer IDs bind it.
 
 Final protection evidence optionally carries `protection_outcome`, serialized
 from `ProtectionOutcome`. `PossiblySensitive(reason)` protection counts

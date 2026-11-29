@@ -870,7 +870,7 @@ The [panel specification](../../docs/reference/benchmarks/specifications/84c078c
 The [identity-checker specification](../../docs/reference/benchmarks/specifications/6f2f8158ea957b4a6c7c6eec45abd0f0b9a02747e2e9b1afb8e4b6b944aaf2a6.json) changes only the identity checker relative to the panel specification. A missing clean timing excludes the pair from latency, not from identity comparisons.
 The [K v9 specification](../../docs/reference/benchmarks/specifications/e0a171dc1281049687dd0c12ce9c9cacc76500b9671dfde98ce67da6a10f2dfd.json) changes only `known_record_cells.py` for K v9. C/A/D/R capture inputs and layer IDs are unchanged.
 The [Linux reuse specification](../../docs/reference/benchmarks/specifications/10370312be79e9cac1520f1dd6df77023f18b0e0de45a878d383d703d6930cc0.json) updates Linux cache resolution and cache diagnostics. The changed capture code gives C/A/D/R new layer IDs without changing their populations.
-The [current specification](../../docs/reference/benchmarks/specifications/c4c953ce9a61bd9da7af7df0f480caec37284b91c087478e55c0bb272e1e35b0.json) adds certification for isolated built-in rule changes. Only the certifier digest changes; all four layer IDs bind it.
+The [current specification](../../docs/reference/benchmarks/specifications/f18c03a980243ab1a107d3c772c29c14a03157ce9c224f72028f99b717f91e53.json) adds certification for isolated built-in rule changes measured against the exact main predecessor. Only the certifier digest changes; all four layer IDs bind it.
 Previous manifests retain their original identities.
 Preserve old manifests when the specification changes. Binary, policy, models, host,
 and measured Git revision remain subject provenance. Changing those subject

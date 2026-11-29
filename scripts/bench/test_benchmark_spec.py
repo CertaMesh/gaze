@@ -907,15 +907,14 @@ def test_builtin_rule_change_certifies_on_its_gain_pair_only_within_scope(
     evidence[cert.BUILTIN_RULES] = {'base': 'b' * 40, 'changed_build_paths': sorted(changed),
                                     'reviewer_confirmation': {'reviewer': 'independent-review', 'pair': 'gain'},
                                     **(claim or {})}
-    diff = mock.Mock(return_value=SimpleNamespace(stdout='\0'.join(changed) + '\0'))
+    diff = mock.Mock(side_effect=lambda cmd, **_: SimpleNamespace(
+        stdout='b' * 40 if cmd[1] == 'rev-parse' else '\0'.join(changed) + '\0'))
     with mock.patch.object(cert.subprocess, 'run', diff):
         if code is None:
             result = cert.check(evidence, root=tmp_path, harness=ROOT, candidate=REVISION,
                                 required_mechanisms=(cert.BUILTIN_RULES,))
             assert result['verdict'] == 'pass'
             assert result['mechanisms'][cert.BUILTIN_RULES]['scope']['changed_build_paths'] == sorted(changed)
-            assert diff.call_args_list[0].args[0][:3] == ['git', 'merge-base', '--is-ancestor']
-            assert diff.call_args.args[0][5:7] == ['b' * 40, REVISION]
         else:
             with pytest.raises(cert.CertificationError, match=f'^{code}$'):
                 cert.check(evidence, root=tmp_path, harness=ROOT, candidate=REVISION,
@@ -986,3 +985,22 @@ def test_builtin_rule_scope_sees_both_sides_of_a_rename_and_requires_a_base_on_m
     off_main = git('commit-tree', '-m', 'off main', git('rev-parse', 'HEAD^{tree}'))
     with pytest.raises(cert.CertificationError, match='^builtin_rule_base_not_on_main$'):
         cert.check_builtin_rules(claim(off_main, []), root=tmp_path, harness=repo, candidate=candidate)
+
+    # An earlier landing in the very same rule file is invisible to a path allowlist.
+    rule = 'crates/gaze-recognizers/embedded/core.toml'
+    (repo / rule).write_text('# already landed\n')
+    git('commit', '-qam', 'land rule improvement')
+    main = git('rev-parse', 'HEAD')
+    git('update-ref', 'refs/remotes/origin/main', main)
+    (repo / rule).write_text('# already landed\n# comment only\n')
+    git('commit', '-qam', 'edit same rule file')
+    tip = git('rev-parse', 'HEAD')
+    def verify(revision, head):
+        return cert.check_builtin_rules(claim(revision, [rule]), root=tmp_path, harness=repo, candidate=head)
+    assert verify(main, tip)['base'] == main
+    with pytest.raises(cert.CertificationError, match='^builtin_rule_base_not_on_main$'):
+        verify(candidate, tip)
+    # Identical candidate tree and allowlisted diff, but not descended from current main.
+    sibling = git('commit-tree', '-m', 'diverged', '-p', candidate, git('rev-parse', 'HEAD^{tree}'))
+    with pytest.raises(cert.CertificationError, match='^builtin_rule_candidate_not_integrated$'):
+        verify(main, sibling)
