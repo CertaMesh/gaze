@@ -8,7 +8,7 @@ import subprocess
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[2]
-FULL_JOBS = {'msrv', 'test-support', 'workspace-shards', 'test-coverage',
+FULL_JOBS = {'msrv', 'semver', 'test-support', 'workspace-shards', 'test-coverage',
              'benchmark-model-free', 'xtask-feature-gates', 'workspace-default', 'dylint'}
 ALL_JOBS = FULL_JOBS | {'plan', 'fast', 'test', 'xtask-gates'}
 EVENTS = {'pull_request', 'merge_group', 'push', 'workflow_dispatch'}
@@ -113,7 +113,8 @@ def required_jobs(plan, context):
     if plan['integration']:
         return FULL_JOBS | {'test', 'xtask-gates'}
     jobs = {'fast', 'test', 'xtask-gates'}
-    for flag, job in [('msrv', 'msrv'), ('bench', 'benchmark-model-free'), ('dylint', 'dylint')]:
+    for flag, job in [('msrv', 'msrv'), ('msrv', 'semver'), ('bench', 'benchmark-model-free'),
+                      ('dylint', 'dylint')]:
         if plan[flag]:
             jobs.add(job)
     return jobs

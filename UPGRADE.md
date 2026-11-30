@@ -12,7 +12,9 @@ Releases run newest first. Read “Action required” entries in full;
 
 Before 1.0, [minor versions may break APIs][semver-pre1]. Breaking changes also
 appear in CHANGELOG. Closed non-exhaustive enums and typed errors prevent
-silent runtime mismatches.
+silent runtime mismatches. The
+[API stability and semver policy](docs/reference/api-stability.md) lists what
+stays stable from 1.0.
 
 Upgrades must preserve reliability, reversibility, agentic fit, trust and
 integration ease. Older minor-version manifests must restore on newer minors;
