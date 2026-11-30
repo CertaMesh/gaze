@@ -13,7 +13,7 @@ breaking change waits for 2.0.
 
 | Surface | Contract |
 | --- | --- |
-| CLI | Commands, flags, stdin/stdout formats, stderr error JSON and [exit codes](../../crates/gaze-cli/README.md#exit-codes). See [CLI](cli.md). |
+| CLI | Commands, flags, stdin/stdout formats, stderr error JSON and [exit codes](cli.md#exit-codes). See [CLI](cli.md). |
 | Policy TOML | The [policy schema](policy.md): every accepted key keeps its meaning, and a policy valid on 1.x stays valid on later 1.y. |
 | Daemon JSONL | The request and response messages of every [`gaze daemon`](cli.md#gaze-daemon) protocol version a 1.x release ships. |
 | Tokens, manifests and snapshots | Token spelling, the versioned manifest format and the `session_blob` / `SensitiveSnapshot` envelope; see [snapshot compatibility](#snapshot-and-manifest-compatibility). |
@@ -35,6 +35,10 @@ stable surfaces above, or pin an exact version. Also outside the promise:
 items marked `#[doc(hidden)]`, the `test-support` and `perf-timers` features,
 log and tracing text, `Debug` output, and benchmark harness files.
 
+`Pipeline::with_safety_net_registry` and `register_safety_net_registry` in
+`gaze-pii` take `gaze_recognizers::LocaleAwareModelRegistry`, a type from an
+unstable crate, so those two methods are outside the promise too.
+
 ## Growing enums
 
 A public enum in a stable crate marked `#[non_exhaustive]`, such as
@@ -54,8 +58,9 @@ key keeps working and warns on stderr until the next major release.
 ## Snapshot and manifest compatibility
 
 - A 1.x release restores every manifest and reads every snapshot envelope
-  version that any earlier Gaze release wrote. Today that is snapshot envelopes
-  v2 through v8. Dropping read support for a version needs a major release.
+  version written by Gaze 0.4.0 or later: today envelopes v2 through v8.
+  Envelope v1 (Gaze 0.3.x) is not read. Dropping read support for a version
+  needs a major release.
 - A minor release may write a new envelope version. Older releases are not
   required to read it, so upgrade readers before writers.
 - Never re-tokenize a stored manifest to migrate it. A stored manifest that
@@ -64,8 +69,8 @@ key keeps working and warns on stderr until the next major release.
 
 ## Minimum supported Rust version
 
-The MSRV is the `rust-version` in each crate manifest, currently Rust 1.89. CI
-checks the workspace on it. A minor release may raise it, with a CHANGELOG
+The MSRV is the `rust-version` of `gaze-pii` and `gaze-types`, currently Rust
+1.89. CI checks the workspace's default features on it. A minor release may raise it, with a CHANGELOG
 entry; a patch release never does.
 
 ## Before 1.0
@@ -74,23 +79,26 @@ Before 1.0, a minor release may break any API
 ([semver item 4](https://semver.org/spec/v2.0.0.html#spec-item-4)). The
 remaining planned breaks land before 1.0 so that 1.0 starts from the frozen
 API. Until then, a PR that breaks the public API of `gaze-pii` or `gaze-types`
-must declare it with a changelog fragment entry that starts with
-`**Breaking:**` and an UPGRADE entry.
+must declare it with an added changelog fragment line that starts with
+`- **Breaking:**`, and with an UPGRADE entry.
 
 ## How CI enforces it
 
 The `semver` job in `.github/workflows/test.yml` runs
 [`scripts/ci/semver_gate.py`](../../scripts/ci/semver_gate.py), which compares
-`gaze-pii` and `gaze-types` with the commit the change lands on using a pinned
-[`cargo-semver-checks`](https://github.com/obi1kenobi/cargo-semver-checks):
+`gaze-pii` and `gaze-types` with the commit the change lands on, using a
+pinned `cargo-semver-checks`:
 
-- Before 1.0, a breaking change fails unless the change adds a `**Breaking:**`
-  changelog fragment entry.
+- Before 1.0, a breaking change fails unless the change adds a
+  `- **Breaking:**` changelog fragment line. Editing an existing fragment does
+  not count.
 - From 1.0, a breaking change fails unless the change also bumps the major
   version.
 
-`ci/integration` requires the job. To run it locally with `cargo-semver-checks`
-installed:
+The check covers every Cargo feature, including `perf-timers`, so it is
+stricter than the promise there. `ci/integration` requires the job. To run it
+locally with `cargo-semver-checks` installed (it writes about 2.5 GB under
+`target/semver-checks`):
 
 ```sh
 python3 scripts/ci/semver_gate.py --event push --base origin/main

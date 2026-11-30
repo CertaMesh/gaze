@@ -1,15 +1,17 @@
 """Public-API gate for the semver-stable crates, using only stdlib plus cargo-semver-checks.
 
 Compares `gaze-pii` and `gaze-types` at HEAD against the commit the change lands on.
-A breaking change fails unless the change declares it: before 1.0 with a changelog
-fragment entry starting `**Breaking:**`, from 1.0 only together with a major version
-bump. See docs/reference/api-stability.md.
+A breaking change fails unless the change declares it: before 1.0 with an added
+changelog fragment line starting `- **Breaking:**`, from 1.0 only together with a
+major version bump. See docs/reference/api-stability.md.
 """
 import argparse
 from pathlib import Path
 import subprocess
 import sys
 import tomllib
+
+from ci_gate import workspace
 
 ROOT = Path(__file__).resolve().parents[2]
 STABLE_CRATES = ['gaze-pii', 'gaze-types']
@@ -22,13 +24,19 @@ def git(*args):
 
 
 def baseline(event, base=''):
-    """The commit this change lands on: a PR's base parent, or the event's base."""
-    if event in {'pull_request', 'workflow_dispatch'}:
-        # PR checkouts are the synthetic merge commit; its first parent is the base.
+    """The commit this change lands on."""
+    if event in {'pull_request', 'merge_group'}:
+        # A PR checkout is the synthetic merge commit and a merge-group head merges
+        # one entry onto the previous one; either way the first parent is the base.
         return git('rev-parse', 'HEAD^1').strip()
-    if event in {'merge_group', 'push'}:
+    if event == 'workflow_dispatch':
+        # Cover every commit a dispatched branch adds to main, not only its tip.
+        head = git('rev-parse', 'HEAD').strip()
+        fork = git('merge-base', 'HEAD', 'origin/main').strip()
+        return fork if fork != head else git('rev-parse', 'HEAD^1').strip()
+    if event == 'push':
         if not base or set(base) == {'0'}:
-            raise ValueError(f'{event} needs a base commit')
+            raise ValueError('push needs a base commit')
         return base
     raise ValueError(f'unsupported event: {event}')
 
@@ -37,14 +45,20 @@ def major(manifest_text):
     return int(tomllib.loads(manifest_text)['package']['version'].split('.')[0])
 
 
-def declared_breaking(base):
-    paths = git('diff', '--name-only', '--diff-filter=AM', base, 'HEAD', '--', 'changelog.d/').split()
-    return any(
-        line.startswith(BREAKING_MARKER)
-        for path in paths
-        if path.endswith('.md') and Path(path).name != 'README.md'
-        for line in (ROOT / path).read_text().splitlines()
-    )
+def declares_breaking(diff):
+    """True when a `git diff -U0` of changelog.d adds a `- **Breaking:**` line.
+
+    Only added lines count, so editing a fragment that already declares a break
+    does not declare a new one. The fragment README is not a fragment.
+    """
+    path = None
+    for line in diff.splitlines():
+        if line.startswith('+++ '):
+            path = line[len('+++ b/'):] if line.startswith('+++ b/') else None
+        elif (line.startswith('+' + BREAKING_MARKER) and path
+              and path.endswith('.md') and Path(path).name != 'README.md'):
+            return True
+    return False
 
 
 def release_type(declared, base_major, head_major):
@@ -59,8 +73,12 @@ def main():
     parser.add_argument('--event', required=True)
     parser.add_argument('--base', default='')
     args = parser.parse_args()
+    missing = set(STABLE_CRATES) - set(workspace()[0].values())
+    if missing:
+        # cargo-semver-checks silently skips unknown packages.
+        raise SystemExit(f'stable crates missing from the workspace: {sorted(missing)}')
     base = baseline(args.event, args.base)
-    declared = declared_breaking(base)
+    declared = declares_breaking(git('diff', '-U0', base, 'HEAD', '--', 'changelog.d/'))
     kind = release_type(declared, major(git('show', f'{base}:{VERSION_MANIFEST}')),
                         major((ROOT / VERSION_MANIFEST).read_text()))
     print(f'baseline {base}; declared breaking change: {declared}; release type {kind}', flush=True)

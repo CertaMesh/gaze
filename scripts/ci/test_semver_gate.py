@@ -14,13 +14,36 @@ class ReleaseType(unittest.TestCase):
         self.assertEqual(gate.release_type(False, 1, 1), 'minor')
         self.assertEqual(gate.release_type(False, 1, 2), 'major')
 
-    def test_push_and_merge_group_need_a_real_base(self):
-        for event in ['push', 'merge_group']:
-            for base in ['', '0' * 40]:
-                with self.subTest(event=event, base=base), self.assertRaises(ValueError):
-                    gate.baseline(event, base)
+    def test_push_needs_a_real_base(self):
+        for base in ['', '0' * 40]:
+            with self.subTest(base=base), self.assertRaises(ValueError):
+                gate.baseline('push', base)
         with self.assertRaises(ValueError):
             gate.baseline('schedule', 'abc')
+
+
+class Declaration(unittest.TestCase):
+    def diff(self, path, *lines):
+        return '\n'.join([f'diff --git a/{path} b/{path}', f'--- a/{path}', f'+++ b/{path}',
+                          '@@ -1,0 +1,1 @@', *lines])
+
+    def test_an_added_breaking_entry_declares_a_break(self):
+        self.assertTrue(gate.declares_breaking(
+            self.diff('changelog.d/x.changed.md', '+- **Breaking:** `Foo` is gone.')))
+
+    def test_editing_an_existing_breaking_fragment_does_not(self):
+        # The unchanged `- **Breaking:**` line is context, not an added line.
+        self.assertFalse(gate.declares_breaking(self.diff(
+            'changelog.d/x.changed.md', '-  typo', '+  fixed')))
+        self.assertFalse(gate.declares_breaking(self.diff(
+            'changelog.d/x.changed.md', '-- **Breaking:** `Foo` is gone.')))
+
+    def test_the_fragment_readme_and_deleted_files_do_not(self):
+        self.assertFalse(gate.declares_breaking(
+            self.diff('changelog.d/README.md', '+- **Breaking:** example')))
+        self.assertFalse(gate.declares_breaking(
+            'diff --git a/changelog.d/x.md b/changelog.d/x.md\n--- a/changelog.d/x.md\n'
+            '+++ /dev/null\n@@ -1 +0,0 @@\n-- **Breaking:** old'))
 
 
 if __name__ == '__main__':

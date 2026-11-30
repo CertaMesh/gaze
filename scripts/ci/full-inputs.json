@@ -267,6 +267,7 @@
     "docs/how-to/rust-library.md",
     "docs/reference/README.md",
     "docs/reference/accessibility.md",
+    "docs/reference/api-stability.md",
     "docs/reference/benchmarks/README.md",
     "docs/reference/benchmarks/agentic-adjacency-v10-history.json",
     "docs/reference/benchmarks/agentic-adjacency-v11-history.json",

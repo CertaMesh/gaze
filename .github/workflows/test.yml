@@ -183,7 +183,7 @@ jobs:
       - name: Compare the public API with the commit this change lands on
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.merge_group.base_sha || github.event.before }}
+          BASE_SHA: ${{ github.event.before }}
         run: python3 scripts/ci/semver_gate.py --event "$EVENT_NAME" --base "$BASE_SHA"
 
   test-support:
