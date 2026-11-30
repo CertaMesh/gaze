@@ -8,7 +8,7 @@ the egress boundary (bytes a mock provider received), not a function result.
 Usage: python3 -I fresh_install_e2e.py --binary PATH --cli-doc PATH --receipts DIR
 
 Fixtures are synthetic: example.invalid mail, the NANPA 555-01xx fictional
-range and the documentation IBAN DE89 3704 0044 0532 0130 00.
+range behind an area code and the documentation IBAN DE89 3704 0044 0532 0130 00.
 """
 
 from __future__ import annotations
@@ -34,10 +34,10 @@ from pathlib import Path
 
 FIXTURE = (
     "Dr. Schmidt wrote to alice@example.invalid and asked for a call on "
-    "+1-555-0142. Pay to IBAN DE89 3704 0044 0532 0130 00."
+    "+1-202-555-0142. Pay to IBAN DE89 3704 0044 0532 0130 00."
 )
 # Any of these reaching the mock provider is a leak.
-SENSITIVE = ("Schmidt", "alice@example.invalid", "example.invalid", "555-0142",
+SENSITIVE = ("Schmidt", "alice@example.invalid", "example.invalid", "202-555-0142", "555-0142",
              "DE89 3704", "3704 0044 0532 0130 00")
 TOKEN = re.compile(r"<[0-9a-f]{8}:[A-Za-z:_]+_\d+>")
 
@@ -218,7 +218,7 @@ class Run:
 
     def call_proxy(self, port: int) -> None:
         """OpenAI chat with a tool-call carrier, then Anthropic messages."""
-        tool_args = json.dumps({"to": "alice@example.invalid", "phone": "+1-555-0142"})
+        tool_args = json.dumps({"to": "alice@example.invalid", "phone": "+1-202-555-0142"})
         openai = {"model": "mock-model", "messages": [
             {"role": "user", "content": FIXTURE},
             {"role": "assistant", "content": None, "tool_calls": [{
