@@ -455,7 +455,10 @@ mod tests {
         for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
             let recognizer = corrupt_recognizer(invalid);
             assert!(
-                recognizer.detector.detect_span_results("Anna Beta").is_err(),
+                recognizer
+                    .detector
+                    .detect_span_results("Anna Beta")
+                    .is_err(),
                 "corrupt logits must fail the whole chunked detection"
             );
             assert!(
