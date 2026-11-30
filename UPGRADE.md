@@ -140,9 +140,10 @@ pins and verification (`gaze_recognizers::verify_davlan_ner_bundle`,
 `gaze_recognizers::NerDetector` no longer implements `gaze_types::Detector`.
 Its `detect` panicked on a backend failure, and both `detect` and `try_detect`
 ignored the configured score threshold and returned spans without a score or
-recognizer version. `NerDetector::load`, `load_with_options`, `locale` and
-`backend_kind` are no longer public, and the detector holds no threshold or
-locale.
+recognizer version. `NerDetector::load`, `load_with_options`, `locale`,
+`backend_kind` and `recognizer_version_id` are no longer public, and the
+detector holds no threshold or locale. Each NER candidate still carries the
+recognizer version id.
 
 Load NER with `NerRecognizer::load_with_options` (or
 `NerRecognizer::load_pinned_davlan` for the pinned Davlan bundle) and register
