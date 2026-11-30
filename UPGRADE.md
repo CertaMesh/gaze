@@ -135,6 +135,24 @@ pins and verification (`gaze_recognizers::verify_davlan_ner_bundle`,
 `gaze_recognizers::verify_gliner_dob_bundle` and
 `gaze_recognizers::safety_net::nym::verify_nym_bundle`) are unchanged.
 
+### Action required: detect NER through `NerRecognizer`
+
+`gaze_recognizers::NerDetector` no longer implements `gaze_types::Detector`.
+Its `detect` panicked on a backend failure, and both `detect` and `try_detect`
+ignored the configured score threshold and returned spans without a score or
+recognizer version. `NerDetector::load`, `load_with_options`, `locale` and
+`backend_kind` are no longer public, and the detector holds no threshold or
+locale.
+
+Load NER with `NerRecognizer::load_with_options` (or
+`NerRecognizer::load_pinned_davlan` for the pinned Davlan bundle) and register
+it with `Pipeline::builder().recognizer(..)`. It applies `NerOptions::threshold`,
+records the score and recognizer version on each candidate, and returns a
+backend failure as `DetectError::Backend` instead of panicking. Policy
+`[ner].locale` is still accepted and logged; NER detection never depended on
+it. `NerDetector::verify_artifacts`, `merge_bio_spans` and
+`merge_bio_span_results` are unchanged.
+
 ### Action required: expect strict restore to refuse malformed token spellings
 
 `gaze restore` (strict is the default) and daemon v1 `restore` now refuse text

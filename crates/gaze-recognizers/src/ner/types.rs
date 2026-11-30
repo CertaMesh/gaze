@@ -67,7 +67,10 @@ impl LabelMap {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct NerOptions {
+    /// Policy `[ner].locale`, recorded in the load log only. NER inference is
+    /// locale-invariant, so the locale never filters detections.
     pub locale: Option<String>,
+    /// Minimum backend score for a span to become a candidate.
     pub threshold: f32,
 }
 
