@@ -36,11 +36,13 @@ fn credentials(raw: &str) -> Vec<(String, String)> {
     );
     spans
         .iter()
-        .filter_map(|span| match &span.class {
-            gaze::PiiClass::Custom(class) if class == "password" || class == "security_token" => {
-                Some((class.clone(), raw[span.raw_span.clone()].to_string()))
-            }
-            _ => None,
+        .filter_map(|span| {
+            let class = match span.class {
+                gaze::PiiClass::Password => "password",
+                gaze::PiiClass::SecurityToken => "security_token",
+                _ => return None,
+            };
+            Some((class.to_owned(), raw[span.raw_span.clone()].to_string()))
         })
         .collect()
 }
