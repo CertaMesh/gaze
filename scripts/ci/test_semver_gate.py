@@ -43,6 +43,12 @@ class Declaration(unittest.TestCase):
             'changelog.d/x.changed.md', '-- **Breaking:** the safty-net default',
             '+- **Breaking:** the safety-net default')))
 
+    def test_header_lookalikes_inside_a_hunk_are_content(self):
+        # Removing `-- a/README.md` from a fragment shows as `--- a/README.md`.
+        self.assertFalse(gate.declares_breaking(self.diff(
+            'changelog.d/x.changed.md', '--- a/README.md', '-- **Breaking:** old',
+            '+++ b/y.md', '+- **Breaking:** old reworded')))
+
     def test_the_fragment_readme_and_deleted_files_do_not(self):
         self.assertFalse(gate.declares_breaking(
             self.diff('changelog.d/README.md', '+- **Breaking:** example')))

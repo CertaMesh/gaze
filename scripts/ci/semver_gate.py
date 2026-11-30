@@ -56,11 +56,20 @@ def declares_breaking(diff):
     """
     path = None
     net = 0
+    header = False
     for line in diff.splitlines():
-        if line.startswith('--- '):
+        if line.startswith('diff --git '):
+            # File headers sit between `diff --git` and the first hunk; a fragment
+            # line such as `-- a/x` shows up in a hunk as `--- a/x` and is content.
+            header, path = True, None
+        elif line.startswith('@@'):
+            header = False
+        elif header and line.startswith('--- '):
             path = line[len('--- a/'):] if line.startswith('--- a/') else None
-        elif line.startswith('+++ '):
+        elif header and line.startswith('+++ '):
             path = line[len('+++ b/'):] if line.startswith('+++ b/') else path
+        elif header:
+            continue
         elif path and path.endswith('.md') and Path(path).name != 'README.md':
             if line.startswith('+' + BREAKING_MARKER):
                 net += 1
