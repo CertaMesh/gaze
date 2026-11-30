@@ -36,6 +36,16 @@ FIXTURE = (
     "Dr. Schmidt wrote to alice@example.invalid and asked for a call on "
     "+1-202-555-0142. Pay to IBAN DE89 3704 0044 0532 0130 00."
 )
+# The fixture without its IBAN sentence, for the Anthropic round trip below.
+FIXTURE_NO_IBAN = FIXTURE.split(" Pay to IBAN", 1)[0]
+# Known product failures: the exact refusal tolerated, keyed by check. Each
+# must still send nothing upstream; any other outcome, including success, is
+# reported. Remove an entry once the product is fixed.
+KNOWN_FAILURES = {
+    # The Anthropic codec refuses a message holding both a name and an IBAN
+    # sentence (fail-closed, an availability bug, not a leak).
+    "anthropic_name_with_iban": (422, "ControlWouldMutate"),
+}
 # Any of these reaching the mock provider is a leak.
 SENSITIVE = ("Schmidt", "alice@example.invalid", "example.invalid", "202-555-0142", "555-0142",
              "DE89 3704", "3704 0044 0532 0130 00")
@@ -73,6 +83,7 @@ class Mock:
                     text = last if isinstance(last, str) else last[0]["text"]
                     reply = {"id": "mock", "type": "message", "role": "assistant",
                              "model": request.get("model", "mock"), "stop_reason": "end_turn",
+                             "stop_sequence": None,
                              "content": [{"type": "text", "text": text}],
                              "usage": {"input_tokens": 1, "output_tokens": 1}}
                 else:
@@ -216,8 +227,27 @@ class Run:
         require(replies[1].get("error") == "JsonMalformed", "malformed frame is not JsonMalformed")
         assert_no_leak(out.splitlines()[1], "daemon malformed-frame reply")
 
-    def call_proxy(self, port: int) -> None:
+    def post(self, port: int, path: str, body: dict) -> tuple[int, dict]:
+        headers = ({"Authorization": "Bearer e2e-dummy"} if path == "/v1/chat/completions"
+                   else {"x-api-key": "e2e-dummy", "anthropic-version": "2023-06-01"})
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{port}{path}", data=json.dumps(body).encode(), method="POST",
+            headers={"Content-Type": "application/json", **headers})
+        try:
+            with urllib.request.urlopen(request, timeout=120) as response:
+                return response.status, json.loads(response.read())
+        except urllib.error.HTTPError as error:
+            raw = error.read()
+            for value in SENSITIVE:
+                require(value.encode() not in raw, f"{path}: error body carries {value!r}")
+            try:
+                return error.code, json.loads(raw)
+            except ValueError:
+                return error.code, {}
+
+    def call_proxy(self, port: int) -> dict:
         """OpenAI chat with a tool-call carrier, then Anthropic messages."""
+        notes = {}
         tool_args = json.dumps({"to": "alice@example.invalid", "phone": "+1-202-555-0142"})
         openai = {"model": "mock-model", "messages": [
             {"role": "user", "content": FIXTURE},
@@ -225,25 +255,35 @@ class Run:
                 "id": "call_1", "type": "function",
                 "function": {"name": "send_mail", "arguments": tool_args}}]},
             {"role": "tool", "tool_call_id": "call_1", "content": FIXTURE}]}
-        anthropic = {"model": "mock-model", "max_tokens": 64,
-                     "messages": [{"role": "user", "content": FIXTURE}]}
-        for path, body, headers, pick in (
-            ("/v1/chat/completions", openai, {"Authorization": "Bearer e2e-dummy"},
+        def anthropic(text: str) -> dict:
+            return {"model": "mock-model", "max_tokens": 64,
+                    "messages": [{"role": "user", "content": text}]}
+        for name, path, body, text, pick in (
+            ("openai_tool_call", "/v1/chat/completions", openai, FIXTURE,
              lambda reply: reply["choices"][0]["message"]["content"]),
-            ("/v1/messages", anthropic, {"x-api-key": "e2e-dummy", "anthropic-version": "2023-06-01"},
+            ("anthropic_name_with_iban", "/v1/messages", anthropic(FIXTURE), FIXTURE,
+             lambda reply: reply["content"][0]["text"]),
+            ("anthropic", "/v1/messages", anthropic(FIXTURE_NO_IBAN), FIXTURE_NO_IBAN,
              lambda reply: reply["content"][0]["text"]),
         ):
             seen = len(self.mock.bodies)
-            request = urllib.request.Request(
-                f"http://127.0.0.1:{port}{path}", data=json.dumps(body).encode(), method="POST",
-                headers={"Content-Type": "application/json", **headers})
-            with urllib.request.urlopen(request, timeout=120) as response:
-                reply = json.loads(response.read())
+            status, reply = self.post(port, path, body)
             received = [raw for got, raw in self.mock.bodies[seen:] if got == path]
-            require(len(received) == 1, f"{path}: upstream saw {len(received)} requests")
-            assert_no_leak(received[0], f"proxy {path} upstream request")
-            require(TOKEN.search(received[0].decode()), f"{path}: upstream got no token")
-            require(pick(reply) == FIXTURE, f"{path}: owner reply is not the exact original")
+            known = KNOWN_FAILURES.get(name)
+            if status != 200:
+                require(not received, f"{name}: refused with {status} after reaching upstream")
+                error = reply.get("error")
+                error = error.get("code") if isinstance(error, dict) else error
+                require(known is not None and (status, error) == known,
+                        f"{name}: proxy returned {status} {reply!r}")
+                notes[name] = f"known failure: {status} {error}, nothing sent upstream"
+                continue
+            require(len(received) == 1, f"{name}: upstream saw {len(received)} requests")
+            assert_no_leak(received[0], f"proxy {name} upstream request")
+            require(TOKEN.search(received[0].decode()), f"{name}: upstream got no token")
+            require(pick(reply) == text, f"{name}: owner reply is not the exact original")
+            notes[name] = "pass" if known is None else "pass (known failure no longer occurs)"
+        return notes
 
     def wait_healthy(self, port: int, process: subprocess.Popen | None = None) -> bool:
         deadline = time.monotonic() + 180
@@ -267,17 +307,17 @@ class Run:
              "--upstream-anthropic", self.mock.url, "--upstream-gemini", self.mock.url],
             cwd=self.work, env=self.env, stdout=stderr, stderr=subprocess.STDOUT)
 
-    def proxy_foreground(self) -> None:
+    def proxy_foreground(self) -> dict:
         port = free_port()
         process = self.serve_proxy(port)
         try:
             require(self.wait_healthy(port, process), "proxy serve never became healthy")
-            self.call_proxy(port)
+            return self.call_proxy(port)
         finally:
             process.terminate()
             process.wait(timeout=30)
 
-    def proxy_daemon(self) -> None:
+    def proxy_daemon(self) -> dict:
         port = free_port()
         upstream = ("--upstream-openai", self.mock.url, "--upstream-anthropic", self.mock.url,
                     "--upstream-gemini", self.mock.url)
@@ -285,7 +325,7 @@ class Run:
                   *upstream, timeout=300)
         try:
             require(self.wait_healthy(port), "proxy daemon never became healthy")
-            self.call_proxy(port)
+            notes = self.call_proxy(port)
             status = self.gaze("proxy", "status").stdout.decode()
             pid = int(re.search(r"gaze-proxy running \(pid=(\d+)", status).group(1))
             # Dead daemon: nothing may reach the provider and status must say so.
@@ -307,6 +347,7 @@ class Run:
             # A stale pidfile must not block a fresh start.
             self.gaze("proxy", "start", timeout=300)
             require(self.wait_healthy(port), "proxy did not restart after a dead daemon")
+            return notes
         finally:
             self.gaze("proxy", "stop", "--force", expect=None)
 

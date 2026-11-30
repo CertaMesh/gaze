@@ -19,8 +19,9 @@ Source: [`.github/workflows/release.yml`](../../../.github/workflows/release.yml
   NER and the core rulepack, and checks exact restore. The same input must stay
   unchanged with the core rulepack alone.
 - After each build, [release-fresh-install.yml](../../../.github/workflows/release-fresh-install.yml)
-  installs the packaged binary on a fresh runner of the same target, with no
-  source checkout, and runs `scripts/release/fresh_install_e2e.py`. It runs
+  installs the packaged binary on a fresh runner of the same target, checks out
+  only the check script and the CLI reference, and runs
+  `scripts/release/fresh_install_e2e.py`. It runs
   `gaze setup` and its doctor check, strict restore, `gaze daemon`, and
   `gaze proxy serve` and `gaze proxy start` against a local mock provider,
   with an OpenAI tool-call request and an Anthropic request. It asserts that
@@ -28,8 +29,10 @@ Source: [`.github/workflows/release.yml`](../../../.github/workflows/release.yml
   original. It also kills the proxy daemon and removes each model directory,
   and requires that nothing reaches the mock and that commands fail with a
   typed error. The top-level subcommands must match the
-  [CLI reference](../../reference/cli.md) table. The release job needs this
-  check on every target.
+  [CLI reference](../../reference/cli.md) table. Known product failures are
+  listed by name in the script's `KNOWN_FAILURES`; each must still send nothing
+  upstream. The GitHub release job needs this check on every target;
+  `publish-crates.yml` does not wait for it.
 - Before merging changes to either release workflow, require `arm64-dry-run`
   and `arm64-fresh-install` to pass on the PR head. These jobs run only on PRs
   that change those workflows.
