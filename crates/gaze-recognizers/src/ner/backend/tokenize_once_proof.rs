@@ -1,7 +1,6 @@
 //! Model-input and pipeline parity against the frozen per-chunk encoding path.
 
 use super::*;
-use gaze_types::Detector;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
