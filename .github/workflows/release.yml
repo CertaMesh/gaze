@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/release.yml'
       - '.github/workflows/release-build.yml'
+      - '.github/workflows/release-fresh-install.yml'
       - 'scripts/release/**'
   workflow_dispatch:
     inputs:
@@ -22,6 +23,11 @@ on:
         required: false
         type: string
         default: ""
+      rehearse:
+        description: "Also build every target and run the fresh-install check; never publishes"
+        required: false
+        type: boolean
+        default: false
   push:
     tags:
       - 'v*'
@@ -114,7 +120,7 @@ jobs:
           retention-days: 30
 
   build:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.rehearse)
     strategy:
       fail-fast: false
       matrix:
@@ -134,6 +140,23 @@ jobs:
       target: ${{ matrix.target }}
       artifact: ${{ matrix.artifact }}
 
+  fresh-install:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            artifact: gaze-aarch64-apple-darwin
+          - os: ubuntu-24.04
+            artifact: gaze-x86_64-linux-gnu
+          - os: ubuntu-24.04-arm
+            artifact: gaze-aarch64-linux-gnu
+    uses: ./.github/workflows/release-fresh-install.yml
+    with:
+      os: ${{ matrix.os }}
+      artifact: ${{ matrix.artifact }}
+
   arm64-dry-run:
     if: github.event_name == 'pull_request'
     uses: ./.github/workflows/release-build.yml
@@ -142,11 +165,18 @@ jobs:
       target: aarch64-unknown-linux-gnu
       artifact: gaze-aarch64-linux-gnu
 
+  arm64-fresh-install:
+    needs: arm64-dry-run
+    uses: ./.github/workflows/release-fresh-install.yml
+    with:
+      os: ubuntu-24.04-arm
+      artifact: gaze-aarch64-linux-gnu
+
   release:
     permissions:
       contents: write
     if: github.event_name == 'push'
-    needs: build
+    needs: [build, fresh-install]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
