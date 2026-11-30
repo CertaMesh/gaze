@@ -26,8 +26,11 @@ def git(*args):
 def baseline(event, base=''):
     """The commit this change lands on."""
     if event in {'pull_request', 'merge_group'}:
-        # A PR checkout is the synthetic merge commit and a merge-group head merges
-        # one entry onto the previous one; either way the first parent is the base.
+        # A PR checkout is the synthetic merge commit, and the queue's MERGE method
+        # merges each entry onto the previous one; either way the first parent is
+        # the base. Any other shape would hide all but the last commit.
+        if len(git('rev-list', '--parents', '-n1', 'HEAD').split()) != 3:
+            raise ValueError(f'{event} HEAD is not a merge commit')
         return git('rev-parse', 'HEAD^1').strip()
     if event == 'workflow_dispatch':
         # Cover every commit a dispatched branch adds to main, not only its tip.
@@ -46,19 +49,24 @@ def major(manifest_text):
 
 
 def declares_breaking(diff):
-    """True when a `git diff -U0` of changelog.d adds a `- **Breaking:**` line.
+    """True when a `git diff -U0` of changelog.d adds more `- **Breaking:**` lines than it removes.
 
-    Only added lines count, so editing a fragment that already declares a break
-    does not declare a new one. The fragment README is not a fragment.
+    Counting the net keeps an edit or reword of an existing declaration from
+    declaring a new break. The fragment README is not a fragment.
     """
     path = None
+    net = 0
     for line in diff.splitlines():
-        if line.startswith('+++ '):
-            path = line[len('+++ b/'):] if line.startswith('+++ b/') else None
-        elif (line.startswith('+' + BREAKING_MARKER) and path
-              and path.endswith('.md') and Path(path).name != 'README.md'):
-            return True
-    return False
+        if line.startswith('--- '):
+            path = line[len('--- a/'):] if line.startswith('--- a/') else None
+        elif line.startswith('+++ '):
+            path = line[len('+++ b/'):] if line.startswith('+++ b/') else path
+        elif path and path.endswith('.md') and Path(path).name != 'README.md':
+            if line.startswith('+' + BREAKING_MARKER):
+                net += 1
+            elif line.startswith('-' + BREAKING_MARKER):
+                net -= 1
+    return net > 0
 
 
 def release_type(declared, base_major, head_major):

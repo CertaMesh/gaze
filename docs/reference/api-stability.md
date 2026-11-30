@@ -58,7 +58,7 @@ key keeps working and warns on stderr until the next major release.
 ## Snapshot and manifest compatibility
 
 - A 1.x release restores every manifest and reads every snapshot envelope
-  version written by Gaze 0.4.0 or later: today envelopes v2 through v8.
+  version written by Gaze 0.4.0-rc.1 or later: today envelopes v2 through v8.
   Envelope v1 (Gaze 0.3.x) is not read. Dropping read support for a version
   needs a major release.
 - A minor release may write a new envelope version. Older releases are not
@@ -70,8 +70,8 @@ key keeps working and warns on stderr until the next major release.
 ## Minimum supported Rust version
 
 The MSRV is the `rust-version` of `gaze-pii` and `gaze-types`, currently Rust
-1.89. CI checks the workspace's default features on it. A minor release may raise it, with a CHANGELOG
-entry; a patch release never does.
+1.89. CI checks the workspace's default features on it. A minor release may
+raise it, with a CHANGELOG entry; a patch release never does.
 
 ## Before 1.0
 
@@ -90,8 +90,8 @@ The `semver` job in `.github/workflows/test.yml` runs
 pinned `cargo-semver-checks`:
 
 - Before 1.0, a breaking change fails unless the change adds a
-  `- **Breaking:**` changelog fragment line. Editing an existing fragment does
-  not count.
+  `- **Breaking:**` changelog fragment line. Editing or rewording an existing
+  declaration does not count.
 - From 1.0, a breaking change fails unless the change also bumps the major
   version.
 

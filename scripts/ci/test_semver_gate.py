@@ -38,6 +38,11 @@ class Declaration(unittest.TestCase):
         self.assertFalse(gate.declares_breaking(self.diff(
             'changelog.d/x.changed.md', '-- **Breaking:** `Foo` is gone.')))
 
+    def test_rewording_an_existing_breaking_line_does_not(self):
+        self.assertFalse(gate.declares_breaking(self.diff(
+            'changelog.d/x.changed.md', '-- **Breaking:** the safty-net default',
+            '+- **Breaking:** the safety-net default')))
+
     def test_the_fragment_readme_and_deleted_files_do_not(self):
         self.assertFalse(gate.declares_breaking(
             self.diff('changelog.d/README.md', '+- **Breaking:** example')))
