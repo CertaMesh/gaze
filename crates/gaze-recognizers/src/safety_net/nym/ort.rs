@@ -381,7 +381,7 @@ impl NymOrtBackend {
         drop(wait_perf);
         let ort_perf = gaze_types::perf_span!("nym_ort_ns");
         gaze_types::perf_count!("nym_windows", 1);
-        let logits = run_shared(&self.session, [ids_tensor.ptr(), mask_tensor.ptr()])
+        let logits = run_shared(&self.session, &ids_tensor, &mask_tensor)
             .map_err(|err| runtime("ort inference failed", &err))?;
         drop(ort_perf);
         let (dims, flat) =
@@ -409,12 +409,16 @@ impl NymOrtBackend {
 
 /// One inference on a session that other threads may be running at the same time.
 ///
-/// ONNX Runtime documents `OrtApi::Run` as safe to call concurrently on one session;
+/// ONNX Runtime documents `OrtApi::Run` as safe to call concurrently on one session
+/// with the CPU execution provider, which is the only provider this session uses;
 /// `ort` exposes it only through `&mut Session`, so this calls it through `&Session`.
+/// The tensors are borrowed for the whole call, so the pointers taken from them stay valid.
 fn run_shared(
     session: &ort::session::Session,
-    inputs: [*const ort::sys::OrtValue; 2],
+    input_ids: &ort::value::Tensor<i64>,
+    attention_mask: &ort::value::Tensor<i64>,
 ) -> Result<ort::value::DynValue, String> {
+    let inputs = [input_ids.ptr(), attention_mask.ptr()];
     let output = session.outputs().first().ok_or("model has no output")?;
     let output_name =
         std::ffi::CString::new(output.name()).map_err(|_| "output name has a NUL byte")?;
@@ -422,8 +426,9 @@ fn run_shared(
     let output_names = [output_name.as_ptr()];
     let mut out: *mut ort::sys::OrtValue = std::ptr::null_mut();
     let api = ort::api();
-    // SAFETY: the session, both input values and every name outlive the call, the
-    // name and value arrays have the lengths passed, and `out` receives one value.
+    // SAFETY: `session`, both borrowed tensors, `output_name` and the static input names
+    // live for the whole call; each name array matches its value array's length; `out`
+    // receives exactly one value, which this function then owns.
     let status = unsafe {
         (api.Run)(
             session.ptr().cast_mut(),
@@ -437,7 +442,8 @@ fn run_shared(
         )
     };
     if !status.0.is_null() {
-        // SAFETY: a non-null status carries a NUL-terminated message and is released once.
+        // SAFETY: a non-null status is owned by the caller. Its NUL-terminated message is
+        // copied before the status is released, and it is released exactly once.
         let message = unsafe { std::ffi::CStr::from_ptr((api.GetErrorMessage)(status.0)) }
             .to_string_lossy()
             .into_owned();
@@ -445,7 +451,9 @@ fn run_shared(
         return Err(message);
     }
     let out = std::ptr::NonNull::new(out).ok_or("ort returned no output value")?;
-    // SAFETY: `out` is the value Run just created; the session handle keeps it alive.
+    // SAFETY: `out` is the value Run just created and the caller now owns; `from_ptr`
+    // takes that ownership and releases it on drop, and the session handle it holds
+    // keeps the session alive as long as the value.
     Ok(unsafe { ort::value::DynValue::from_ptr(out, Some(session.inner())) })
 }
 
