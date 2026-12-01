@@ -76,6 +76,7 @@ pub(crate) struct SearchArgs {
 pub(crate) enum OnResidual {
     Redact,
     Strict,
+    Refuse,
 }
 
 impl OnResidual {
@@ -83,6 +84,7 @@ impl OnResidual {
         match self {
             Self::Redact => SafetyNetFallback::Redact,
             Self::Strict => SafetyNetFallback::Strict,
+            Self::Refuse => SafetyNetFallback::Refuse,
         }
     }
 }
@@ -93,7 +95,7 @@ pub(crate) fn parse_index_class(value: &str) -> Result<PiiClass, String> {
         other => PiiClass::from_canonical_str(other)
             .or_else(|| PiiClass::from_policy_name(other))
             .ok_or_else(|| {
-                "class must be one of name, email, org, organization, or custom:<name>".to_string()
+                "class must be one of name, email, location, org, organization, or custom:<name> (for example custom:phone)".to_string()
             }),
     }
 }

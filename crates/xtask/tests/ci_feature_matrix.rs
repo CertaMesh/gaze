@@ -147,7 +147,7 @@ fn integration_context_depends_on_every_full_suite_owner() {
     let aggregate = job_section(workflow, "integration");
     assert!(aggregate.contains("    name: ci/integration\n"));
     assert!(aggregate.contains("    if: ${{ always() }}\n"));
-    assert!(aggregate.contains("    needs: [plan, fast, msrv, test-support, workspace-shards, test-coverage, test, benchmark-model-free, xtask-feature-gates, workspace-default, xtask-gates, dylint]\n"));
+    assert!(aggregate.contains("    needs: [plan, fast, msrv, semver, test-support, workspace-shards, test-coverage, test, benchmark-model-free, xtask-feature-gates, workspace-default, xtask-gates, dylint]\n"));
     assert!(aggregate.contains("NEEDS_JSON: ${{ toJSON(needs) }}"));
     assert!(aggregate.contains("python3 scripts/ci/ci_gate.py check --context integration"));
     assert!(workflow.contains("  merge_group:\n    types: [checks_requested]"));
@@ -163,6 +163,7 @@ fn integration_context_depends_on_every_full_suite_owner() {
     }
     for (job, flag) in [
         ("msrv", "msrv"),
+        ("semver", "msrv"),
         ("benchmark-model-free", "bench"),
         ("dylint", "dylint"),
     ] {

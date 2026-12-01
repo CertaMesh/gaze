@@ -40,7 +40,8 @@ Eligible leaked bytes fall from 6,774 to 1,203 (82.24%). The preregistered
 90–100% prediction applied to eligible exact-value spans with record matching
 enabled and is **not met by the shipped defaults**. Turning exact address
 parts and exact single names off leaves some record values exposed unless an
-ordinary detector finds them or an adopter opts in. This is a deliberate
+ordinary detector finds them or an adopter opts in. (Exact single names were
+later restored by ordered match kinds; see below.) This is a deliberate
 precision choice after the layer D audit, with follow-up work to measure
 narrower versions. These results are an upper bound for an adopter who
 already knows the selected record values, not context-free performance.
@@ -66,6 +67,41 @@ with a veto: any false-positive rise in that bucket fails the K gate, whatever
 the net bytes elsewhere. A matcher that protected every declared word-name would
 otherwise trade its new false positives against leaks removed on the rare-name
 cells.
+
+Generator v8 captures layer K under two profiles and adds one control. The
+`default` profile is the gate policy that `gaze setup` writes, with NER and the
+Nym safety net. The `core` profile is the declared MCP protection profile:
+bundled `core` rules with no NER or safety net (`CORE_PROFILE_POLICY` in the
+cell generator). Under it, the record matcher and the core rules are the only
+cover for a declared value, so the default profile's NER cannot hide a record
+regression. The new `control_exact_unlisted_field_name` control declares a
+coined single name (`Qorvex`, `Zentha`), which is in neither common-name list,
+as the whole value of a `contact` field in `tool_json` and `log_kv`. Its
+counterweight puts a superstring (`Qorvexline`) under the same key, and that
+value must stay raw. The other 120 v7 pairs keep their bytes.
+
+Generator v9 appends 16 pairs. For each surface it holds the declared names
+fixed and changes the spelling of neither name, the matched name only, its
+peer only, or both. Gold marks the two caller names, including a Unicode
+peer (`Groß` / `GROSS`). The counterweights have no gold. In particular, with
+`Will` and `Park` declared, “We will park here after lunch” names nobody:
+both words are matcher lures and every tokenized byte is a false positive.
+Report the `control_case_varied_word_name` counterweights alongside the v7
+word-name controls; any increase in their false positives vetoes the gate
+within that profile and scored-label contract. No exception offsets it with
+recall elsewhere. The original 122 pairs retain their v8 digest and labels.
+Run `python scripts/bench/known_record_cells.py word-veto --base BASE_K --candidate CANDIDATE_K`
+on the two K capture directories. This checks only the word-name veto, not the full gate.
+
+The K gate compares each profile separately, under every gated scored-label
+contract. The no-regression clauses hold in each profile on its own: leaked
+bytes and refusals do not rise, exact-restore and valid-manifest counts do not
+fall, false-positive bytes added stay below leaked bytes removed, and the
+word-name veto applies. The caller-known phone and card exemption applies in
+each profile the same way. The improvement clause (some leaked bytes fall) is
+met when either profile's leaked bytes fall, because a matcher change can be
+visible only under `core`, where NER does not cover the declared value. A gain
+in one profile never offsets a regression in the other.
 
 ## v5 all-on attribution
 
@@ -97,8 +133,12 @@ show positive net gains under both contracts; flexible whitespace recovers no
 gold bytes. The 14 and 24 positive counts limit confidence in the two variant
 estimates.
 
-The defaults turn exact address parts and exact single names off because their
-layer D benign counterweights rise by 29 and 45 bytes. The all-on arm recovered
+The defaults turned exact address parts and exact single names off because their
+layer D benign counterweights rose by 29 and 45 bytes. Exact single names are
+now protected again through ordered match kinds: an exact occurrence satisfies
+`case_folded`. The benign cost moved to an explicit rule instead of letter
+case: declared names on the generated English name∩word list need
+corroboration in every case. Address parts stay off. The all-on arm recovered
 337 and 123 gold bytes from those kinds, respectively, so turning them off
 leaves those leaks for ordinary detectors or an explicit adopter opt-in.
 Exact declared phone and credit-card values remain on by user decision, despite

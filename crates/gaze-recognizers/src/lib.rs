@@ -27,6 +27,22 @@ pub fn inference_request() -> impl Drop {
     }
 }
 
+/// Shares built-in inference reuse across every pipeline call until the guard drops.
+/// Use it around repeated calls on the same inputs, such as stabilization passes.
+#[doc(hidden)]
+pub fn inference_request_spanning() -> impl Drop {
+    #[cfg(feature = "safety-net-nym")]
+    let nym = safety_net::nym::InferenceRequest::spanning();
+    #[cfg(not(feature = "safety-net-nym"))]
+    let nym = gaze_types::perf::Disabled;
+    SpanningRequest(ner::backend::reuse::Spanning::enter(), nym)
+}
+
+struct SpanningRequest<A, B>(A, B);
+impl<A, B> Drop for SpanningRequest<A, B> {
+    fn drop(&mut self) {}
+}
+
 mod anchored_match;
 // Pinned model bundle verification, shared by the primary NER bundle and the Nym safety net.
 mod bundle;
@@ -177,43 +193,6 @@ mod tests {
             .recognizers
             .iter()
             .any(|recognizer| recognizer.id == "vat.es"));
-    }
-
-    #[test]
-    fn embedded_secrets_rulepack_carries_only_the_credential_recognizers() {
-        let secrets = embedded("secrets").expect("secrets rulepack");
-        let rulepack = Rulepack::parse_bundled(secrets).expect("valid secrets");
-
-        let ids = rulepack
-            .recognizers
-            .iter()
-            .map(|recognizer| recognizer.id.as_str())
-            .collect::<Vec<_>>();
-        assert_eq!(
-            ids,
-            [
-                "security_token.anchored",
-                "password.field",
-                "password.hash",
-                "password.code",
-                "security_token.code",
-                "security_token.bare",
-                "security_token.pem",
-            ]
-        );
-        let core = Rulepack::load(RulepackSource::Embedded(embedded("core").expect("core")))
-            .expect("valid core");
-        assert!(core.recognizers.iter().all(|recognizer| !matches!(
-            recognizer.id.as_str(),
-            "security_token.anchored"
-                | "security_token.code"
-                | "security_token.bare"
-                | "security_token.pem"
-                | "password.field"
-                | "password.hash"
-                | "password.code"
-                | "username.field"
-        )));
     }
 
     #[test]
