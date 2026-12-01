@@ -12,6 +12,7 @@ Every verb below is defined by the clap `Subcommand` enum in
 |------------|------------------|--------------|
 | [`gaze clean`](../../crates/gaze-cli/README.md#clean) | Read raw text from stdin; emit `{clean_text, session_blob, stats}` JSON, or only the clean text with `--session-out`. See [plain-text round trip](#plain-text-round-trip). | always |
 | `gaze setup` | Install the pinned NER and Nym bundles, write a policy, and run a doctor check. See [guide](#gaze-setup). | `setup` (default build) |
+| `gaze eval` | Score Gaze against owner-side annotated JSONL without printing document text. See [Evaluate annotated data](../how-to/evaluate-annotated-data.md). | always |
 | `gaze daemon` | Run a long-lived JSONL stdio cleaner with one process-level pipeline and per-`session_id` manifests. See [guide](#gaze-daemon). | always |
 | [`gaze restore`](../../crates/gaze-cli/README.md#restore) | Read `{session_blob, text}` JSON from stdin; emit restored `{text}` JSON, or restore plain text with `--session-file`. See [plain-text round trip](#plain-text-round-trip). | always |
 | [`gaze audit query`](../../crates/gaze-cli/README.md#audit-query) | Print filtered redaction-log metadata rows as TSV from a read-only SQLite DB. | always |
