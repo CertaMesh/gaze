@@ -37,16 +37,19 @@ from a base and a candidate binary show byte-identical output on this workload.
 `measure` writes the policy itself with the binary's own `gaze setup` and passes
 no other daemon flags, so a receipt always describes the decided profile.
 
-A timing claim needs the Solo `bench-machine` lease and a quiet host at every
-probe (start, every few seconds during the run, end): no foreign build or
-benchmark process, less than 1.5 cores of CPU used by processes outside this
-harness's own process tree since the previous probe, and load1 below 3.0 after
-subtracting the cores the daemon itself used over the last minute, so its own
-intra-op threads do not count as foreign load. Foreign CPU is measured directly
-because macOS load1 also counts threads waiting on disk I/O; load1 stays as the
-guard for short-lived processes that exit between probes. On the bench Mac at
-idle, load1 sat at 1.8 to 2.2 and other processes used 0.7 to 1.1 cores, so a
-competing busy process of one core or more fails the probe. `check` recomputes
+A timing claim needs the Solo `bench-machine` lease and a quiet host. Probes
+run at the start (after 30 s of observation), every few seconds during the run
+and at the end. Each probe records the host's busy CPU since the previous probe
+minus what this harness's own process tree used, so processes that start and
+exit between probes count, and the daemon's own intra-op threads never count as
+foreign load. The host is quiet when no probe finds a foreign
+build or benchmark process and foreign CPU averaged over every 30 s window stays
+under 2.0 cores. The window absorbs brief bursts from ambient processes; on the
+bench Mac at idle, other processes averaged 0.3 to 0.7 cores and at most 0.95
+over 30 s. One competing busy core did not move turn latency there; two do fail
+the check. load1 is recorded for diagnosis but
+does not gate: macOS load1 also counts threads waiting on disk I/O and rose to 6
+during a run whose foreign CPU stayed under 1 core. `check` recomputes
 quietness from the probes
 and fails a receipt that is not quiet, that was measured against other budgets,
 another platform or extra daemon flags, that misses any budgeted measurement,
@@ -83,8 +86,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 BUDGETS = ROOT / "docs/reference/benchmarks/f8-budgets.json"
 SCHEMA = "gaze-f8-envelope-v1"
-QUIET_LOAD_1M = 3.0
-QUIET_FOREIGN_CORES = 1.5
+QUIET_FOREIGN_CORES = 2.0
+QUIET_WINDOW_PROBES = 6
 FOREIGN = re.compile(
     r"cargo (build|test|run|clippy)|rustc |clean_for_bench|run_no_opf_benchmark|"
     r"privacy-filter/venv/bin/opf|opf_daemon|f8_envelope\.py measure|cargo (check|nextest|bench)|"
@@ -273,7 +276,7 @@ def cpu_seconds(pid: int) -> float | None:
 
 
 def cpu_table() -> dict[int, tuple[int, float]]:
-    """Parent pid and cumulative CPU seconds of every process on the host."""
+    """Parent pid and cumulative CPU seconds of every live process."""
     if Path("/proc/self/stat").exists():
         stats = {int(p.name): proc_stat(int(p.name)) for p in Path("/proc").iterdir() if p.name.isdigit()}
         return {pid: stat for pid, stat in stats.items() if stat}
@@ -287,50 +290,83 @@ def cpu_table() -> dict[int, tuple[int, float]]:
 
 
 class ForeignCpu:
-    """Cores used by every process outside one process tree between samples.
+    """Cores the host spent outside this harness's own process tree between samples.
 
-    The tree is the harness and its descendants (the daemon, cold-start runs and
-    `gaze setup`); its ancestors, such as the shell or agent that started it,
-    count as foreign. A process that started since the previous sample counts
-    with all its CPU time; one that started and exited between samples is
-    invisible here, which is what the load1 guard is for.
+    Host-wide busy CPU comes from /proc/stat on Linux and the Mach host CPU tick
+    counters on macOS, so processes that start and exit between samples count
+    too. The harness's own share is its own and its reaped children's rusage
+    (cold-start daemons, `gaze setup`, the daemon after it exits) plus every live
+    descendant, so the daemon's own threads never count as foreign. Ancestors,
+    such as the shell or agent that started the harness, are foreign.
     """
 
-    def __init__(self, root: int | None = None):
-        self.root = os.getpid() if root is None else root
-        self._last: tuple[float, dict[int, tuple[int, float]]] | None = None
+    # 32-bit Mach tick counters wrap; deltas are taken modulo this.
+    MACH_WRAP = 2 ** 32
 
-    def sample(self) -> float | None:
-        now, table = time.monotonic(), cpu_table()
-        last, self._last = self._last, (now, table)
-        if last is None or now <= last[0]:
-            return None
-        then, before = last
+    def __init__(self):
+        self._mach = None
+        if not Path("/proc/stat").exists():
+            import ctypes
+            lib = ctypes.CDLL("/usr/lib/libSystem.dylib")
+            lib.mach_host_self.restype = ctypes.c_uint
+            self._mach = (ctypes, lib, lib.mach_host_self())
+        self._last: tuple[float, list[int], float] | None = None
+
+    def _host_busy_ticks(self) -> list[int]:
+        if self._mach is None:
+            # user nice system idle iowait irq softirq steal. Idle and iowait are not
+            # busy; steal is time other virtual machines got, not processes here.
+            fields = [int(x) for x in Path("/proc/stat").read_text().split("\n", 1)[0].split()[1:9]]
+            return [fields[0], fields[1], fields[2], fields[5], fields[6]]
+        ctypes, lib, host = self._mach
+        ticks, count = (ctypes.c_uint * 4)(), ctypes.c_uint(4)
+        # HOST_CPU_LOAD_INFO: user, system, idle, nice ticks summed over every core.
+        if lib.host_statistics(host, 3, ticks, ctypes.byref(count)):
+            raise OSError("host_statistics(HOST_CPU_LOAD_INFO) failed")
+        return [ticks[0], ticks[1], ticks[3]]
+
+    @staticmethod
+    def _own_seconds() -> float:
+        import resource
+        me = os.getpid()
+        used = sum(r.ru_utime + r.ru_stime for r in (resource.getrusage(resource.RUSAGE_SELF),
+                                                      resource.getrusage(resource.RUSAGE_CHILDREN)))
+        table = cpu_table()
         children: dict[int, list[int]] = {}
         for pid, (ppid, _) in table.items():
             children.setdefault(ppid, []).append(pid)
-        tree, stack = set(), [self.root]
+        stack, seen = list(children.get(me, [])), set()
         while stack:
             pid = stack.pop()
-            if pid not in tree:
-                tree.add(pid)
+            if pid not in seen:
+                seen.add(pid)
+                used += table[pid][1]
                 stack.extend(children.get(pid, []))
-        used = sum(max(0.0, cpu - before.get(pid, (0, 0.0))[1])
-                   for pid, (_, cpu) in table.items() if pid not in tree)
-        return used / (now - then)
+        return used
 
-
-def own_load(load_1m: float, own_cores: float) -> float:
-    """load1 without the measured daemon's own share."""
-    return load_1m - own_cores
+    def sample(self) -> float | None:
+        now, busy, own = time.monotonic(), self._host_busy_ticks(), self._own_seconds()
+        last, self._last = self._last, (now, busy, own)
+        if last is None or now <= last[0]:
+            return None
+        then, busy_before, own_before = last
+        wrap = self.MACH_WRAP if self._mach else None
+        ticks = sum((b - a) % wrap if wrap else b - a for a, b in zip(busy_before, busy))
+        return (ticks / os.sysconf("SC_CLK_TCK") - (own - own_before)) / (now - then)
 
 
 def probe_quiet(probe: dict) -> bool:
-    """A probe without a foreign CPU measurement is not quiet."""
-    foreign_cores = probe.get("foreign_cores")
-    return (own_load(probe.get("load", [99])[0], probe.get("own_cores", 0.0)) < QUIET_LOAD_1M
-            and foreign_cores is not None and foreign_cores < QUIET_FOREIGN_CORES
-            and not probe.get("foreign"))
+    """No foreign build or benchmark, and a foreign CPU measurement to judge."""
+    return probe.get("foreign_cores") is not None and not probe.get("foreign")
+
+
+def host_quiet(probes: list[dict]) -> bool:
+    """Every probe quiet and foreign CPU under the limit in every 30 s window."""
+    if not probes or not all(probe_quiet(p) for p in probes):
+        return False
+    cores = [p["foreign_cores"] for p in probes]
+    width = min(QUIET_WINDOW_PROBES, len(cores))
+    return all(sum(cores[i:i + width]) / width < QUIET_FOREIGN_CORES for i in range(len(cores) - width + 1))
 
 
 def host_probe(foreign_cpu: ForeignCpu, own_cores: float = 0.0) -> dict:
@@ -391,9 +427,9 @@ class Daemon:
     def observe_cpu(self, now: float, used: float | None) -> None:
         """Fold one CPU-time sample into the damped share.
 
-        load1 is an exponentially damped average with a 60 s time constant; the
-        share is damped the same way. Foreign CPU is measured directly, so this
-        estimate need not err low to keep foreign load visible.
+        load1 is an exponentially damped average with a 60 s time constant. Each
+        increment is damped by one extra step, so the estimate stays below the
+        daemon's true share and never hides foreign load.
         """
         if used is None:
             return
@@ -403,7 +439,7 @@ class Daemon:
             if dt > 0:
                 a = math.exp(-dt / LOAD_TIME_CONSTANT)
                 cores = max(0.0, used - before) / dt
-                self.own_cores = self.own_cores * a + cores * (1 - a)
+                self.own_cores = self.own_cores * a + cores * (1 - a) * a
         self._last_cpu = (now, used)
 
     def own_cores_at(self, now: float) -> float:
@@ -556,9 +592,9 @@ def measure(args) -> dict:
     concurrency = args.concurrency or envelope["workload"]["concurrent_sessions"]
     foreign_cpu = ForeignCpu()
     foreign_cpu.sample()
-    time.sleep(PROBE_SECONDS)
+    time.sleep(PROBE_SECONDS * QUIET_WINDOW_PROBES)
     start_probe = host_probe(foreign_cpu)
-    if not args.allow_noisy and not start_probe["quiet"]:
+    if not args.allow_noisy and not host_quiet([start_probe]):
         sys.exit(f"host not quiet at start: {start_probe}; pass --allow-noisy for a diagnostic run")
     if args.samples % concurrency:
         sys.exit("--samples must be a multiple of the concurrent session count")
@@ -644,7 +680,7 @@ def measure(args) -> dict:
                      "daemon_args": [], "pipeline_ids_distinct": len(pipeline_ids)},
         "host": {"os": platform.system(), "release": platform.release(), "machine": platform.machine(),
                  "cpu_count": os.cpu_count(), "probes": probes},
-        "quiet": all(p["quiet"] for p in probes),
+        "quiet": host_quiet(probes),
         "output_sha256": digest_outputs(outputs),
         "samples_ms": {"turn": turn_ms, "reclean": reclean_ms, "restore": restore_ms,
                        "cold_start": [c * 1000 for c, _ in cold]},
@@ -675,7 +711,7 @@ def check(receipt: dict, budgets: dict) -> list[str]:
     if envelope is None:
         return [f"unknown envelope {receipt['envelope']!r}"]
     probes = receipt.get("host", {}).get("probes") or []
-    if len(probes) < 2 or not all(probe_quiet(p) for p in probes):
+    if len(probes) < 2 or not host_quiet(probes):
         failures.append("host was not quiet at every probe; the receipt is diagnostic only")
     cpus = receipt.get("host", {}).get("cpu_count") or 0
     if probes and (probes[0].get("own_cores", 0.0) != 0.0

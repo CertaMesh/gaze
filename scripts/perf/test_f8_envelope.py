@@ -13,7 +13,7 @@ QUIET = {"load": [0.5, 0.5, 0.5], "foreign_cores": 0.7, "foreign": [], "quiet": 
 
 
 def receipt(turn, quiet=True, concurrency=1, **overrides):
-    probes = [QUIET, QUIET if quiet else {"load": [6.0, 3.0, 2.0], "foreign_cores": 0.7, "foreign": [], "quiet": False}, QUIET]
+    probes = [QUIET, QUIET if quiet else {"load": [6.0, 3.0, 2.0], "foreign_cores": 5.0, "foreign": [], "quiet": False}, QUIET]
     base = {
         "schema": f8.SCHEMA, "envelope": "laptop", "quiet": True,
         "budgets_sha256": f8.sha256_file(f8.BUDGETS),
@@ -43,7 +43,7 @@ def test_p99_allows_one_slow_turn_in_one_hundred_but_not_two():
     assert f8.check(receipt(turns), BUDGETS) == ["turn_p99_ms: 1200.0 exceeds budget 1000"]
 
 
-def test_load_in_the_middle_of_a_run_fails_even_if_the_stored_flag_says_quiet():
+def test_foreign_cpu_in_the_middle_of_a_run_fails_even_if_the_stored_flag_says_quiet():
     failures = f8.check(receipt([100.0] * 100, quiet=False, rss_bytes={"steady": None, "peak": 1}), BUDGETS)
     assert any("not quiet" in f for f in failures)
     assert "steady_rss_bytes: missing measurement (not a pass)" in failures
@@ -111,21 +111,23 @@ def test_exchange_reads_a_burst_of_replies_written_at_once(tmp_path, monkeypatch
     assert daemon.proc.returncode == 0 and daemon.peak > 0
 
 
-def test_the_daemons_own_cores_do_not_count_as_foreign_load():
-    busy_self = {"load": [4.5, 2.0, 1.0], "own_cores": 3.4, "foreign_cores": 0.7, "foreign": [], "quiet": True}
-    busy_other = {"load": [4.5, 2.0, 1.0], "own_cores": 1.0, "foreign_cores": 0.7, "foreign": [], "quiet": True}
+def test_load1_without_foreign_cpu_does_not_fail_the_receipt():
+    # macOS load1 also counts threads waiting on disk I/O; only foreign CPU gates.
+    io_wait = dict(QUIET, load=[6.4, 4.2, 3.4], own_cores=3.4)
     r = receipt([100.0] * 100)
-    r["host"]["probes"] = [QUIET, busy_self, QUIET]
+    r["host"]["probes"] = [QUIET, io_wait, QUIET]
     assert f8.check(r, BUDGETS) == []
-    r["host"]["probes"] = [QUIET, busy_other, QUIET]
-    assert any("not quiet" in f for f in f8.check(r, BUDGETS))
 
 
-def test_a_competing_busy_process_fails_the_probe_even_at_low_load():
-    # load1 can lag or sit low; foreign CPU measured directly still flags a competitor.
-    competitor = dict(QUIET, foreign_cores=f8.QUIET_FOREIGN_CORES + 0.2)
+def test_a_sustained_competitor_fails_but_a_brief_burst_does_not():
+    # Twelve 5 s probes at an idle ambient 0.7 cores, with a burst or two competing cores.
+    ambient = [dict(QUIET, foreign_cores=0.7) for _ in range(12)]
     r = receipt([100.0] * 100)
-    r["host"]["probes"] = [QUIET, competitor, QUIET]
+    burst = ambient[:6] + [dict(QUIET, foreign_cores=4.0)] + ambient[6:]
+    r["host"]["probes"] = burst
+    assert f8.check(r, BUDGETS) == []
+    competitor = ambient[:6] + [dict(QUIET, foreign_cores=2.5) for _ in range(6)] + ambient[6:]
+    r["host"]["probes"] = competitor
     assert any("not quiet" in f for f in f8.check(r, BUDGETS))
 
 
@@ -135,23 +137,24 @@ def test_a_probe_without_a_foreign_cpu_measurement_is_not_quiet():
     assert any("not quiet" in f for f in f8.check(r, BUDGETS))
 
 
-def test_foreign_cpu_counts_a_busy_process_outside_the_tree_only():
-    # One busy child, sampled by two meters in the same window: one rooted at a
-    # sibling (the child is foreign there) and one rooted at this process (its own).
+def test_foreign_cpu_excludes_own_children_and_counts_other_processes():
+    # The same busy work, once as this process's children and once detached from
+    # it as a run of short-lived processes that exit between samples.
+    import shlex
     import subprocess
     import sys
     import time
-    sibling = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
-    busy = subprocess.Popen([sys.executable, "-c", "import time\nend = time.time() + 30\nwhile time.time() < end: pass"])
-    try:
-        time.sleep(0.5)
-        outside, own = f8.ForeignCpu(root=sibling.pid), f8.ForeignCpu()
-        outside.sample(), own.sample()
-        time.sleep(1.5)
-        foreign_outside, foreign_own = outside.sample(), own.sample()
-    finally:
-        busy.kill(), sibling.kill(), busy.wait(), sibling.wait()
-    assert foreign_outside - foreign_own > 0.6
+    burst = "import time\nend = time.time() + 0.25\nwhile time.time() < end: pass"
+    meter = f8.ForeignCpu()
+    meter.sample()
+    for _ in range(6):
+        subprocess.run([sys.executable, "-c", burst], check=True)
+    own = meter.sample()
+    loop = " ; ".join([shlex.join([sys.executable, "-c", burst])] * 6)
+    subprocess.run(["sh", "-c", f"( {loop} ) >/dev/null 2>&1 &"], check=True)
+    time.sleep(2.0)
+    other = meter.sample()
+    assert other - own > 0.4
 
 
 def test_cpu_seconds_reads_this_process():
@@ -164,14 +167,14 @@ def test_cpu_seconds_reads_this_process():
     assert f8.cpu_seconds(os.getpid()) - start >= 0.2
 
 
-def test_own_share_tracks_what_the_daemon_added_to_load1():
-    # Four busy cores for 30 s add 4 * (1 - e^-0.5) to load1, and the share must say so.
+def test_own_share_never_exceeds_what_the_daemon_added_to_load1():
+    # Four busy cores for 30 s add 4 * (1 - e^-0.5) to load1; the estimate must stay below.
     import math
     daemon = f8.Daemon.__new__(f8.Daemon)
     daemon._last_cpu, daemon.own_cores = None, 0.0
     for step in range(7):
         daemon.observe_cpu(step * 5.0, step * 5.0 * 4)
-    assert math.isclose(daemon.own_cores, 4 * (1 - math.exp(-0.5)), rel_tol=1e-9)
+    assert 0 < daemon.own_cores <= 4 * (1 - math.exp(-0.5))
     assert daemon.own_cores_at(30.0 + 60.0) < daemon.own_cores * 0.37
 
 
