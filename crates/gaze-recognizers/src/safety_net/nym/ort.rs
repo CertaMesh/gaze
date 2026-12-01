@@ -2,7 +2,9 @@
 
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+
+use ort::AsPointer;
 
 use super::reuse::{self, InferenceRequest, View, WindowKey};
 
@@ -24,8 +26,8 @@ const DEFAULT_MAX_INPUT_BYTES: usize = 1024 * 1024;
 /// trades latency against CPU. Lower it with [`NymConfig::with_intra_threads`] when
 /// the caller's own thread pool needs the cores.
 pub const DEFAULT_NYM_INTRA_THREADS: NonZeroUsize = NonZeroUsize::new(4).unwrap();
-/// Window workers: ORT sessions that share prepacked weights and score a request's
-/// uncached windows in parallel. Each window's scores do not depend on which
+/// Window workers: threads that score a request's uncached windows in parallel on
+/// the one shared ORT session. Each window's scores do not depend on which
 /// session ran it, and windows merge in plan order, so output is identical for any count.
 pub const DEFAULT_NYM_WINDOW_WORKERS: NonZeroUsize = NonZeroUsize::new(1).unwrap();
 
@@ -130,8 +132,8 @@ pub(crate) struct NymOrtBackend {
     config: NymConfig,
     generation: u64,
     tokenizer: tokenizers::Tokenizer,
-    /// One session per window worker; they share prepacked weights.
-    sessions: Vec<Mutex<ort::session::Session>>,
+    /// One session; window workers call ONNX Runtime's thread-safe `Run` on it concurrently.
+    session: ort::session::Session,
     bos: u32,
     eos: u32,
 }
@@ -180,32 +182,24 @@ impl NymOrtBackend {
 
         drop(tokenizer_load);
         let model_load = gaze_types::perf_span!("model_load_ns");
-        let prepacked = ort::session::builder::PrepackedWeights::new();
-        let sessions = (0..config.window_workers.get())
-            .map(|_| {
-                ort::session::Session::builder()
-                    .map_err(|err| unavailable("ort session failed to initialize", &err))?
-                    .with_intra_threads(config.intra_threads.get())
-                    .map_err(|err| unavailable("ort intra-op threads failed", &err))?
-                    .with_inter_threads(1)
-                    .map_err(|err| unavailable("ort inter-op threads failed", &err))?
-                    .with_parallel_execution(false)
-                    .map_err(|err| unavailable("ort sequential execution failed", &err))?
-                    .with_deterministic_compute(true)
-                    .map_err(|err| unavailable("ort deterministic compute failed", &err))?
-                    .with_prepacked_weights(&prepacked)
-                    .map_err(|err| unavailable("ort prepacked weights failed", &err))?
-                    .commit_from_file(config.model_dir.join(NYM_SMALL_MODEL_FILE))
-                    .map(Mutex::new)
-                    .map_err(|err| unavailable("ort model failed to load", &err))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let session = ort::session::Session::builder()
+            .map_err(|err| unavailable("ort session failed to initialize", &err))?
+            .with_intra_threads(config.intra_threads.get())
+            .map_err(|err| unavailable("ort intra-op threads failed", &err))?
+            .with_inter_threads(1)
+            .map_err(|err| unavailable("ort inter-op threads failed", &err))?
+            .with_parallel_execution(false)
+            .map_err(|err| unavailable("ort sequential execution failed", &err))?
+            .with_deterministic_compute(true)
+            .map_err(|err| unavailable("ort deterministic compute failed", &err))?
+            .commit_from_file(config.model_dir.join(NYM_SMALL_MODEL_FILE))
+            .map_err(|err| unavailable("ort model failed to load", &err))?;
         drop(model_load);
         Ok(Self {
             config,
             generation: reuse::model_generation(),
             tokenizer,
-            sessions,
+            session,
             bos,
             eos,
         })
@@ -272,7 +266,7 @@ impl NymOrtBackend {
             #[cfg(feature = "test-support")]
             if let Some(rows) = &cached {
                 if reuse::verification_enabled() {
-                    let fresh = self.run_window(0, window_ids)?;
+                    let fresh = self.run_window(window_ids)?;
                     if !rows
                         .iter()
                         .flatten()
@@ -310,7 +304,7 @@ impl NymOrtBackend {
         Ok((offsets, scores))
     }
 
-    /// Runs the windows at `misses` on the worker sessions, each on one session at a time.
+    /// Runs the windows at `misses` on up to `window_workers` threads sharing the session.
     /// Results come back indexed by window, so merge order never depends on scheduling.
     #[allow(clippy::type_complexity)]
     fn run_windows(
@@ -320,10 +314,10 @@ impl NymOrtBackend {
         misses: &[usize],
     ) -> Vec<Option<Result<Vec<[f32; NUM_LABELS]>, SafetyNetError>>> {
         let mut out = (0..windows.len()).map(|_| None).collect::<Vec<_>>();
-        let workers = self.sessions.len().min(misses.len());
+        let workers = self.config.window_workers.get().min(misses.len());
         if workers <= 1 {
             for &index in misses {
-                out[index] = Some(self.run_window(0, &ids[windows[index].clone()]));
+                out[index] = Some(self.run_window(&ids[windows[index].clone()]));
             }
             return out;
         }
@@ -334,14 +328,14 @@ impl NymOrtBackend {
         let next = std::sync::atomic::AtomicUsize::new(0);
         let results = std::thread::scope(|scope| {
             let handles = (0..workers)
-                .map(|worker| {
+                .map(|_| {
                     let next = &next;
                     scope.spawn(move || {
                         let mut done = Vec::new();
                         loop {
                             let slot = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                             let Some(&index) = misses.get(slot) else { break };
-                            done.push((index, self.run_window(worker, &ids[windows[index].clone()])));
+                            done.push((index, self.run_window(&ids[windows[index].clone()])));
                         }
                         done
                     })
@@ -365,7 +359,6 @@ impl NymOrtBackend {
 
     fn run_window(
         &self,
-        worker: usize,
         ids: &[u32],
     ) -> Result<Vec<[f32; NUM_LABELS]>, SafetyNetError> {
         let runtime = |what: &str, err: &dyn std::fmt::Display| SafetyNetError::Runtime {
@@ -383,26 +376,14 @@ impl NymOrtBackend {
         let mask_tensor = ort::value::Tensor::from_array((shape, vec![1i64; seq_len]))
             .map_err(|err| runtime("attention_mask tensor failed", &err))?;
 
+        // No lock: the wait clock stays so the hook contract keeps one wait per window.
         let wait_perf = gaze_types::perf_span!("nym_mutex_wait_ns");
-        let mut session = self.sessions[worker].lock().map_err(|_| SafetyNetError::Runtime {
-            message: "nym ort session lock poisoned".to_string(),
-        })?;
         drop(wait_perf);
         let ort_perf = gaze_types::perf_span!("nym_ort_ns");
         gaze_types::perf_count!("nym_windows", 1);
-        let outputs = session
-            .run(ort::inputs![
-                "input_ids" => ids_tensor,
-                "attention_mask" => mask_tensor,
-            ])
+        let logits = run_shared(&self.session, [ids_tensor.ptr(), mask_tensor.ptr()])
             .map_err(|err| runtime("ort inference failed", &err))?;
         drop(ort_perf);
-        let (_, logits) = outputs
-            .iter()
-            .next()
-            .ok_or_else(|| SafetyNetError::InvalidOutput {
-                message: "nym ort returned no output tensor".to_string(),
-            })?;
         let (dims, flat) =
             logits
                 .try_extract_tensor::<f32>()
@@ -424,6 +405,48 @@ impl NymOrtBackend {
             .map(|position| softmax_row(&flat[position * NUM_LABELS..(position + 1) * NUM_LABELS]))
             .collect()
     }
+}
+
+/// One inference on a session that other threads may be running at the same time.
+///
+/// ONNX Runtime documents `OrtApi::Run` as safe to call concurrently on one session;
+/// `ort` exposes it only through `&mut Session`, so this calls it through `&Session`.
+fn run_shared(
+    session: &ort::session::Session,
+    inputs: [*const ort::sys::OrtValue; 2],
+) -> Result<ort::value::DynValue, String> {
+    let output = session.outputs().first().ok_or("model has no output")?;
+    let output_name =
+        std::ffi::CString::new(output.name()).map_err(|_| "output name has a NUL byte")?;
+    let input_names = [c"input_ids".as_ptr(), c"attention_mask".as_ptr()];
+    let output_names = [output_name.as_ptr()];
+    let mut out: *mut ort::sys::OrtValue = std::ptr::null_mut();
+    let api = ort::api();
+    // SAFETY: the session, both input values and every name outlive the call, the
+    // name and value arrays have the lengths passed, and `out` receives one value.
+    let status = unsafe {
+        (api.Run)(
+            session.ptr().cast_mut(),
+            std::ptr::null(),
+            input_names.as_ptr(),
+            inputs.as_ptr(),
+            inputs.len(),
+            output_names.as_ptr(),
+            output_names.len(),
+            &mut out,
+        )
+    };
+    if !status.0.is_null() {
+        // SAFETY: a non-null status carries a NUL-terminated message and is released once.
+        let message = unsafe { std::ffi::CStr::from_ptr((api.GetErrorMessage)(status.0)) }
+            .to_string_lossy()
+            .into_owned();
+        unsafe { (api.ReleaseStatus)(status.0) };
+        return Err(message);
+    }
+    let out = std::ptr::NonNull::new(out).ok_or("ort returned no output value")?;
+    // SAFETY: `out` is the value Run just created; the session handle keeps it alive.
+    Ok(unsafe { ort::value::DynValue::from_ptr(out, Some(session.inner())) })
 }
 
 /// Drops tokens that could echo input (emails, long digit runs) from runtime error text.
