@@ -84,6 +84,126 @@ def machine_identity() -> dict:
     return {"system": system, "os_build_sha256": digest(os_build), "hardware_sha256": digest(hardware)}
 
 
+def _darwin_images() -> tuple[Path, set[Path]]:
+    import ctypes
+
+    dyld = ctypes.CDLL(None)
+    try:
+        count = dyld._dyld_image_count
+        name = dyld._dyld_get_image_name
+    except AttributeError as error:
+        raise ValueError('dyld image enumeration unavailable') from error
+    count.argtypes, count.restype = [], ctypes.c_uint32
+    name.argtypes, name.restype = [ctypes.c_uint32], ctypes.c_char_p
+    size = count()
+    paths = []
+    for i in range(size):
+        value = name(i)
+        if not value or not os.path.isabs(value):
+            raise ValueError('unverifiable dyld image')
+        paths.append(Path(os.fsdecode(value)).resolve())
+    if not paths or count() != size or len(set(paths)) != size:
+        raise ValueError('unstable or ambiguous dyld image inventory')
+    return paths[0], set(paths)
+
+
+def _darwin_commands(binary: Path):
+    """Only read the running architecture. LC_ID_DYLIB names self, not a dependency."""
+    import re
+
+    output = _command('/usr/bin/otool', '-arch', platform.machine(), '-l', str(binary))
+    blocks = re.split(r'^Load command \d+\s*$', output, flags=re.MULTILINE)[1:]
+    if not blocks:
+        raise ValueError(f'no Mach-O load commands: {binary}')
+    install_name, deps, rpaths = None, [], []
+    for block in blocks:
+        cmd = re.search(r'^\s*cmd (\S+)$', block, re.MULTILINE)
+        if not cmd:
+            raise ValueError('unverifiable Mach-O load command')
+        kind = cmd[1]
+        if kind not in {'LC_ID_DYLIB', 'LC_RPATH', 'LC_LOAD_DYLIB', 'LC_LOAD_WEAK_DYLIB',
+                        'LC_REEXPORT_DYLIB', 'LC_LAZY_LOAD_DYLIB', 'LC_LOAD_UPWARD_DYLIB'}:
+            continue
+        value = re.search(r'^\s*(?:name|path) (.+) \(offset \d+\)$', block, re.MULTILINE)
+        if not value:
+            raise ValueError(f'unverifiable {kind}: {binary}')
+        if kind == 'LC_ID_DYLIB':
+            install_name = value[1]
+        elif kind == 'LC_RPATH':
+            rpaths.append(value[1])
+        else:
+            deps.append(value[1])
+    return install_name, deps, rpaths
+
+
+def _darwin_libraries(roots: set[Path], os_build: str) -> dict:
+    from functools import cache
+
+    commands = cache(_darwin_commands)
+    executable, loaded = _darwin_images()
+    apple = ('/usr/lib/', '/System/Library/')
+    libraries = {}
+
+    def anchor(value, owner):
+        head, _, tail = value.partition('/')
+        if head in ('@loader_path', '@executable_path'):
+            return ((owner if head == '@loader_path' else executable).parent / tail).resolve()
+        if Path(value).is_absolute():
+            return Path(value).resolve()
+        raise ValueError(f'unverifiable Darwin path: {value}')
+
+    @cache
+    def install_names():
+        return {path: commands(path)[0] for path in loaded if not str(path).startswith(apple)}
+
+    pending = [(path.resolve(), path.resolve() in loaded) for path in sorted(roots)]
+    seen = set()
+    while pending:
+        owner, live = pending.pop()
+        if (owner, live) in seen:
+            continue
+        seen.add((owner, live))
+        install_name, deps, rpaths = commands(owner)
+        # otool -L included absolute self IDs in previously successful inventories.
+        if install_name and Path(install_name).is_absolute():
+            deps = [install_name, *deps]
+        for name in deps:
+            path = Path(name)
+            if not path.is_absolute():
+                if not live:
+                    raise ValueError(f'unloaded root has unverifiable edge: {owner}: {name}')
+                if name.startswith('@rpath/'):
+                    suffix = name.removeprefix('@rpath/')
+                    if not suffix or suffix.startswith('/') or '..' in Path(suffix).parts:
+                        raise ValueError(f'unverifiable Darwin path: {name}')
+                    candidates = {(anchor(rpath, owner) / suffix).resolve() for rpath in rpaths} & loaded
+                    # A matching install name alone cannot establish the owner's binding.
+                    # Refuse competing images even outside this owner's local runpaths.
+                    possible = {p for p, ident in install_names().items()
+                                if ident == name or str(p).endswith('/' + suffix)}
+                    if len(possible | candidates) > 1:
+                        raise ValueError(f'ambiguous loaded dependency: {owner}: {name}')
+                    candidates &= {p for p, ident in install_names().items() if ident == name}
+                else:
+                    candidates = {anchor(name, owner)} & loaded
+                if len(candidates) != 1:
+                    raise ValueError(f'unresolved loaded dependency: {owner}: {name}')
+                path, = candidates
+                libraries[f'{owner}: {name}'] = {'loaded_path': str(path)}
+            if str(path).startswith(apple) and '..' not in path.parts:
+                libraries[str(path)] = {'apple_os_build': digest(os_build)}
+            else:
+                target = path.resolve()
+                if live and target not in loaded:
+                    raise ValueError(f'unresolved loaded dependency: {owner}: {name}')
+                if not path.is_file():
+                    raise ValueError(f'missing dynamic library: {path}')
+                if str(path) not in libraries:
+                    libraries[str(path)] = {'sha256': file_digest(path)}
+                pending.append((target, live))
+    return libraries
+
+
 def native_runtime(binaries: dict[str, Path]) -> dict:
     """Bind the actual loader closure, including OS-shipped shared-cache libraries."""
     native_roots = {Path(sys.executable), *binaries.values()}
@@ -128,25 +248,7 @@ def native_runtime(binaries: dict[str, Path]) -> dict:
     system, os_build, hardware = _machine()
     libraries = {}
     if system == "Darwin":
-        pending = list(native_roots)
-        seen = set()
-        while pending:
-            binary = pending.pop()
-            if binary in seen:
-                continue
-            seen.add(binary)
-            for line in _command("/usr/bin/otool", "-L", str(binary)).splitlines()[1:]:
-                name = line.strip().split(" (", 1)[0]
-                path = Path(name)
-                if not path.is_absolute():
-                    raise ValueError("unresolved dynamic library")
-                if name.startswith(("/usr/lib/", "/System/Library/")):
-                    libraries[name] = {"apple_os_build": digest(os_build)}
-                elif path.is_file():
-                    libraries[name] = {"sha256": file_digest(path)}
-                    pending.append(path)
-                else:
-                    raise ValueError("missing dynamic library")
+        libraries = _darwin_libraries(native_roots, os_build)
     else:
         # Sorted, so the walk order (and which side reaches a shared library first) is fixed.
         pending = [(path, path in unimported) for path in sorted(native_roots)]
