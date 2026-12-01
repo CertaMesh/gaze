@@ -84,24 +84,65 @@ def machine_identity() -> dict:
     return {"system": system, "os_build_sha256": digest(os_build), "hardware_sha256": digest(hardware)}
 
 
+def _verify_mapped_file(path: Path, mapped_device: int, mapped_inode: int, process_start_ns: int):
+    disk = path.stat()
+    if ((disk.st_dev, disk.st_ino) != (mapped_device, mapped_inode)
+            or max(disk.st_ctime_ns, disk.st_mtime_ns) >= process_start_ns):
+        raise ValueError(f'loaded image differs from disk or changed since process start: {path}')
+
+
 def _darwin_images() -> tuple[Path, set[Path]]:
     import ctypes
+    import struct
 
     dyld = ctypes.CDLL(None)
     try:
         count = dyld._dyld_image_count
         name = dyld._dyld_get_image_name
+        header = dyld._dyld_get_image_header
+        info = ctypes.CDLL('/usr/lib/libproc.dylib').proc_pidinfo
     except AttributeError as error:
         raise ValueError('dyld image enumeration unavailable') from error
     count.argtypes, count.restype = [], ctypes.c_uint32
     name.argtypes, name.restype = [ctypes.c_uint32], ctypes.c_char_p
+    header.argtypes, header.restype = [ctypes.c_uint32], ctypes.c_void_p
+    info.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
+    info.restype = ctypes.c_int
+
+    def pidinfo(flavor, address, size):
+        buf = ctypes.create_string_buffer(size)
+        if info(os.getpid(), flavor, address, buf, size) != size:
+            raise ValueError('unverifiable Darwin process or mapping information')
+        return buf.raw
+
+    # sys/proc_info.h: PROC_PIDTBSDINFO, proc_bsdinfo ends in start seconds/useconds.
+    bsd = struct.Struct('=12I16s32s6IQQ')
+    sec, usec = bsd.unpack(pidinfo(3, 0, bsd.size))[-2:]
+    start_ns = sec * 1_000_000_000 + usec * 1000
+    # PROC_PIDREGIONPATHINFO: proc_regioninfo + vnode_info_path. Its vnode stat
+    # identifies the backing object, even if the pathname now names a replacement.
+    region = struct.Struct('=4IQ14IQQ')
     size = count()
     paths = []
     for i in range(size):
         value = name(i)
         if not value or not os.path.isabs(value):
             raise ValueError('unverifiable dyld image')
-        paths.append(Path(os.fsdecode(value)).resolve())
+        reported = Path(os.fsdecode(value))
+        path = reported.resolve()
+        system_image = ('/usr/lib/', '/System/Library/')
+        if not (str(reported).startswith(system_image) and str(path).startswith(system_image)
+                and '..' not in reported.parts):
+            address = header(i)
+            if not address:
+                raise ValueError('missing loaded image header')
+            data = pidinfo(8, address, region.size + 152 + 1024)
+            base, length = region.unpack_from(data)[-2:]
+            device, _, _, inode = struct.unpack_from('=IHHQ', data, region.size)
+            if not base <= address < base + length or not inode:
+                raise ValueError(f'no backing vnode for loaded image: {path}')
+            _verify_mapped_file(path, device, inode, start_ns)
+        paths.append(path)
     if not paths or count() != size or len(set(paths)) != size:
         raise ValueError('unstable or ambiguous dyld image inventory')
     return paths[0], set(paths)
@@ -132,7 +173,11 @@ def _darwin_commands(binary: Path):
         elif kind == 'LC_RPATH':
             rpaths.append(value[1])
         else:
-            deps.append(value[1])
+            # New dylib_use_command layouts also carry per-edge flags. Don't
+            # interpret one as an old unconditional dylib_command (nameoff 24).
+            if not value[0].endswith('(offset 24)'):
+                raise ValueError(f'unverified dylib use flags: {binary}: {value[1]}')
+            deps.append((kind, value[1]))
     return install_name, deps, rpaths
 
 
@@ -166,8 +211,10 @@ def _darwin_libraries(roots: set[Path], os_build: str) -> dict:
         install_name, deps, rpaths = commands(owner)
         # otool -L included absolute self IDs in previously successful inventories.
         if install_name and Path(install_name).is_absolute():
-            deps = [install_name, *deps]
-        for name in deps:
+            deps = [('LC_ID_DYLIB', install_name), *deps]
+        for kind, name in deps:
+            if kind in ('LC_LOAD_WEAK_DYLIB', 'LC_LAZY_LOAD_DYLIB'):
+                raise ValueError(f'unverified optional binding: {owner}: {kind} {name}')
             path = Path(name)
             if not path.is_absolute():
                 if not live:
@@ -201,6 +248,8 @@ def _darwin_libraries(roots: set[Path], os_build: str) -> dict:
                 if str(path) not in libraries:
                     libraries[str(path)] = {'sha256': file_digest(path)}
                 pending.append((target, live))
+    if (executable, loaded) != _darwin_images():
+        raise ValueError('loaded images changed during runtime inventory')
     return libraries
 
 
@@ -246,6 +295,7 @@ def native_runtime(binaries: dict[str, Path]) -> dict:
     # instead of refusing the whole inventory.
     unimported = native_roots - loaded_roots
     system, os_build, hardware = _machine()
+    root_hashes = {str(path): file_digest(path) for path in sorted(native_roots)}
     libraries = {}
     if system == "Darwin":
         libraries = _darwin_libraries(native_roots, os_build)
@@ -280,8 +330,8 @@ def native_runtime(binaries: dict[str, Path]) -> dict:
                 pending.append((path, optional))
     return {"system": system, "os_build_sha256": digest(os_build),
             "hardware_sha256": digest(hardware), "libraries": libraries,
-            "native_roots": {str(path): file_digest(path) for path in sorted(native_roots)},
-            "python_sha256": file_digest(Path(sys.executable)),
+            "native_roots": root_hashes,
+            "python_sha256": root_hashes[str(Path(sys.executable))],
             "python_version": sys.version, "stdlib_sha256": digest(python_files),
             "packages_sha256": digest(packages)}
 
