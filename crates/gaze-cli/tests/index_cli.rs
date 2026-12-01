@@ -313,7 +313,9 @@ print(json.dumps({"text": text, "detected_spans": spans}))
     assert_eq!(refused.status.code(), Some(3), "default ingest must refuse");
     let stderr = String::from_utf8_lossy(&refused.stderr);
     assert!(
-        stderr.contains(r#""reason":"safety_net_fallback_residual_suspect""#),
+        stderr.contains(
+            r#"{"error":"SafetyNetFallback","exit":3,"reason":"safety_net_fallback_residual_suspect"}"#
+        ),
         "stderr={stderr}"
     );
 
