@@ -13,7 +13,7 @@ breaking change waits for 2.0.
 
 | Surface | Contract |
 | --- | --- |
-| CLI | Commands, flags, stdin/stdout formats, stderr error JSON and [exit codes](cli.md#exit-codes). See [CLI](cli.md). |
+| CLI | Commands, flags, stdin/stdout formats, stderr error JSON and [exit codes](../../crates/gaze-cli/README.md#exit-codes). See [CLI](cli.md). |
 | Policy TOML | The [policy schema](policy.md): every accepted key keeps its meaning, and a policy valid on 1.x stays valid on later 1.y. |
 | Daemon JSONL | The request and response messages of every [`gaze daemon`](cli.md#gaze-daemon) protocol version a 1.x release ships. |
 | Tokens, manifests and snapshots | Token spelling, the versioned manifest format and the `session_blob` / `SensitiveSnapshot` envelope; see [snapshot compatibility](#snapshot-and-manifest-compatibility). |
