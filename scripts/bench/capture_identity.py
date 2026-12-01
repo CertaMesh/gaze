@@ -181,7 +181,7 @@ def _darwin_commands(binary: Path):
     return install_name, deps, rpaths
 
 
-def _darwin_libraries(roots: set[Path], os_build: str) -> dict:
+def _darwin_libraries(roots: set[Path], os_build: str, *, child_roots=()) -> dict:
     from functools import cache
 
     commands = cache(_darwin_commands)
@@ -201,13 +201,15 @@ def _darwin_libraries(roots: set[Path], os_build: str) -> dict:
     def install_names():
         return {path: commands(path)[0] for path in loaded if not str(path).startswith(apple)}
 
-    pending = [(path.resolve(), path.resolve() in loaded) for path in sorted(roots)]
+    children = {p.resolve() for p in child_roots}
+    pending = [(p, p in loaded and p not in children, p not in children)
+               for p in sorted({p.resolve() for p in roots})]
     seen = set()
     while pending:
-        owner, live = pending.pop()
-        if (owner, live) in seen:
+        owner, live, in_python = pending.pop()
+        if (owner, live, in_python) in seen:
             continue
-        seen.add((owner, live))
+        seen.add((owner, live, in_python))
         install_name, deps, rpaths = commands(owner)
         # otool -L included absolute self IDs in previously successful inventories.
         if install_name and Path(install_name).is_absolute():
@@ -217,13 +219,24 @@ def _darwin_libraries(roots: set[Path], os_build: str) -> dict:
                 raise ValueError(f'unverified optional binding: {owner}: {kind} {name}')
             path = Path(name)
             if not path.is_absolute():
-                if not live:
+                if not live and not (in_python and name.startswith('@rpath/')):
                     raise ValueError(f'unloaded root has unverifiable edge: {owner}: {name}')
                 if name.startswith('@rpath/'):
                     suffix = name.removeprefix('@rpath/')
                     if not suffix or suffix.startswith('/') or '..' in Path(suffix).parts:
                         raise ValueError(f'unverifiable Darwin path: {name}')
-                    candidates = {(anchor(rpath, owner) / suffix).resolve() for rpath in rpaths} & loaded
+                    local = {(anchor(rpath, owner) / suffix).resolve() for rpath in rpaths}
+                    if not live:
+                        # An unobserved owner supplies no load chain. Require a unique
+                        # file at its own runpaths AND an already mapped exact install
+                        # name: dyld reuses that image before searching inherited paths.
+                        # A disk-only candidate might be rejected at map time, letting
+                        # dyld continue to an unknown inherited path. Never guess it.
+                        on_disk = {p for p in local if p.is_file()}
+                        if len(on_disk) != 1:
+                            raise ValueError(f'missing or ambiguous owner runpath: {owner}: {name}')
+                        local = on_disk
+                    candidates = local & loaded
                     # A matching install name alone cannot establish the owner's binding.
                     # Refuse competing images even outside this owner's local runpaths.
                     possible = {p for p, ident in install_names().items()
@@ -236,7 +249,7 @@ def _darwin_libraries(roots: set[Path], os_build: str) -> dict:
                 if len(candidates) != 1:
                     raise ValueError(f'unresolved loaded dependency: {owner}: {name}')
                 path, = candidates
-                libraries[f'{owner}: {name}'] = {'loaded_path': str(path)}
+                libraries[f'{owner}: {name}'] = {'loaded_path' if live else 'static_path': str(path)}
             if str(path).startswith(apple) and '..' not in path.parts:
                 libraries[str(path)] = {'apple_os_build': digest(os_build)}
             else:
@@ -247,7 +260,7 @@ def _darwin_libraries(roots: set[Path], os_build: str) -> dict:
                     raise ValueError(f'missing dynamic library: {path}')
                 if str(path) not in libraries:
                     libraries[str(path)] = {'sha256': file_digest(path)}
-                pending.append((target, live))
+                pending.append((target, in_python and target in loaded, in_python))
     if (executable, loaded) != _darwin_images():
         raise ValueError('loaded images changed during runtime inventory')
     return libraries
@@ -298,7 +311,7 @@ def native_runtime(binaries: dict[str, Path]) -> dict:
     root_hashes = {str(path): file_digest(path) for path in sorted(native_roots)}
     libraries = {}
     if system == "Darwin":
-        libraries = _darwin_libraries(native_roots, os_build)
+        libraries = _darwin_libraries(native_roots, os_build, child_roots=binaries.values())
     else:
         # Sorted, so the walk order (and which side reaches a shared library first) is fixed.
         pending = [(path, path in unimported) for path in sorted(native_roots)]

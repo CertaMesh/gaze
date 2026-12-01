@@ -51,13 +51,13 @@ class DarwinCaptureIdentityTests(unittest.TestCase):
                         library: (str(library), [required(system)], [])}
             with patch.object(identity, '_darwin_images', return_value=(root / 'python', {library})), \
                     patch.object(identity, '_darwin_commands', side_effect=commands.__getitem__):
-                self.assertEqual(identity._darwin_libraries({detector}, 'build'), {
+                self.assertEqual(identity._darwin_libraries({detector}, 'build', child_roots={detector}), {
                     str(library): {'sha256': identity.file_digest(library)},
                     system: {'apple_os_build': identity.digest('build')}})
                 # A child process cannot borrow the parent's live library binding.
                 commands[library] = (None, [required('@loader_path/external.dylib')], [])
                 with self.assertRaisesRegex(ValueError, 'unloaded root'):
-                    identity._darwin_libraries({detector}, 'build')
+                    identity._darwin_libraries({detector}, 'build', child_roots={detector})
 
     def test_token_edges_bind_transitive_bytes_and_require_loaded_images(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -85,7 +85,7 @@ class DarwinCaptureIdentityTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'ambiguous'):
                     closure()
                 loaded.remove(other)
-                for image in (owner, dep, leaf):
+                for image in (dep, leaf):
                     loaded.remove(image)
                     with self.subTest(image=image), self.assertRaises(ValueError):
                         closure()
@@ -100,3 +100,40 @@ class DarwinCaptureIdentityTests(unittest.TestCase):
         [(path, value)] = [(Path(k), v) for k, v in libs.items()
                            if 'sha256' in v and Path(k).name.startswith('libarrow_python.')]
         self.assertEqual(value, {'sha256': identity.file_digest(path)})
+
+    def test_unloaded_python_owner_requires_unique_local_and_mapped_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            owner, dep, leaf = (root / n for n in ('extension.so', 'lib.dylib', 'leaf'))
+            other = root / 'alternative/lib.dylib'
+            other.parent.mkdir()
+            for file in (owner, dep, leaf):
+                file.write_bytes(b'original')
+            name = '@rpath/lib.dylib'
+            key = f'{owner}: {name}'
+            commands = {owner: (None, [required(name)], ['@loader_path', '@loader_path/alternative']),
+                        dep: (name, [required(str(leaf))], []), leaf: (None, [], []), other: (name, [], [])}
+            loaded = {dep, leaf}
+            with patch.object(identity, '_darwin_images', return_value=(root / 'python', loaded)), \
+                    patch.object(identity, '_darwin_commands', side_effect=commands.__getitem__):
+                def closure():
+                    return identity._darwin_libraries({owner}, 'build')
+
+                original = closure()
+                self.assertEqual(original[key], {'static_path': str(dep)})
+                leaf.write_bytes(b'changed transitive dependency')
+                self.assertNotEqual(original[str(leaf)], closure()[str(leaf)])
+                other.write_bytes(b'competing file not loaded')
+                with self.assertRaisesRegex(ValueError, 'ambiguous owner runpath'):
+                    closure()
+                commands[owner] = (None, [required(name)], ['@loader_path'])
+                loaded.add(other)
+                with self.assertRaisesRegex(ValueError, 'ambiguous loaded dependency'):
+                    closure()
+                loaded.remove(other)
+                loaded.remove(dep)
+                with self.assertRaisesRegex(ValueError, 'unresolved loaded dependency'):
+                    closure()
+                dep.unlink()
+                with self.assertRaisesRegex(ValueError, 'missing or ambiguous owner runpath'):
+                    closure()
