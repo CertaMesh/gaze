@@ -251,7 +251,7 @@ impl NymOrtBackend {
         let chars = clean.chars().collect::<Vec<_>>();
         check_char_coverage(&chars, &offsets)?;
         let mut merger = RowMerger::new(ids.len());
-        let windows = plan_windows(ids.len()).collect::<Vec<_>>();
+        let windows = plan_windows(ids.len());
         let mut planned = Vec::with_capacity(windows.len());
         for window in &windows {
             let window_ids = &ids[window.clone()];
