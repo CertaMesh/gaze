@@ -3,7 +3,7 @@
   "rule": "Budgets are fixed before measuring and never adjusted after results, except by an explicit, dated amendment recorded in `amendments` with its reason and the measurements it rests on. A missing measurement is not a pass. Speedups must keep output byte-identical.",
   "envelopes": {
     "laptop": {
-      "machine": "MacBook Pro M5 Max, quiet (load1 < 2.0, no foreign build or benchmark)",
+      "machine": "MacBook Pro M5 Max, quiet (no foreign build or benchmark, under 1.5 cores of other CPU, load1 without the daemon under 3.0)",
       "release_gate": true,
       "workload": {
         "description": "warm daemon v2 session, 12-turn EN/DE history (~32 KiB), new message with PII sized uniformly 512-4096 bytes, gaze setup policy written by the binary itself, strict restore. Cold start: spawn to first validated clean with a warm page cache, at least 5 runs, maximum reported.",
