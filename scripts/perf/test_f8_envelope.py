@@ -9,16 +9,28 @@ SPEC.loader.exec_module(f8)
 BUDGETS = json.loads(f8.BUDGETS.read_text())
 
 
-QUIET = {"load": [0.5, 0.5, 0.5], "foreign_cores": 0.7, "foreign": [], "quiet": True}
+QUIET = {"load": [0.5, 0.5, 0.5], "foreign": [], "quiet": True}
+
+
+def foreign_record(cores=(0.7,) * 24, lengths=None, preflight_cores=0.3):
+    """A `foreign-cpu-v1` record: a 30 s preflight, then contiguous intervals."""
+    lengths = lengths or [5.0] * len(cores)
+    pre = {"start_s": 0.0, "end_s": 30.0, "busy_s": 30.0 * preflight_cores + 3.0, "own_s": 3.0, "foreign": []}
+    samples, t = [], 30.0
+    for c, n in zip(cores, lengths):
+        samples.append({"start_s": t, "end_s": t + n, "busy_s": c * n + 3.4 * n, "own_s": 3.4 * n, "foreign": []})
+        t += n
+    return {"rule": "foreign-cpu-v1", "preflight": pre, "samples": samples, "run_end_s": t, "error": None}
 
 
 def receipt(turn, quiet=True, concurrency=1, **overrides):
-    probes = [QUIET, QUIET if quiet else {"load": [6.0, 3.0, 2.0], "foreign_cores": 5.0, "foreign": [], "quiet": False}, QUIET]
+    probes = [QUIET, QUIET, QUIET]
+    record = foreign_record() if quiet else foreign_record(cores=(0.7,) * 6 + (2.6,) * 6 + (0.7,) * 6)
     base = {
         "schema": f8.SCHEMA, "envelope": "laptop", "quiet": True,
         "budgets_sha256": f8.sha256_file(f8.BUDGETS),
         "policy_source": "gaze setup --non-interactive",
-        "host": {"os": "Darwin", "machine": "arm64", "cpu_count": 18, "probes": probes},
+        "host": {"os": "Darwin", "machine": "arm64", "cpu_count": 18, "probes": probes, "foreign_cpu": record},
         "workload": {"concurrent_sessions": concurrency, "daemon_args": []},
         "samples_ms": {"turn": turn, "reclean": [100.0] * 20, "restore": [5.0] * 20, "cold_start": [900.0] * 5},
         "rss_bytes": {"steady": 800_000_000, "peak": 1_000_000_000},
@@ -43,7 +55,61 @@ def test_p99_allows_one_slow_turn_in_one_hundred_but_not_two():
     assert f8.check(receipt(turns), BUDGETS) == ["turn_p99_ms: 1200.0 exceeds budget 1000"]
 
 
-def test_foreign_cpu_in_the_middle_of_a_run_fails_even_if_the_stored_flag_says_quiet():
+def server_receipt(probes):
+    r = receipt([100.0] * 100, concurrency=4, envelope="server")
+    r["host"] = {"os": "Linux", "machine": "x86_64", "cpu_count": 4, "probes": probes}
+    return r
+
+
+def foreign_failures(record):
+    r = receipt([100.0] * 100)
+    r["host"]["foreign_cpu"] = record
+    return [f for f in f8.check(r, BUDGETS) if "not quiet" in f]
+
+
+def test_a_noisy_preflight_fails_however_quiet_the_run_after_it():
+    assert foreign_failures(foreign_record(preflight_cores=2.2))
+    assert foreign_failures(foreign_record(preflight_cores=1.5)) == []
+
+
+def test_foreign_cpu_windows_are_weighted_by_elapsed_time():
+    # One 14 s interval at 3.5 cores among 1 s intervals: an average over six
+    # samples would read 1.2 cores; over 30 s of elapsed time it is 2.0.
+    cores, lengths = (0.7,) * 20 + (3.5,) + (0.7,) * 16, [5.0] * 20 + [14.0] + [1.0] * 16
+    assert foreign_failures(foreign_record(cores=cores, lengths=lengths))
+
+
+def test_a_sustained_competitor_fails_but_a_brief_burst_does_not():
+    assert foreign_failures(foreign_record(cores=(0.7,) * 6 + (4.0,) + (0.7,) * 6)) == []
+    assert foreign_failures(foreign_record(cores=(0.7,) * 6 + (2.5,) * 6 + (0.7,) * 6))
+
+
+def test_gaps_stalls_short_coverage_and_sampler_failures_fail():
+    gap = foreign_record()
+    gap["samples"][5]["start_s"] += 1.0
+    stall = foreign_record(cores=(0.7,) * 3, lengths=[5.0, 16.0, 5.0])
+    short = foreign_record()
+    short["run_end_s"] += 5.0
+    failed = dict(foreign_record(), error="RuntimeError: process census failed")
+    missing = None
+    for record in (gap, stall, short, failed, missing):
+        assert foreign_failures(record), record
+
+
+def test_a_foreign_build_at_any_sample_fails_without_using_cpu():
+    record = foreign_record()
+    record["samples"][3]["foreign"] = ["cargo build"]
+    assert foreign_failures(record)
+
+
+def test_load1_without_foreign_cpu_does_not_fail_a_laptop_receipt():
+    # macOS load1 also counts threads waiting on disk I/O; the laptop rule gates on foreign CPU.
+    r = receipt([100.0] * 100)
+    r["host"]["probes"] = [QUIET, {"load": [6.4, 4.2, 3.4], "own_cores": 3.1, "foreign": [], "quiet": False}, QUIET]
+    assert f8.check(r, BUDGETS) == []
+
+
+def test_load_in_the_middle_of_a_run_fails_even_if_the_stored_flag_says_quiet():
     failures = f8.check(receipt([100.0] * 100, quiet=False, rss_bytes={"steady": None, "peak": 1}), BUDGETS)
     assert any("not quiet" in f for f in failures)
     assert "steady_rss_bytes: missing measurement (not a pass)" in failures
@@ -111,30 +177,40 @@ def test_exchange_reads_a_burst_of_replies_written_at_once(tmp_path, monkeypatch
     assert daemon.proc.returncode == 0 and daemon.peak > 0
 
 
-def test_load1_without_foreign_cpu_does_not_fail_the_receipt():
-    # macOS load1 also counts threads waiting on disk I/O; only foreign CPU gates.
-    io_wait = dict(QUIET, load=[6.4, 4.2, 3.4], own_cores=3.4)
-    r = receipt([100.0] * 100)
-    r["host"]["probes"] = [QUIET, io_wait, QUIET]
-    assert f8.check(r, BUDGETS) == []
+def test_the_server_keeps_the_load1_rule_and_the_daemons_own_cores_do_not_count():
+    busy_self = {"load": [3.5, 2.0, 1.0], "own_cores": 2.0, "foreign": [], "quiet": True}
+    busy_other = {"load": [3.5, 2.0, 1.0], "own_cores": 1.0, "foreign": [], "quiet": True}
+    assert not [f for f in f8.check(server_receipt([QUIET, busy_self, QUIET]), BUDGETS) if "not quiet" in f]
+    assert any("not quiet" in f for f in f8.check(server_receipt([QUIET, busy_other, QUIET]), BUDGETS))
 
 
-def test_a_sustained_competitor_fails_but_a_brief_burst_does_not():
-    # Twelve 5 s probes at an idle ambient 0.7 cores, with a burst or two competing cores.
-    ambient = [dict(QUIET, foreign_cores=0.7) for _ in range(12)]
-    r = receipt([100.0] * 100)
-    burst = ambient[:6] + [dict(QUIET, foreign_cores=4.0)] + ambient[6:]
-    r["host"]["probes"] = burst
-    assert f8.check(r, BUDGETS) == []
-    competitor = ambient[:6] + [dict(QUIET, foreign_cores=2.5) for _ in range(6)] + ambient[6:]
-    r["host"]["probes"] = competitor
-    assert any("not quiet" in f for f in f8.check(r, BUDGETS))
+def test_a_sibling_build_of_the_same_shell_is_foreign_but_a_child_is_not():
+    import subprocess
+    import sys
+    sleeper = [sys.executable, "-c", "import time; time.sleep(30)", "cargo", "build"]
+    probe = (f"import importlib.util; s = importlib.util.spec_from_file_location('f8', {str(f8.__file__)!r}); "
+             "m = importlib.util.module_from_spec(s); s.loader.exec_module(m); print(m.foreign_processes())")
+    script = f"{subprocess.list2cmdline(sleeper)} & S=$!; {subprocess.list2cmdline([sys.executable, '-c', probe])}; kill $S"
+    shell = subprocess.run(["sh", "-c", script], capture_output=True, text=True, timeout=60)
+    assert "cargo build" in shell.stdout, shell
+    before = f8.foreign_processes()
+    child = subprocess.Popen(sleeper)
+    try:
+        assert f8.foreign_processes() == before
+    finally:
+        child.kill(), child.wait()
 
 
-def test_a_probe_without_a_foreign_cpu_measurement_is_not_quiet():
-    r = receipt([100.0] * 100)
-    r["host"]["probes"] = [QUIET, {k: v for k, v in QUIET.items() if k != "foreign_cores"}, QUIET]
-    assert any("not quiet" in f for f in f8.check(r, BUDGETS))
+def test_a_failed_process_census_raises(monkeypatch):
+    import subprocess
+    monkeypatch.setattr(f8.subprocess, "run",
+                        lambda *a, **k: subprocess.CompletedProcess(a[0], 1, stdout="", stderr="denied"))
+    for census in (f8.foreign_processes, f8.cpu_table):
+        try:
+            census()
+        except RuntimeError:
+            continue
+        raise AssertionError(f"{census.__name__} did not fail closed")
 
 
 def test_foreign_cpu_excludes_own_children_and_counts_other_processes():
@@ -144,17 +220,17 @@ def test_foreign_cpu_excludes_own_children_and_counts_other_processes():
     import subprocess
     import sys
     import time
-    burst = "import time\nend = time.time() + 0.25\nwhile time.time() < end: pass"
-    meter = f8.ForeignCpu()
+    # Two parallel workers, each six 0.25 s bursts in separate processes.
+    burst = shlex.join([sys.executable, "-c", "import time\nend = time.time() + 0.25\nwhile time.time() < end: pass"])
+    work = " & ".join([f"( {' ; '.join([burst] * 6)} )"] * 2)
+    meter = f8.ForeignCpu(time.monotonic())
     meter.sample()
-    for _ in range(6):
-        subprocess.run([sys.executable, "-c", burst], check=True)
-    own = meter.sample()
-    loop = " ; ".join([shlex.join([sys.executable, "-c", burst])] * 6)
-    subprocess.run(["sh", "-c", f"( {loop} ) >/dev/null 2>&1 &"], check=True)
-    time.sleep(2.0)
-    other = meter.sample()
-    assert other - own > 0.4
+    subprocess.run(["sh", "-c", f"{work} ; wait"], check=True)
+    own = f8.foreign_cores(meter.sample())
+    subprocess.run(["sh", "-c", f"( {work} ; wait ) >/dev/null 2>&1 &"], check=True)
+    time.sleep(1.8)
+    other = f8.foreign_cores(meter.sample())
+    assert other - own > 1.0, (own, other)
 
 
 def test_cpu_seconds_reads_this_process():
