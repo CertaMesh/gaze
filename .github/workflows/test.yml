@@ -16,7 +16,10 @@ on:
         default: ''
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  # A new push to a PR cancels its superseded run. Every other run (merge
+  # queue, main, dispatch) gets a group of its own, so it is never cancelled
+  # or dropped as a pending run.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -153,6 +156,35 @@ jobs:
             df -Pk "$GITHUB_WORKSPACE" | awk 'NR == 2 { print $4 }' >> "$RUNNER_TEMP/gaze-disk-free-kib.txt"
             awk 'NR == 1 || $1 < min { min = $1 } END { printf "Minimum sampled free disk: %.2f GiB (%d KiB), %d samples, 5s interval\n", min / 1048576, min, NR }' "$RUNNER_TEMP/gaze-disk-free-kib.txt"
           fi
+
+  semver:
+    needs: [plan]
+    if: ${{ needs.plan.outputs.msrv == 'true' }}
+    name: Public API of gaze-pii and gaze-types (cargo-semver-checks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # 1.96.0
+        with:
+          toolchain: 1.96.0
+      - name: Set up OCR and sample disk space
+        uses: ./.github/actions/setup-ocr
+        with:
+          install-ocr: 'false'
+      - name: Install pinned cargo-semver-checks
+        shell: bash
+        run: |
+          archive=cargo-semver-checks-x86_64-unknown-linux-gnu.tar.gz
+          curl -fsSL -o "$RUNNER_TEMP/$archive" "https://github.com/obi1kenobi/cargo-semver-checks/releases/download/v0.51.0/$archive"
+          echo "cacadafaa5cd27ae6d05a74a103266917ebab4c5e43c898360e177d4fbf06a65  $RUNNER_TEMP/$archive" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$HOME/.cargo/bin" cargo-semver-checks
+      - name: Compare the public API with the commit this change lands on
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.before }}
+        run: python3 scripts/ci/semver_gate.py --event "$EVENT_NAME" --base "$BASE_SHA"
 
   test-support:
     needs: [plan]
@@ -643,7 +675,7 @@ jobs:
     # and job summary explicitly distinguish PR feedback from full integration.
     name: ci/integration
     runs-on: ubuntu-latest
-    needs: [plan, fast, msrv, test-support, workspace-shards, test-coverage, test, benchmark-model-free, xtask-feature-gates, workspace-default, xtask-gates, dylint]
+    needs: [plan, fast, msrv, semver, test-support, workspace-shards, test-coverage, test, benchmark-model-free, xtask-feature-gates, workspace-default, xtask-gates, dylint]
     if: ${{ always() }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
