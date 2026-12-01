@@ -31,8 +31,11 @@ Source: [`.github/workflows/release.yml`](../../../.github/workflows/release.yml
   typed error. The top-level subcommands must match the
   [CLI reference](../../reference/cli.md) table. Known product failures are
   listed by name in the script's `KNOWN_FAILURES`; each must still send nothing
-  upstream. The GitHub release job needs this check on every target;
-  `publish-crates.yml` does not wait for it.
+  upstream. The GitHub release job needs this check on every target.
+  `publish-crates.yml` also waits for it: its `fresh-install-gate` job polls
+  the tag's release run and publishes only once all three fresh-install jobs
+  pass. A publishing `workflow_dispatch` needs that passing run to exist for
+  its commit already; dry-run dispatches skip the gate.
 - Before merging changes to either release workflow, require `arm64-dry-run`
   and `arm64-fresh-install` to pass on the PR head. These jobs run only on PRs
   that change those workflows.
