@@ -1774,6 +1774,7 @@ fn min_score(_class: &PiiClass) -> f32 {
 
 /// A construction-time registration error. Display diagnostics omit adopter IDs.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RegistryBuildError {
     #[error("duplicate recognizer identifier")]
     DuplicateRecognizerId { recognizer_id: String },

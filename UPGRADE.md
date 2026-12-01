@@ -67,6 +67,29 @@ names stay `custom:phone`, serde stays `{"Custom":"phone"}`, and stored
 manifests restore as before. Safety-net `raw_label` audit values and the
 rulepack and class-map error messages keep the old `Custom("phone")` spelling.
 
+### Action required: add a wildcard arm to five growing enums
+
+These public enums are now `#[non_exhaustive]`, so a 1.x minor release can
+add a variant. A `match` on them outside their defining crate needs a wildcard
+arm. Make that arm fail closed:
+
+- `gaze_types::SafetyNetRefusalReason`: an unknown reason is still a refusal.
+  Record `as_str()` and keep the span refused; never treat it as allowed.
+- `gaze_types::nym::NymLabel`: an unknown label is still a detection. Protect
+  the span (tokenize or refuse); never drop it. `NymLabel::ALL` and
+  `NymLabel::parse` are unchanged.
+- `gaze::SafetyNetPolicyBackend`: an unknown backend is still a configured
+  safety net. Refuse to run without it; never treat it as `None`.
+- `gaze::RegistryBuildError`: an unknown variant is still a build failure.
+- `gaze::ManifestSweepError`: an unknown variant means the sweep refused, so
+  fail the request.
+
+Constructing and comparing these values is unchanged, as are serde, wire and
+audit spellings. Detection output does not change. `RecordMatchKind`,
+`EvidenceKind`, `JsonKind`, `FieldPiece`, `PrefixCacheWriteMode` and the
+versioned `*V1` wire enums stay exhaustive; see the
+[API stability policy](docs/reference/api-stability.md#growing-enums).
+
 ### Action required: expect refusals where the safety net used to redact
 
 The default safety-net fallback changed from `redact` to `refuse`. Output is
