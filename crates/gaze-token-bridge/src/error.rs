@@ -14,6 +14,9 @@ pub enum BridgeError {
     Policy(String),
     /// Underlying gaze session error.
     Session(String),
+    /// The safety-net fallback refused a residual it could not tokenize, so nothing was
+    /// ingested. Carries only the closed reason, never text.
+    SafetyNetFallback(gaze::FallbackReason),
 }
 
 /// Why a bridge request or handle execution was denied. All paths fail closed.

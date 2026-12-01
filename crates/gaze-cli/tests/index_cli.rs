@@ -262,10 +262,12 @@ Support summary mentions Dr. Schmidt marker after triage.
         !ingest.status.success(),
         "strict residual ingest unexpectedly succeeded"
     );
+    assert_eq!(ingest.status.code(), Some(3));
     let stderr = String::from_utf8_lossy(&ingest.stderr);
-    assert!(stderr.contains("ResidualSuspect"), "stderr={stderr}");
     assert!(
-        stderr.contains("index safety net failed closed"),
+        stderr.contains(
+            r#"{"error":"SafetyNetFallback","exit":3,"reason":"safety_net_fallback_residual_suspect"}"#
+        ),
         "stderr={stderr}"
     );
     assert!(
@@ -308,9 +310,12 @@ print(json.dumps({"text": text, "detected_spans": spans}))
             .expect("run index ingest")
     };
     let refused = ingest(&[], &temp.path().join("default-index"));
-    assert!(!refused.status.success(), "default ingest must refuse");
+    assert_eq!(refused.status.code(), Some(3), "default ingest must refuse");
     let stderr = String::from_utf8_lossy(&refused.stderr);
-    assert!(stderr.contains("ResidualSuspect"), "stderr={stderr}");
+    assert!(
+        stderr.contains(r#""reason":"safety_net_fallback_residual_suspect""#),
+        "stderr={stderr}"
+    );
 
     let redacted = ingest(
         &["--on-residual", "redact"],
