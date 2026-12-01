@@ -275,7 +275,7 @@ fn record_floor_reaches_the_url_enclosing_an_independent_card_copy() {
         assert!(restored.contains(unrelated));
         assert!(!restored.contains("4111111111111111"), "{restored}");
         assert!(run.logger.entries().iter().any(|row| !row.conflict_loser
-            && row.class.as_custom_name() == Some("url")
+            && row.class == PiiClass::Url
             && row.action == Action::Redact));
         assert!(!run
             .session

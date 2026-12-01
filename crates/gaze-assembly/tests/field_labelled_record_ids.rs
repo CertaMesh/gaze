@@ -137,6 +137,7 @@ fn prose_ids_protect_one_whole_token_and_restore_its_source_bytes() {
         ("My customer ID: ", "AB3–Q7", "."),
         ("Customer ID: ", "AB3--Q7", "."),
         ("Lookup ", "A-B-C-D-38451", "."),
+        ("Lookup ", "AX-4111111111111111", "."),
     ] {
         let session = Session::new(Scope::Ephemeral).unwrap();
         let raw = format!("{before}{id}{after}");

@@ -902,10 +902,7 @@ fn compare_base_ladder(candidate: &Candidate, existing: &Candidate) -> Option<Co
         if owner.evidence == EvidenceKind::Rule
             && !owner.regex_guard_rejected
             && owner.validator_fail_reason.is_none()
-            && owner
-                .class
-                .as_custom_name()
-                .is_some_and(|id| id.ends_with("_id"))
+            && owner.class.is_identifier_class()
         {
             return (!candidate.complete_record_id).then_some(ConflictTier::ClassPriority);
         }
@@ -1250,6 +1247,25 @@ mod tests {
         assert_eq!(resolved.len(), 1);
         assert_eq!(resolved[0].recognizer_id, "regex+dict");
         assert!((resolved[0].score - 0.85).abs() < 0.0001);
+    }
+
+    #[test]
+    fn independent_id_classes_own_the_span_over_a_stronger_prose_cue() {
+        let mut cue = candidate(0..8, PiiClass::RecordId, 0.99, "prose");
+        cue.complete_record_id = true;
+        for (class, expected) in [
+            (PiiClass::EmployeeId, PiiClass::EmployeeId),
+            (
+                PiiClass::custom("tenant_id").unwrap(),
+                PiiClass::custom("tenant_id").unwrap(),
+            ),
+            (PiiClass::family("tenant_id"), PiiClass::RecordId),
+        ] {
+            let owner = candidate(0..8, class, 0.70, "other");
+            let resolved = resolve_candidates(vec![cue.clone(), owner]);
+            assert_eq!(resolved.len(), 1);
+            assert_eq!(resolved[0].class, expected);
+        }
     }
 
     #[test]
@@ -1786,7 +1802,9 @@ mod tests {
                 );
             }
         }
-        eprintln!("checked 40000 pools, {nested_pools} had strict same-class nesting, {unsafe_without_guard} needed the coverage safeguard");
+        eprintln!(
+            "checked 40000 pools, {nested_pools} had strict same-class nesting, {unsafe_without_guard} needed the coverage safeguard"
+        );
         assert!(nested_pools > 100);
         assert!(unsafe_without_guard > 0);
     }

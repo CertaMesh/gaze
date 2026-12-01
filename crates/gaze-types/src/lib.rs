@@ -542,6 +542,14 @@ impl PiiClass {
         }
     }
 
+    /// Whether this is a shipped or adopter-defined `*_id` class, not a collision family.
+    pub fn is_identifier_class(&self) -> bool {
+        self.as_family_name().is_none()
+            && self
+                .legacy_custom_name()
+                .is_some_and(|name| name.ends_with("_id"))
+    }
+
     /// Returns `true` for every class spelled `custom:<name>` on the wire:
     /// first-class variants, families and adopter classes.
     pub fn is_custom_like(&self) -> bool {

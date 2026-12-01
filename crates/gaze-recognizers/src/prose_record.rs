@@ -158,10 +158,10 @@ impl Recognizer for ProseRecordRecognizer {
                         && input
                             .get(c.span.clone())
                             .is_some_and(|s| s.bytes().any(|b| b.is_ascii_digit()))
-                        && c.class.as_custom_name().is_some_and(|name| {
-                            matches!(name, "postal_code" | "iban" | "credit_card")
-                                || name.ends_with("_id")
-                        })
+                        && (matches!(
+                            c.class,
+                            PiiClass::PostalCode | PiiClass::Iban | PiiClass::CreditCard
+                        ) || c.class.is_identifier_class())
                 })
                 .collect();
             seeds.sort_unstable_by_key(|c| c.span.start);
