@@ -1331,6 +1331,14 @@ struct PipelineRequestPseudonymizer<'pipeline, 'context, 'transaction, 'session>
     dictionaries: &'context DictionaryBundle,
     /// Why protection refused, kept aside because the codec carries only a closed code.
     refusal: Option<BoundaryRefusal>,
+    token_gap_pass: TokenGapPass,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TokenGapPass {
+    Initial,
+    ChangedField,
+    Reprotect,
 }
 
 impl<'pipeline, 'context, 'transaction, 'session>
@@ -1348,6 +1356,7 @@ impl<'pipeline, 'context, 'transaction, 'session>
             locale_chain,
             dictionaries,
             refusal: None,
+            token_gap_pass: TokenGapPass::Initial,
         }
     }
 
@@ -1421,7 +1430,15 @@ impl RequestPseudonymizer for PipelineRequestPseudonymizer<'_, '_, '_, '_> {
         input: &str,
         field: &gaze_types::FieldProvenance,
     ) -> Result<String, CodecErrorCode> {
-        self.protect_leaf(input, PrefixCacheWriteMode::Allow, Some(field))
+        let protected = self.protect_leaf(input, PrefixCacheWriteMode::Allow, Some(field))?;
+        if protected != input {
+            if self.token_gap_pass == TokenGapPass::Reprotect {
+                // Match the proof's token-gap context while the field is still writable.
+                return self.protect_leaf(&protected, PrefixCacheWriteMode::Suppress, None);
+            }
+            self.token_gap_pass = TokenGapPass::ChangedField;
+        }
+        Ok(protected)
     }
 
     fn protect_with_prefix_cache_write_mode(
@@ -1991,14 +2008,16 @@ fn prepare_and_commit_direct_request_with_hook(
     mut before_commit: impl FnMut(u8, &Session, &SessionTransaction<'_>) -> Result<(), DirectProxyError>,
 ) -> Result<CommittedDirectRequest, DirectProxyError> {
     for attempt in 0..=1 {
-        let mut transaction = session.begin_transaction();
-        let proved_body = {
+        let mut pass = TokenGapPass::Initial;
+        let (proved_body, transaction) = loop {
+            let mut transaction = session.begin_transaction();
             let mut pseudonymizer = PipelineRequestPseudonymizer::new(
                 pipeline,
                 locale_chain,
                 dictionaries,
                 &mut transaction,
             );
+            pseudonymizer.token_gap_pass = pass;
             let protected = {
                 let mut context =
                     RequestTransformContext::new(&mut pseudonymizer, WireFormat::Json, limits);
@@ -2007,14 +2026,25 @@ fn prepare_and_commit_direct_request_with_hook(
                 }
                 codec.protect_request(original_body, &mut context)
             };
-            protected.map_err(|error| match pseudonymizer.refusal.take() {
+            if pseudonymizer.token_gap_pass == TokenGapPass::ChangedField
+                && protected.as_ref().is_err_and(|error| {
+                    error.phase() == CodecPhase::RequestProof
+                        && error.code() == CodecErrorCode::ControlWouldMutate
+                })
+            {
+                // Discard all speculative mappings. One fresh attempt must pass the same proof.
+                pass = TokenGapPass::Reprotect;
+                continue;
+            }
+            let body = protected.map_err(|error| match pseudonymizer.refusal.take() {
                 Some(refusal) if error.code() == CodecErrorCode::ProtectionFailedClosed => {
                     ProxyErrorCode::ProtectionRefused
                         .error(ProxyErrorPhase::RequestTransform)
                         .with_refusal(refusal)
                 }
                 _ => map_codec_error(error),
-            })?
+            })?;
+            break (body, transaction);
         };
         let request = DirectRequest::from_proved(
             endpoint.clone(),
