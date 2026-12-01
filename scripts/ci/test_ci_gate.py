@@ -9,7 +9,7 @@ import unittest
 import ci_gate as gate
 import ci_inputs
 
-FULL_OWNERS = {'msrv', 'test-support', 'workspace-shards', 'test-coverage',
+FULL_OWNERS = {'msrv', 'semver', 'test-support', 'workspace-shards', 'test-coverage',
                'benchmark-model-free', 'xtask-feature-gates', 'workspace-default',
                'dylint', 'test', 'xtask-gates'}
 
@@ -158,7 +158,7 @@ class LaneSelection(unittest.TestCase):
         self.assertTrue(self.plan()['wide'])
 
     def test_only_exact_enabled_value_allows_fast_prs(self):
-        full_owners = {'msrv', 'test-support', 'workspace-shards', 'test-coverage',
+        full_owners = {'msrv', 'semver', 'test-support', 'workspace-shards', 'test-coverage',
                        'benchmark-model-free', 'xtask-feature-gates', 'workspace-default',
                        'dylint', 'test', 'xtask-gates'}
         for value in ['', 'disabled', 'true', 'ENABLED', 'enabled ', 'enabled']:

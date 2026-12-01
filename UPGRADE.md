@@ -11,8 +11,10 @@ Releases run newest first. Read “Action required” entries in full;
 ## Pre-1.0 promise
 
 Before 1.0, [minor versions may break APIs][semver-pre1]. Breaking changes also
-appear in CHANGELOG. Closed non-exhaustive enums and typed errors prevent
-silent runtime mismatches.
+appear in CHANGELOG. Non-exhaustive enums and typed errors prevent
+silent runtime mismatches. The
+[API stability and semver policy](docs/reference/api-stability.md) lists what
+stays stable from 1.0.
 
 Upgrades must preserve reliability, reversibility, agentic fit, trust and
 integration ease. Older minor-version manifests must restore on newer minors;
@@ -157,6 +159,20 @@ value is accepted. Policy assembly also refuses by default through
 Observer-only tools must explicitly inspect `Context::untransformable_reason()`,
 warn without caller values, and clear `record_value_rejections` before conversion
 or assembly. Owner-side `gaze eval` makes this choice explicitly.
+
+### Behavior change: declared spellings satisfy looser record kinds
+
+An occurrence closer to a declared record value now satisfies every looser
+enabled kind in `record_match_kinds`. By default, an unlisted single name such
+as `Qorvex` is protected in its declared spelling as well as in other letter
+cases, and a same-case full name with extra spaces is protected like its
+upper-case copy. Before, these spellings could stay raw. Common single names
+still need corroboration, and that set now includes English given names that
+are also ordinary words (`Summer`, `Dawn`): a declared `Summer` that appears
+alone, without a neighbouring record name or NER person evidence, stays raw in
+every letter case. Restore is unchanged. A list such as
+`{"name_single": ["case_folded"]}` now also protects exact occurrences; to
+protect only one spelling, list only the stricter kind.
 
 ### Action required: update proxy adapters and field-path readers
 
