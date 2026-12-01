@@ -100,7 +100,10 @@ impl<'a> CorpusIngestor<'a> {
                 &self.dictionaries,
                 self.safety_net_policy,
             )
-            .map_err(|err| BridgeError::Session(format!("failed to clean corpus text: {err}")))?;
+            .map_err(|err| match err {
+                gaze::Error::SafetyNetFallback(reason) => BridgeError::SafetyNetFallback(reason),
+                err => BridgeError::Session(format!("failed to clean corpus text: {err}")),
+            })?;
 
         if self.reject_safety_net_suspects && leak_report.stats.suspect_count > 0 {
             return Err(BridgeError::Session(format!(
