@@ -388,6 +388,7 @@ fn local_principal(domain: &gaze_token_bridge::model::IndexDomain) -> Principal 
 fn map_bridge_error(err: BridgeError) -> CliError {
     match err {
         BridgeError::Policy(message) => CliError::PolicyConfigDetail(message),
+        BridgeError::SafetyNetFallback(reason) => CliError::SafetyNetFallback { reason },
         BridgeError::Session(message)
             if message.contains("safety net") || message.contains("SafetyNet") =>
         {
