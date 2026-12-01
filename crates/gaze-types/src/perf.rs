@@ -54,6 +54,19 @@ macro_rules! perf_count {
     };
 }
 
+#[cfg(not(feature = "perf-timers"))]
+#[macro_export]
+macro_rules! perf_add {
+    ($key:expr, $ns:expr, $invocations:expr) => {};
+}
+#[cfg(feature = "perf-timers")]
+#[macro_export]
+macro_rules! perf_add {
+    ($key:expr, $ns:expr, $invocations:expr) => {
+        $crate::perf::add($key, $ns as u64, $invocations as u64)
+    };
+}
+
 #[cfg(feature = "perf-timers")]
 pub use enabled::*;
 
@@ -312,6 +325,17 @@ mod enabled {
                 });
             }
         }
+    }
+
+    /// Adds time measured elsewhere, such as on worker threads that have no record.
+    pub fn add(key: &'static str, ns: u64, invocations: u64) {
+        ACTIVE.with(|slot| {
+            if let Some(record) = slot.borrow_mut().as_mut() {
+                let metric = record.metrics.entry(key).or_default();
+                metric.ns += ns;
+                metric.invocations += invocations;
+            }
+        });
     }
 
     pub fn count(key: &'static str, count: u64) {

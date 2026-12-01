@@ -24,6 +24,10 @@ const DEFAULT_MAX_INPUT_BYTES: usize = 1024 * 1024;
 /// trades latency against CPU. Lower it with [`NymConfig::with_intra_threads`] when
 /// the caller's own thread pool needs the cores.
 pub const DEFAULT_NYM_INTRA_THREADS: NonZeroUsize = NonZeroUsize::new(4).unwrap();
+/// Window workers: ORT sessions that share prepacked weights and score a request's
+/// uncached windows in parallel. Each window's scores do not depend on which
+/// session ran it, and windows merge in plan order, so output is identical for any count.
+pub const DEFAULT_NYM_WINDOW_WORKERS: NonZeroUsize = NonZeroUsize::new(1).unwrap();
 
 /// Configuration for the Nym-small safety net.
 #[derive(Debug, Clone)]
@@ -31,6 +35,7 @@ pub struct NymConfig {
     model_dir: PathBuf,
     operating_point: NymOperatingPoint,
     intra_threads: NonZeroUsize,
+    window_workers: NonZeroUsize,
     max_input_bytes: usize,
     expected_bundle_sha256: &'static str,
 }
@@ -42,6 +47,7 @@ impl NymConfig {
             model_dir: model_dir.into(),
             operating_point: NymOperatingPoint::op_b(),
             intra_threads: DEFAULT_NYM_INTRA_THREADS,
+            window_workers: DEFAULT_NYM_WINDOW_WORKERS,
             max_input_bytes: DEFAULT_MAX_INPUT_BYTES,
             expected_bundle_sha256: NYM_SMALL_INT8_BUNDLE_SHA256,
         }
@@ -63,6 +69,15 @@ impl NymConfig {
                 })?;
             config = config.with_intra_threads(threads);
         }
+        if let Some(raw) = std::env::var_os("GAZE_NYM_WINDOW_WORKERS") {
+            let workers = raw
+                .to_str()
+                .and_then(|value| value.parse::<NonZeroUsize>().ok())
+                .ok_or_else(|| SafetyNetError::Unavailable {
+                    reason: "GAZE_NYM_WINDOW_WORKERS must be a positive integer".to_string(),
+                })?;
+            config = config.with_window_workers(workers);
+        }
         Ok(config)
     }
 
@@ -73,6 +88,11 @@ impl NymConfig {
 
     pub fn with_intra_threads(mut self, intra_threads: NonZeroUsize) -> Self {
         self.intra_threads = intra_threads;
+        self
+    }
+
+    pub fn with_window_workers(mut self, window_workers: NonZeroUsize) -> Self {
+        self.window_workers = window_workers;
         self
     }
 
@@ -99,6 +119,10 @@ impl NymConfig {
     pub fn intra_threads(&self) -> NonZeroUsize {
         self.intra_threads
     }
+
+    pub fn window_workers(&self) -> NonZeroUsize {
+        self.window_workers
+    }
 }
 
 /// Loaded tokenizer and ORT session.
@@ -106,7 +130,8 @@ pub(crate) struct NymOrtBackend {
     config: NymConfig,
     generation: u64,
     tokenizer: tokenizers::Tokenizer,
-    session: Mutex<ort::session::Session>,
+    /// One session per window worker; they share prepacked weights.
+    sessions: Vec<Mutex<ort::session::Session>>,
     bos: u32,
     eos: u32,
 }
@@ -155,24 +180,32 @@ impl NymOrtBackend {
 
         drop(tokenizer_load);
         let model_load = gaze_types::perf_span!("model_load_ns");
-        let session = ort::session::Session::builder()
-            .map_err(|err| unavailable("ort session failed to initialize", &err))?
-            .with_intra_threads(config.intra_threads.get())
-            .map_err(|err| unavailable("ort intra-op threads failed", &err))?
-            .with_inter_threads(1)
-            .map_err(|err| unavailable("ort inter-op threads failed", &err))?
-            .with_parallel_execution(false)
-            .map_err(|err| unavailable("ort sequential execution failed", &err))?
-            .with_deterministic_compute(true)
-            .map_err(|err| unavailable("ort deterministic compute failed", &err))?
-            .commit_from_file(config.model_dir.join(NYM_SMALL_MODEL_FILE))
-            .map_err(|err| unavailable("ort model failed to load", &err))?;
+        let prepacked = ort::session::builder::PrepackedWeights::new();
+        let sessions = (0..config.window_workers.get())
+            .map(|_| {
+                ort::session::Session::builder()
+                    .map_err(|err| unavailable("ort session failed to initialize", &err))?
+                    .with_intra_threads(config.intra_threads.get())
+                    .map_err(|err| unavailable("ort intra-op threads failed", &err))?
+                    .with_inter_threads(1)
+                    .map_err(|err| unavailable("ort inter-op threads failed", &err))?
+                    .with_parallel_execution(false)
+                    .map_err(|err| unavailable("ort sequential execution failed", &err))?
+                    .with_deterministic_compute(true)
+                    .map_err(|err| unavailable("ort deterministic compute failed", &err))?
+                    .with_prepacked_weights(&prepacked)
+                    .map_err(|err| unavailable("ort prepacked weights failed", &err))?
+                    .commit_from_file(config.model_dir.join(NYM_SMALL_MODEL_FILE))
+                    .map(Mutex::new)
+                    .map_err(|err| unavailable("ort model failed to load", &err))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         drop(model_load);
         Ok(Self {
             config,
             generation: reuse::model_generation(),
             tokenizer,
-            session: Mutex::new(session),
+            sessions,
             bos,
             eos,
         })
@@ -218,7 +251,9 @@ impl NymOrtBackend {
         let chars = clean.chars().collect::<Vec<_>>();
         check_char_coverage(&chars, &offsets)?;
         let mut merger = RowMerger::new(ids.len());
-        for window in plan_windows(ids.len()) {
+        let windows = plan_windows(ids.len()).collect::<Vec<_>>();
+        let mut planned = Vec::with_capacity(windows.len());
+        for window in &windows {
             let window_ids = &ids[window.clone()];
             let (start, end) = offsets[window.clone()]
                 .iter()
@@ -233,27 +268,38 @@ impl NymOrtBackend {
                 bytes,
                 window_ids,
             );
-            let probs = match reuse::get(&key) {
-                Some(rows) => {
-                    #[cfg(feature = "test-support")]
-                    if reuse::verification_enabled() {
-                        let fresh = self.run_window(window_ids)?;
-                        if !rows
-                            .iter()
-                            .flatten()
-                            .map(|p| p.to_bits())
-                            .eq(fresh.iter().flatten().map(|p| p.to_bits()))
-                        {
-                            return Err(SafetyNetError::InvalidOutput {
-                                message: "Nym reused window differs from fresh inference".into(),
-                            });
-                        }
-                        reuse::verified_window();
+            let cached = reuse::get(&key);
+            #[cfg(feature = "test-support")]
+            if let Some(rows) = &cached {
+                if reuse::verification_enabled() {
+                    let fresh = self.run_window(0, window_ids)?;
+                    if !rows
+                        .iter()
+                        .flatten()
+                        .map(|p| p.to_bits())
+                        .eq(fresh.iter().flatten().map(|p| p.to_bits()))
+                    {
+                        return Err(SafetyNetError::InvalidOutput {
+                            message: "Nym reused window differs from fresh inference".into(),
+                        });
                     }
-                    rows
+                    reuse::verified_window();
                 }
+            }
+            planned.push((key, cached));
+        }
+        let misses = planned
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, cached))| cached.is_none())
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        let mut fresh = self.run_windows(&windows, ids, &misses);
+        for ((window, (key, cached)), index) in windows.into_iter().zip(planned).zip(0..) {
+            let probs = match cached {
+                Some(rows) => rows,
                 None => {
-                    let rows = Arc::new(self.run_window(window_ids)?);
+                    let rows = Arc::new(fresh[index].take().expect("every miss was run")?);
                     reuse::insert(key, Arc::clone(&rows));
                     rows
                 }
@@ -264,7 +310,64 @@ impl NymOrtBackend {
         Ok((offsets, scores))
     }
 
-    fn run_window(&self, ids: &[u32]) -> Result<Vec<[f32; NUM_LABELS]>, SafetyNetError> {
+    /// Runs the windows at `misses` on the worker sessions, each on one session at a time.
+    /// Results come back indexed by window, so merge order never depends on scheduling.
+    #[allow(clippy::type_complexity)]
+    fn run_windows(
+        &self,
+        windows: &[std::ops::Range<usize>],
+        ids: &[u32],
+        misses: &[usize],
+    ) -> Vec<Option<Result<Vec<[f32; NUM_LABELS]>, SafetyNetError>>> {
+        let mut out = (0..windows.len()).map(|_| None).collect::<Vec<_>>();
+        let workers = self.sessions.len().min(misses.len());
+        if workers <= 1 {
+            for &index in misses {
+                out[index] = Some(self.run_window(0, &ids[windows[index].clone()]));
+            }
+            return out;
+        }
+        // Worker threads have no perf record. The calling thread books the parallel
+        // section's wall time as ORT time, with one wait and one ORT invocation per
+        // window, so leaf clocks stay within their view's serial parent.
+        let started = std::time::Instant::now();
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let results = std::thread::scope(|scope| {
+            let handles = (0..workers)
+                .map(|worker| {
+                    let next = &next;
+                    scope.spawn(move || {
+                        let mut done = Vec::new();
+                        loop {
+                            let slot = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let Some(&index) = misses.get(slot) else { break };
+                            done.push((index, self.run_window(worker, &ids[windows[index].clone()])));
+                        }
+                        done
+                    })
+                })
+                .collect::<Vec<_>>();
+            handles
+                .into_iter()
+                .flat_map(|handle| handle.join().expect("nym window worker panicked"))
+                .collect::<Vec<_>>()
+        });
+        let wall = started.elapsed().as_nanos().min(u64::MAX as u128);
+        gaze_types::perf_add!("nym_mutex_wait_ns", 0, misses.len());
+        gaze_types::perf_add!("nym_ort_ns", wall, misses.len());
+        gaze_types::perf_count!("nym_windows", misses.len());
+        let _ = wall;
+        for (index, result) in results {
+            out[index] = Some(result);
+        }
+        out
+    }
+
+    fn run_window(
+        &self,
+        worker: usize,
+        ids: &[u32],
+    ) -> Result<Vec<[f32; NUM_LABELS]>, SafetyNetError> {
         let runtime = |what: &str, err: &dyn std::fmt::Display| SafetyNetError::Runtime {
             message: format!("nym {what}: {}", sanitize_error(&err.to_string())),
         };
@@ -281,7 +384,7 @@ impl NymOrtBackend {
             .map_err(|err| runtime("attention_mask tensor failed", &err))?;
 
         let wait_perf = gaze_types::perf_span!("nym_mutex_wait_ns");
-        let mut session = self.session.lock().map_err(|_| SafetyNetError::Runtime {
+        let mut session = self.sessions[worker].lock().map_err(|_| SafetyNetError::Runtime {
             message: "nym ort session lock poisoned".to_string(),
         })?;
         drop(wait_perf);
