@@ -37,7 +37,7 @@ import agentic_layers as agentic
 import gaze_bench_score as score
 from known_record_attribution import normalized_match_text
 
-GENERATOR_VERSION = 7
+GENERATOR_VERSION = 9
 SEED = 2026092901
 LAYER = "K"
 SOURCE_POSITIVE = "known-record-kind-cells"
@@ -68,6 +68,27 @@ UNLISTED_NAMES = ("Maren", "Tamsin", "Odalys", "Brynja")
 UNLISTED_NAME_TWINS = {"Maren": "Marenhaus", "Tamsin": "Tamsinware", "Odalys": "Odalysite", "Brynja": "Brynjavik"}
 # Given names that are also ordinary English words; generated list, see above.
 WORD_NAMES = ("Summer", "Dawn", "Ivy", "Autumn")
+# Coined single names that are neither listed names nor words, declared as a
+# whole structured field value; NER has no name context there.
+FIELD_NAMES = ("Qorvex", "Zentha")
+FIELD_NAME_TWINS = {"Qorvex": "Qorvexline", "Zentha": "Zenthaport"}
+# Known-record capture profiles. `default` is the gate policy `gaze setup`
+# writes. `core` is the declared MCP protection profile (bundled `core`, no NER
+# or safety net; see `gaze mcp doctor`), where a declared value has only the
+# record matcher and the core rules.
+CORE_PROFILE_POLICY = """schema_version = "0.1.0"
+
+[session]
+scope = "conversation"
+
+[policy.rulepacks]
+bundled = ["core"]
+
+[[rule]]
+kind = "default"
+action = "tokenize"
+"""
+CAPTURE_PROFILES = ("default", "core")
 GREETINGS = ("Hi", "Hello", "Dear", "Hallo", "Bonjour", "Olá")
 # Record JSON keys the context parser infers; other classes need a field_map.
 INFERRED_KEYS = {"Name": "name", "Location": "address", "custom:phone": "phone", "custom:iban": "iban"}
@@ -96,6 +117,10 @@ class ControlKind(str, Enum):
     # A declared name that is also an ordinary word needs corroboration; alone it
     # stays raw, and so does its ordinary-word use. Prices both sides of that rule.
     UNCORROBORATED_WORD_NAME = "control_uncorroborated_word_name"
+    # A coined declared name as a whole `contact` field value; a superstring
+    # value under the same key stays raw.
+    EXACT_UNLISTED_FIELD_NAME = "control_exact_unlisted_field_name"
+    CASE_VARIED_WORD_NAME = "control_case_varied_word_name"
 
 
 Bucket = MatchKind | ControlKind
@@ -108,6 +133,8 @@ CONTROL_MEASURED_KIND = {
     ControlKind.EXACT_AFTER_SPACE_FOLDING: "exact",
     ControlKind.CASE_FOLDED_AFTER_SPACE_FOLDING: "case_folded",
     ControlKind.UNCORROBORATED_WORD_NAME: MatchKind.CORROBORATED_SINGLE.value,
+    ControlKind.EXACT_UNLISTED_FIELD_NAME: "exact",
+    ControlKind.CASE_VARIED_WORD_NAME: MatchKind.CORROBORATED_SINGLE.value,
 }
 
 
@@ -317,14 +344,14 @@ class Builder:
         return "".join(self._parts)
 
 
-def wrap(surface: str, ticket: int, fill: Callable[[Builder], list[Target]]) -> tuple[str, tuple[agentic.Gold, ...], tuple[Target, ...]]:
+def wrap(surface: str, ticket: int, fill: Callable[[Builder], list[Target]], field: str = "note") -> tuple[str, tuple[agentic.Gold, ...], tuple[Target, ...]]:
     builder = Builder()
     if surface == "email":
         builder.add(f"Subject: Ticket {ticket}\n\n")
     elif surface == "log_kv":
-        builder.add(f'2026-05-04T09:12:44Z INFO crm.note ticket={ticket} note="')
+        builder.add(f'2026-05-04T09:12:44Z INFO crm.note ticket={ticket} {field}="')
     elif surface == "tool_json":
-        builder.add(f'{{"tool": "crm.add_note", "ticket": {ticket}, "note": "')
+        builder.add(f'{{"tool": "crm.add_note", "ticket": {ticket}, "{field}": "')
     before = len(builder.text())
     targets = fill(builder)
     body = builder.text()[before:]
@@ -485,6 +512,12 @@ CORROBORATED_VARIANTS = (
     "listed_greeting_full_name",
     "listed_greeting_before_full_name",
 )
+CASE_VARIANTS = {
+    "case_declared": (False, False),
+    "case_name_only": (True, False),
+    "case_peer_only": (False, True),
+    "case_both": (True, True),
+}
 
 
 # --------------------------------------------------------------------------
@@ -591,6 +624,40 @@ def _street_variant(language: str, rng: agentic.Rng) -> tuple[Fill, Fill, tuple[
 
 
 def _corroborated_variant(variant: str, index: int, rng: agentic.Rng) -> tuple[Fill, Fill, tuple[RecordField, ...]]:
+    if variant in CASE_VARIANTS:
+        # Keep the record, surface and sentence fixed across the four case arms.
+        given, peer = (("Summer", "Lindqvist"), ("Will", "Park"), ("Dawn", "Groß"), ("Ivy", "Okafor"))[index]
+        change_given, change_peer = CASE_VARIANTS[variant]
+        first, last = given.lower() if change_given else given, peer.upper() if change_peer else peer
+        listed = ("name_single", MatchKind.CORROBORATED_SINGLE.value)
+
+        def positive(b: Builder) -> list[Target]:
+            b.add("The caller was ")
+            left = b.gold_span(first, "FIRSTNAME")
+            b.add(" ")
+            right = b.gold_span(last, "SURNAME")
+            b.add(".")
+            return [_target(left, 0, listed), _target(right, 1, ("name_single", matcher_kind(last, "Name", peer)))]
+
+        def counterweight(b: Builder) -> list[Target]:
+            if given == "Will":
+                # Both declared words occur adjacently without naming anyone.
+                b.add("We " if change_given else "")
+                left = b.add(first)
+                b.add(" ")
+                right = b.add("park")
+                b.add(" here after lunch." if change_given else " fees rise again?")
+                return [_target(left, 0, listed), _target(right, 1, listed)]
+            b.add("The forecast: ")
+            left = b.add(first)
+            if given == "Summer":
+                b.add(f" {last}ian weather patterns are returning.")
+            else:
+                b.add(" light arrives early." if given == "Dawn" else " growth remains steady.")
+            return [_target(left, 0, listed, False)]
+
+        return positive, counterweight, (RecordField("Name", given), RecordField("Name", peer))
+
     surname = SURNAMES[rng.below(len(SURNAMES))]
     if variant == "unlisted_alone":
         given = UNLISTED_NAMES[index % len(UNLISTED_NAMES)]
@@ -604,6 +671,20 @@ def _corroborated_variant(variant: str, index: int, rng: agentic.Rng) -> tuple[F
         def counterweight(b: Builder) -> list[Target]:
             span = b.add(UNLISTED_NAME_TWINS[given])
             b.add(" ships the invoice batch.")
+            return [_target(span, 0, ("name_single", "exact"), False)]
+
+        return positive, counterweight, record
+
+    if variant == "unlisted_field":
+        given = FIELD_NAMES[index % len(FIELD_NAMES)]
+        record = (RecordField("Name", given), RecordField("Name", surname))
+
+        def positive(b: Builder) -> list[Target]:
+            span = b.gold_span(given, "FIRSTNAME")
+            return [_target(span, 0, ("name_single", "exact"))]
+
+        def counterweight(b: Builder) -> list[Target]:
+            span = b.add(FIELD_NAME_TWINS[given])
             return [_target(span, 0, ("name_single", "exact"), False)]
 
         return positive, counterweight, record
@@ -706,17 +787,21 @@ VARIANTS: dict[Bucket, tuple[str, ...]] = {
         "term_nonbreaking_hyphen_source", "term_unicode_space_source",
     ),
     ControlKind.UNCORROBORATED_WORD_NAME: ("word_name_alone",),
+    ControlKind.EXACT_UNLISTED_FIELD_NAME: ("unlisted_field",),
+    ControlKind.CASE_VARIED_WORD_NAME: tuple(CASE_VARIANTS),
 }
 
 
 def surfaces_for(variant: str) -> tuple[str, ...]:
+    if variant == "unlisted_field":
+        return tuple(s for s in SURFACES if s in SINGLE_LINE_SURFACES)
     if "line_break" in variant:
         return tuple(s for s in SURFACES if s not in SINGLE_LINE_SURFACES)
     return SURFACES
 
 
 def _english_only(variant: str) -> bool:
-    return variant in CORROBORATED_VARIANTS or variant in {"unlisted_alone", "word_name_alone"}
+    return variant in CORROBORATED_VARIANTS or variant in CASE_VARIANTS or variant in {"unlisted_alone", "word_name_alone", "unlisted_field"}
 
 
 def _term_variant(variant: str) -> tuple[Fill, Fill, tuple[RecordField, ...]]:
@@ -780,7 +865,8 @@ def generate() -> list[Pair]:
                 cells = []
                 for role, fill in ((Role.POSITIVE, positive_fill), (Role.COUNTERWEIGHT, counterweight_fill)):
                     ticket += 1
-                    text, gold, targets = wrap(surface, ticket, fill)
+                    field = "contact" if variant == "unlisted_field" else "note"
+                    text, gold, targets = wrap(surface, ticket, fill, field)
                     uid = f"known-record-kind-{bucket.value}-{variant}-{surface}-{role.value}"
                     cells.append(Cell(uid, role, bucket, variant, surface, language, text, gold, record, targets))
                 pairs.append(Pair(*cells))
@@ -890,8 +976,6 @@ def _name_position(text: str, start: int, end: int) -> bool:
 
 def _corroborated(text: str, start: int, end: int, slot: int, record: Sequence[RecordField]) -> bool:
     own = record[slot].raw
-    if text[start] != own[0]:
-        return False
     for other, field in enumerate(record):
         if other == slot or field.class_name != "Name":
             continue
@@ -900,16 +984,12 @@ def _corroborated(text: str, start: int, end: int, slot: int, record: Sequence[R
                 if _name_position(text, start, end):
                     return True
             continue
-        at = text.find(field.raw)
-        while at != -1:
-            peer_end = at + len(field.raw)
-            if _boundary(text, at, peer_end):
-                between = text[peer_end:start] if peer_end <= start else text[end:at] if end <= at else None
-                if between is not None and len(between.encode("utf-8")) <= 16 and all(
-                    ch.isspace() or ch in ",-’'" for ch in between
-                ):
-                    return True
-            at = text.find(field.raw, at + 1)
+        for at, peer_end in _occurrences(text, field.raw, True):
+            between = text[peer_end:start] if peer_end <= start else text[end:at] if end <= at else None
+            if between is not None and len(between.encode("utf-8")) <= 16 and all(
+                ch.isspace() or ch in ",-’'" for ch in between
+            ):
+                return True
     return False
 
 
@@ -1238,10 +1318,47 @@ def prove(args: argparse.Namespace) -> dict[str, object]:
     }
 
 
+def word_veto(base: Path, candidate: Path) -> list[dict[str, object]]:
+    """Compare word-name counterweights only, not the other K gain or integrity gates."""
+    pairs = generate()
+    inventory = manifest(pairs)
+    buckets = (ControlKind.UNCORROBORATED_WORD_NAME, ControlKind.CASE_VARIED_WORD_NAME)
+    rows = []
+    for profile in CAPTURE_PROFILES:
+        for version in (1, 2):
+            totals = []
+            for root in (base, candidate):
+                directory = root if profile == "default" else root / profile
+                card = json.loads((directory / f"scorecard-v{version}.json").read_text())
+                if (card["arm"]["layer"] != LAYER or card["arm"]["profile"] != profile
+                        or card["arm"]["generator"] != inventory
+                        or card["scoring"]["scored_label_contract"]["version"] != version):
+                    raise CellError(f"{directory}: wrong K population, profile or scored-label contract")
+                run, = card["runs"]
+                counts = Counter()
+                for pair in pairs:
+                    twin = pair.counterweight
+                    if twin.bucket in buckets:
+                        cell = run["per_cell"][twin.cell]
+                        value = cell["utf8_bytes"]["false_positive"]
+                        if cell["documents"] != 1 or cell["utf8_bytes"]["pii"] != 0 or type(value) is not int or value < 0:
+                            raise CellError(f"invalid benign cell: {twin.cell}")
+                        counts[twin.bucket] += value
+                totals.append(counts)
+            for bucket in buckets:
+                before, after = (counts[bucket] for counts in totals)
+                rows.append(dict(profile=profile, contract=version, bucket=bucket.value,
+                                 base_fp_bytes=before, candidate_fp_bytes=after, veto=after > before))
+    return rows
+
+
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--jsonl", type=Path, help="write the cells as JSON lines")
     sub = parser.add_subparsers(dest="command")
+    veto = sub.add_parser("word-veto", help="check v7/v9 word-name counterweights on both K profiles and contracts")
+    veto.add_argument("--base", required=True, type=Path)
+    veto.add_argument("--candidate", required=True, type=Path)
     proof = sub.add_parser("prove", help="score layer K with no record, default kinds, and probe kinds on")
     proof.add_argument("--repo", type=Path, default=Path.cwd())
     proof.add_argument("--binary", required=True, type=Path, help="a Known-Record build of clean_for_bench")
@@ -1259,6 +1376,10 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
+    if args.command == "word-veto":
+        rows = word_veto(args.base, args.candidate)
+        print(json.dumps(rows, indent=2))
+        return int(any(row["veto"] for row in rows))
     if args.command == "prove":
         report = prove(args)
         args.output.parent.mkdir(parents=True, exist_ok=True)

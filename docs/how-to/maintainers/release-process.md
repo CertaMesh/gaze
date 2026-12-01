@@ -18,8 +18,24 @@ Source: [`.github/workflows/release.yml`](../../../.github/workflows/release.yml
   The arm64 smoke also installs the pinned NER bundle, runs `gaze clean` with
   NER and the core rulepack, and checks exact restore. The same input must stay
   unchanged with the core rulepack alone.
+- After each build, [release-fresh-install.yml](../../../.github/workflows/release-fresh-install.yml)
+  installs the packaged binary on a fresh runner of the same target, checks out
+  only the check script and the CLI reference, and runs
+  `scripts/release/fresh_install_e2e.py`. It runs
+  `gaze setup` and its doctor check, strict restore, `gaze daemon`, and
+  `gaze proxy serve` and `gaze proxy start` against a local mock provider,
+  with an OpenAI tool-call request and an Anthropic request. It asserts that
+  no fixture value reached the mock and that the owner reply is the exact
+  original. It also kills the proxy daemon and removes each model directory,
+  and requires that nothing reaches the mock and that commands fail with a
+  typed error. The top-level subcommands must match the
+  [CLI reference](../../reference/cli.md) table. Known product failures are
+  listed by name in the script's `KNOWN_FAILURES`; each must still send nothing
+  upstream. The GitHub release job needs this check on every target;
+  `publish-crates.yml` does not wait for it.
 - Before merging changes to either release workflow, require `arm64-dry-run`
-  to pass on the PR head. This job runs only on PRs that change those workflows.
+  and `arm64-fresh-install` to pass on the PR head. These jobs run only on PRs
+  that change those workflows.
   It uploads Actions artifacts without publishing a release. Publication runs
   only on a `v*` tag push and is exercised at the next release.
 - Each binary is built by `scripts/release/build-binary.sh` and rebuilt from a
@@ -121,8 +137,10 @@ gh workflow run release.yml --ref <preparation-branch> -f version=<X.Y.Z> -f pr_
 ```
 
 Require `scrub-public-text-preflight` and `model-setup-ownership-preflight` to
-pass on that exact head before tagging. Dispatch creates no release assets,
-release, or crate publications.
+pass on that exact head before tagging. Add `-f rehearse=true` to also build
+every target and run the fresh-install check on each. Dispatch creates no
+release, no release assets and no crate publications; rehearsal binaries stay
+Actions artifacts.
 
 `scripts/gate/model-setup-ownership.sh` uses hosted Linux with an unprivileged
 user and passwordless sudo. It fetches and verifies the source-pinned Davlan
