@@ -225,6 +225,62 @@ def capture(folder, docs, spec, protect, policy, revision=REVISION):
     return pins
 
 
+def test_mixed_shadow_acceptance_requires_bound_live_and_mixed_executions(tmp_path):
+    import unit_cache
+
+    docs = make_population()
+    spec = synthetic_spec(ROOT, docs)
+    policy = tmp_path / 'policy.toml'
+    policy.write_text('[ner]\nthreshold = 0.3\n')
+    pins = capture(tmp_path / 'fixture', docs, spec, False, policy)
+    template, rows = records._read(Path(pins['record']['file']))
+    n = len(rows)
+
+    def record(folder, fresh, reused, *, shadow=False, status='miss', other_spec=None):
+        folder.mkdir(exist_ok=True)
+        path = folder / 'observations-v1.jsonl.gz'
+        header = copy.deepcopy(template)
+        card = header['scorecard']
+        card['cache_replay'] = False
+        if other_spec:
+            card['benchmark_spec'] = other_spec
+            header['benchmark_spec_id'] = other_spec['id']
+        units = card['unit_reuse'] = dict(format=unit_cache.FORMAT, identity_sha256='b' * 64,
+                                          live_responses=fresh, reused_responses=reused)
+        if not shadow:
+            card['capture_cache'] = benchmark_cache.provenance({'synthetic': True})
+        records._write_rows(path, [header, *rows])
+        checksum = capture_identity.file_digest(path)
+        card['observation_record'] = {'file': path.name, 'sha256': checksum}
+        scorecard = folder / 'scorecard-v4.json'
+        scorecard.write_text(json.dumps(card))
+        with stages.session(folder / 'run-evidence.json', scorecard=scorecard, record=path) as run:
+            if shadow:
+                run.cache = dict(status='disabled', reason='explicit_no_cache', key_sha256=None)
+                shutil.copyfile(path, folder / 'observations-assembled.jsonl.gz')
+                (folder / 'unit-shadow.json').write_text(json.dumps(dict(passed=True, rows=n,
+                    assembled_from_units=n, live_sha256=checksum, assembled_sha256=checksum,
+                    identity_sha256=units['identity_sha256'])))
+            else:
+                run.cache = dict(status=status, key_sha256=card['capture_cache']['key_sha256'], units=units)
+        return path
+
+    b = record(tmp_path / 'b', n, 0, shadow=True)
+    def compare(*args, **kwargs):
+        c = record(tmp_path / 'c', *args, **kwargs)
+        return unit_cache.main(['compare', str(b), str(c)])
+
+    assert compare(1, n - 1) == 0
+    assert compare(n, 0) != 0
+    assert compare(0, n) != 0
+    assert compare(1, n) != 0
+    assert compare(1, n - 1, status='hit') != 0
+    assert compare(1, n - 1, other_spec=specs.manifest({**spec['inputs'], 'harness':
+        {**spec['inputs']['harness'], 'other.py': 'd' * 64}})) != 0
+    (b.parent / 'unit-shadow.json').unlink()
+    assert compare(1, n - 1) != 0
+
+
 @pytest.fixture
 def evidence(tmp_path, monkeypatch):
     docs = make_population()

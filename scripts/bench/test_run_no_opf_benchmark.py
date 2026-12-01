@@ -744,6 +744,22 @@ class PolicyNerSettingsTests(unittest.TestCase):
                     with self.subTest(flags=flags), self.assertRaises(InterruptedError):
                         runner.run(runner.parse_args([*common, *flags]))
 
+            # All rows can agree while an effective input changes during the live shadow.
+            measurements = {"documents": {document.uid: {}}, "schema_version": 1, "validator_recognizers": []}
+            stack.enter_context(mock.patch.object(score, "collect_validator_measurements", return_value=measurements))
+            stack.enter_context(mock.patch.object(runner.records, "filter_measurements", return_value=measurements))
+            stack.enter_context(mock.patch.object(score, "validator_gold_census", return_value={}))
+            stack.enter_context(mock.patch.object(score, "assemble_scorecard", return_value={}))
+            stack.enter_context(mock.patch.object(runner.benchmark_spec, "require_runtime"))
+            execute.return_value = ([], [])
+            inventory = {**key, "effective_inputs": {"files": {}}}
+            for changed in ({**inventory, "seed": 0}, None):
+                with self.subTest(changed=changed), mock.patch.object(runner, "observation_cache_key",
+                        side_effect=[(inventory, None), (changed, None)]), self.assertRaisesRegex(
+                            runner.CandidateError, "changed during unit shadow"):
+                    runner.run(runner.parse_args([*common, "--no-cache", "--unit-shadow"]))
+                self.assertFalse((output / "quick/unit-shadow.json").exists())
+
     def test_run_records_absent_ner_and_portable_policy_path(self) -> None:
         class StopAfterProvenance(Exception):
             pass

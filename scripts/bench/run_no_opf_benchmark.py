@@ -906,7 +906,7 @@ def finish_unit_shadow(output_dir: Path, live: Path, shadow: dict) -> None:
     # Equal headers by construction, so the whole files must be equal bytes.
     report = {**shadow, "live_sha256": score.sha256_file(live),
               "assembled_sha256": score.sha256_file(assembled),
-              "rows_compared": unit_cache.compare(live, assembled)}
+              "rows_compared": unit_cache.compare_rows(live, assembled)}
     report["passed"] = (report["live_sha256"] == report["assembled_sha256"]
                         and shadow["assembled_from_units"] == shadow["rows"])
     write_json(output_dir / "unit-shadow.json", report)
@@ -1616,7 +1616,7 @@ def _run(args: argparse.Namespace) -> int:
         response_validation=benchmark_spec.response_validation(args),
         layer_contract=agentic_prepared.contract if agentic_prepared is not None else None,
     )
-    if cache_key is not None and record_writer.binary_sha256 != cache_key["binary_sha256"]:
+    if unit_key is not None and record_writer.binary_sha256 != unit_key["binary_sha256"]:
         raise CandidateError("executable changed after cache input inventory")
     runs, repetition_provenance = execute_measurements(
         repo_root=repo_root,
@@ -1716,6 +1716,12 @@ def _run(args: argparse.Namespace) -> int:
         output_record, candidate, add_reference=True
     )
     if args.unit_shadow:
+        current, _ = read_key()
+        if (current != unit_key or current["binary_sha256"] != build_receipt["binary_sha256"]
+                or unit_cache.detection_identity(current, repo_root / "scripts/bench",
+                                                 capture_identity.machine_identity()) != units.identity):
+            raise CandidateError("effective inputs or producer executable changed during unit shadow")
+        subject_build.validate(candidate, record_writer.binary_sha256)
         finish_unit_shadow(output_dir, output_record, shadow)
     if units is not None and units.write:
         if read_key()[0] != (cache_key if cache_key is not None else unit_key):

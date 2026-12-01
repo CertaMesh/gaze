@@ -28,8 +28,10 @@ import hashlib
 import json
 import os
 import random
+import re
 import sys
 import zlib
+from itertools import zip_longest
 from pathlib import Path
 from typing import Mapping, Sequence
 
@@ -221,27 +223,83 @@ class UnitCache:
                 "reused_responses": self.reused, "live_responses": self.live}
 
 
-def observation_rows(path: Path) -> list[bytes]:
-    """The canonical observation rows of a record, without its header."""
-    with gzip.open(path, "rt", encoding="utf-8") as stream:
-        rows = [json.loads(line) for line in stream]
-    if not rows or rows[0].get("kind") != "header":
-        raise ValueError("record has no header")
-    return [_canonical(row) for row in rows[1:]]
+def compare_rows(left: Path, right: Path) -> dict[str, object]:
+    """Stream canonical observation bytes; the records' headers carry run timing."""
+    a = b = differing = 0
+    with gzip.open(left, "rb") as first, gzip.open(right, "rb") as second:
+        for stream in (first, second):
+            if json.loads(stream.readline()).get("kind") != "header":
+                raise ValueError("record has no header")
+        for x, y in zip_longest(first, second):
+            a += x is not None
+            b += y is not None
+            differing += x != y and (x is None or y is None or _canonical(json.loads(x)) != _canonical(json.loads(y)))
+    return {"left": left.as_posix(), "right": right.as_posix(), "left_rows": a,
+            "right_rows": b, "differing_rows": differing, "identical": differing == 0}
 
 
 def compare(left: Path, right: Path) -> dict[str, object]:
-    """Byte-compare two records' observation rows (headers carry run timing)."""
-    a, b = observation_rows(left), observation_rows(right)
-    differing = sum(x != y for x, y in zip(a, b))
-    return {"left": left.as_posix(), "right": right.as_posix(), "left_rows": len(a),
-            "right_rows": len(b), "differing_rows": differing + abs(len(a) - len(b)),
-            "identical": a == b}
+    """Admit B's independent shadow and C's mixed execution before comparing their rows."""
+    import benchmark_certification as certification
+    import subject_build
+
+    shadow = json.loads((left.parent / "unit-shadow.json").read_text())
+    spec = subject = None
+    for path, live in ((left, True), (right, False)):
+        scorecard = path.parent / "scorecard-v4.json"
+        card = json.loads(scorecard.read_text())
+        spec = spec or card["benchmark_spec"]
+        captured = certification.full_record(path, spec)
+        pointer = card.pop("observation_record")
+        checksum = file_digest(path)
+        if card != captured or pointer["file"] != path.name or pointer["sha256"] != checksum:
+            raise ValueError("scorecard and record disagree")
+        with gzip.open(path, "rb") as stream:
+            header = json.loads(stream.readline())
+        if header.get("cache_replay") is not False or "capture_reuse" in card:
+            raise ValueError("record replay cannot prove a shadow")
+        subject_build.validate(card, header["binary_sha256"])
+        subject = subject or card["subject_build"]
+        units = card["unit_reuse"]
+        evidence = json.loads((path.parent / "run-evidence.json").read_text())
+        cache = evidence["cache"]
+        if (subject != card["subject_build"] or card.get("cache_replay") is not False
+                or evidence["schema_version"] != 2 or evidence["outcome"] != "completed"
+                or evidence["artifacts"] != {"record": {"file": path.name, "sha256": checksum},
+                    "scorecard": {"file": scorecard.name, "sha256": file_digest(scorecard)}}):
+            raise ValueError("missing or mismatched execution evidence")
+        count = sum(layer["documents"] for layer in spec["inputs"]["population"].values()) * len(subject["configs"])
+        fresh, reused = units["live_responses"], units["reused_responses"]
+        if (units["format"] != FORMAT or not re.fullmatch(r"[0-9a-f]{64}", units["identity_sha256"])
+                or units["identity_sha256"] != shadow["identity_sha256"]
+                or type(fresh) is not int or type(reused) is not int or fresh + reused != count):
+            raise ValueError("invalid unit identity or population counts")
+        if live:
+            if (cache != {"status": "disabled", "reason": "explicit_no_cache", "key_sha256": None}
+                    or fresh <= 0 or reused != 0 or shadow["passed"] is not True
+                    or shadow["rows"] != count or shadow["assembled_from_units"] != count
+                    or shadow["live_sha256"] != checksum or shadow["assembled_sha256"] != checksum
+                    or file_digest(path.parent / "observations-assembled.jsonl.gz") != checksum):
+                raise ValueError("missing independent live shadow proof")
+        elif (cache["status"] != "miss" or not re.fullmatch(r"[0-9a-f]{64}", cache["key_sha256"])
+                or cache["key_sha256"] != card["capture_cache"]["key_sha256"]
+                or any(cache["units"][key] != value for key, value in units.items())
+                or fresh <= 0 or reused <= 0):
+            raise ValueError("a whole-record miss with both live and reused responses is required")
+    return {**compare_rows(left, right), "spec_id": spec["id"], "revision": subject["source"]["revision"],
+            "identity_sha256": units["identity_sha256"], "live_responses": fresh, "reused_responses": reused}
 
 
 def evict(root: Path, identity_sha256: str, fraction: float, seed: int) -> dict[str, int]:
     """Delete a seeded fraction of one identity's units, to force a mixed live/reused capture."""
-    units = sorted((root / "units" / identity_sha256).glob("*/*.json.gz"))
+    if not re.fullmatch(r"[0-9a-f]{64}", identity_sha256) or not 0 <= fraction <= 1:
+        raise ValueError("expected a SHA-256 identity and fraction between 0 and 1")
+    directory = root.resolve() / "units" / identity_sha256
+    if directory.resolve(strict=True) != directory:
+        raise ValueError("unit directory must not be redirected")
+    units = sorted(directory.glob("*/*.json.gz"))
+    if any(path.resolve(strict=True) != path for path in units):
+        raise ValueError("unit path must not be redirected")
     chosen = random.Random(seed).sample(units, round(len(units) * fraction))
     for path in chosen:
         path.unlink()
@@ -251,7 +309,7 @@ def evict(root: Path, identity_sha256: str, fraction: float, seed: int) -> dict[
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
-    comparison = commands.add_parser("compare", help="byte-compare two records' observation rows")
+    comparison = commands.add_parser("compare", help="verify a live shadow against a mixed capture")
     comparison.add_argument("left", type=Path)
     comparison.add_argument("right", type=Path)
     eviction = commands.add_parser("evict", help="delete a seeded fraction of one identity's units")
@@ -260,11 +318,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     eviction.add_argument("--fraction", type=float, default=0.5)
     eviction.add_argument("--seed", type=int, default=20260710)
     args = parser.parse_args(argv)
-    if args.command == "compare":
-        result = compare(args.left, args.right)
-        print(json.dumps(result, indent=2))
-        return 0 if result["identical"] else 1
-    print(json.dumps(evict(args.cache_dir, args.identity, args.fraction, args.seed), indent=2))
+    try:
+        if args.command == "compare":
+            result = compare(args.left, args.right)
+            print(json.dumps(result, indent=2))
+            return 0 if result["identical"] else 1
+        print(json.dumps(evict(args.cache_dir, args.identity, args.fraction, args.seed), indent=2))
+    except (ValueError, TypeError, KeyError, OSError) as error:
+        print(f"ERROR: {error}", file=sys.stderr)
+        return 1
     return 0
 
 

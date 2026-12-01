@@ -462,7 +462,7 @@ class NativeCaptureReuseTests(unittest.TestCase):
             self.assertIsNone(unit_cache.UnitCache(root / "cache", ident, read=False).get(
                 "rule-floor-core", unit_cache.detector_request(population[0])))
             self.assertEqual(live.read_bytes(), reused.read_bytes())
-            self.assertTrue(unit_cache.compare(live, reused)["identical"])
+            self.assertTrue(unit_cache.compare_rows(live, reused)["identical"])
 
             # A mixed capture: the detector answers only the evicted document.
             self.assertEqual(unit_cache.evict(root / "cache", warm.identity_sha256, 0.25, 1)["evicted"], 1)
@@ -490,6 +490,22 @@ class NativeCaptureReuseTests(unittest.TestCase):
 
 
 class UnitIdentityTests(unittest.TestCase):
+    def test_eviction_rejects_redirected_identity_and_shard_before_deletion(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            outside = root / "elsewhere"
+            outside.mkdir()
+            reserved = outside / "keep.json.gz"
+            reserved.touch()
+            directory = root / "cache/units" / ("a" * 64)
+            directory.mkdir(parents=True)
+            (directory / "00").symlink_to(outside, target_is_directory=True)
+            (directory.parent / ("b" * 64)).symlink_to(outside, target_is_directory=True)
+            for identity in ("../elsewhere", str(outside), "a" * 64, "b" * 64):
+                with self.subTest(identity=identity), self.assertRaises(ValueError):
+                    unit_cache.evict(root / "cache", identity, 1, 0)
+                self.assertTrue(reserved.exists())
+
     def test_population_inputs_leave_the_detection_identity_and_detection_inputs_stay(self):
         key = {"binary_sha256": "a" * 64, "corpus_sha256": "b" * 64, "layer_specs": {"A": "x"},
                "seed": 1, "document_ids_sha256": "c" * 64, "policy_sha256": "d" * 64,

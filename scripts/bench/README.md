@@ -367,9 +367,10 @@ The gain depends on what a PR changes:
 
 Plan gate windows for a detector PR as one full capture plus a cached base.
 
-Before per-document reuse was trusted, a shadow capture proved it. Repeat that
-check after any change to `UNIT_CODE` or the detector's request loop. Run all
-three commands on one quiet machine with the same policy:
+Verify per-document reuse before trusting it, and repeat the check after any
+change to `UNIT_CODE` or the detector's request loop. Run all three captures on
+one quiet machine with the same policy. Confirm `unit_reuse` is non-null in
+the first scorecard before proceeding.
 
 ```bash
 # 1. Populate a fresh, empty cache dir: nothing hits, so every document runs live.
@@ -382,7 +383,7 @@ uv run --project scripts/bench python scripts/bench/run_no_opf_benchmark.py full
   --release --policy target/gate/policy.toml --no-cache --unit-shadow \
   --cache-dir target/bench-data/shadow-cache --output-dir target/bench-data/shadow-b
 # 3. Evict half the units and the whole-record entry from step 1, capture mixed,
-#    and compare observation rows.
+#    and verify both execution receipts and the observation rows.
 #    Only this step tests that a response does not depend on its process neighbours.
 uv run --project scripts/bench python scripts/bench/unit_cache.py evict \
   --cache-dir target/bench-data/shadow-cache --identity <identity_sha256 from unit-shadow.json>
@@ -394,6 +395,12 @@ uv run --project scripts/bench python scripts/bench/unit_cache.py compare \
   target/bench-data/shadow-b/full/observations-v1.jsonl.gz \
   target/bench-data/shadow-c/full/observations-v1.jsonl.gz
 ```
+
+Keep both output directories intact for `compare`. It requires the live shadow
+receipt and its byte-identical assembled record, both scorecards and their
+execution evidence. A passing comparison covers the same full population,
+subject and unit identity, with a whole-record miss and nonzero live and reused
+counts in the mixed capture.
 
 Each runner execution writes `run-evidence.json`, including on failure. It
 reports build wall/CPU, native startup/model-load, detection and restore by
@@ -934,7 +941,7 @@ The [identity-checker specification](../../docs/reference/benchmarks/specificati
 The [K v9 specification](../../docs/reference/benchmarks/specifications/e0a171dc1281049687dd0c12ce9c9cacc76500b9671dfde98ce67da6a10f2dfd.json) changes only `known_record_cells.py` for K v9. C/A/D/R capture inputs and layer IDs are unchanged.
 The [Linux reuse specification](../../docs/reference/benchmarks/specifications/10370312be79e9cac1520f1dd6df77023f18b0e0de45a878d383d703d6930cc0.json) updates Linux cache resolution and cache diagnostics. The changed capture code gives C/A/D/R new layer IDs without changing their populations.
 The [built-in rule specification](../../docs/reference/benchmarks/specifications/f18c03a980243ab1a107d3c772c29c14a03157ce9c224f72028f99b717f91e53.json) adds certification for isolated built-in rule changes measured against the exact main predecessor. Only the certifier digest changes; all four layer IDs bind it.
-The [current specification](../../docs/reference/benchmarks/specifications/8bb2bd2781a867ade5c6cca8a80d08e2b6880e6996782d1f5673cb435e17b60f.json) adds per-document response reuse. All four layer IDs bind the new capture code.
+The [current specification](../../docs/reference/benchmarks/specifications/5bf3976305d218fa377be6987051a18da275485fa46361f7ee19a7afdecaa305.json) adds per-document response reuse. All four layer IDs bind the new capture code.
 Previous manifests retain their original identities.
 Preserve old manifests when the specification changes. Binary, policy, models, host,
 and measured Git revision remain subject provenance. Changing those subject
