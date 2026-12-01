@@ -63,7 +63,7 @@ fn html_edits(raw: &str, edits: &mut Vec<Edit>) -> Result<()> {
                 references_enabled = matches!(state, State::Data | State::RcData);
                 tokens.set_state(state);
             }
-            Token::EndTag(_) => references_enabled = true,
+            Token::EndTag(_) | Token::Comment(_) => references_enabled = true,
             Token::Doctype(tag) if tag.name.eq_ignore_ascii_case(b"html") => {
                 references_enabled = true
             }
@@ -109,7 +109,8 @@ impl View {
         literals: &JsonStringLiterals<'_>,
     ) -> Result<Option<Self>> {
         let mut edits = Vec::new();
-        if raw.trim_start().starts_with('<') && raw.contains('&') {
+        let html_start = raw.strip_prefix('\u{feff}').unwrap_or(raw).trim_start();
+        if html_start.starts_with('<') && raw.contains('&') {
             html_edits(raw, &mut edits)?;
         } else if raw.contains("\\u") {
             json_edits(raw, literals, &mut edits);

@@ -143,8 +143,10 @@ fn encoded_json_whitespace_before_a_cue_is_a_boundary() {
 }
 
 #[test]
-fn encoded_html_text_after_a_doctype_does_not_need_an_opening_element() {
+fn encoded_html_text_preserves_its_source_span_after_document_prefixes() {
     assert_exact_token("<!doctype html>SSN: ", "959-7&shy;3-4567", "");
+    assert_exact_token("\u{feff}\n<p>SSN: ", "959-7&shy;3-4567", "</p>");
+    assert_exact_token("<!-- résumé -->SSN: ", "959-7&shy;3-4567", "");
 }
 
 #[test]
