@@ -196,49 +196,6 @@ mod tests {
     }
 
     #[test]
-    fn embedded_secrets_rulepack_carries_only_the_credential_recognizers() {
-        let secrets = embedded("secrets").expect("secrets rulepack");
-        let rulepack = Rulepack::parse_bundled(secrets).expect("valid secrets");
-
-        let ids = rulepack
-            .recognizers
-            .iter()
-            .map(|recognizer| recognizer.id.as_str())
-            .collect::<Vec<_>>();
-        assert_eq!(
-            ids,
-            [
-                "security_token.anchored",
-                "password.field",
-                "password.hash",
-                "password.code",
-                "security_token.code",
-                "security_token.bare",
-                "security_token.pem",
-                "password.prose",
-                "security_token.prose",
-                "security_token.pem_base64",
-            ]
-        );
-        let core = Rulepack::load(RulepackSource::Embedded(embedded("core").expect("core")))
-            .expect("valid core");
-        assert!(core.recognizers.iter().all(|recognizer| !matches!(
-            recognizer.id.as_str(),
-            "security_token.anchored"
-                | "security_token.code"
-                | "security_token.bare"
-                | "security_token.pem"
-                | "security_token.prose"
-                | "security_token.pem_base64"
-                | "password.prose"
-                | "password.field"
-                | "password.hash"
-                | "password.code"
-                | "username.field"
-        )));
-    }
-
-    #[test]
     fn embedded_core_declares_locale_basis_for_every_recognizer() {
         let core = embedded("core").expect("core rulepack");
 

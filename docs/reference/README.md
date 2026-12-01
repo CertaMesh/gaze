@@ -18,7 +18,9 @@ SafeBundle fields and MCP context, with stability rules.
 
 ## Crates
 
-[Crate map](crates.md): ownership, dependencies and entry points.
+- [Crate map](crates.md): ownership, dependencies and entry points.
+- [API stability and semver policy](api-stability.md): what stays stable from
+  1.0, deprecation, MSRV, snapshot compatibility and the CI check.
 
 ## Security and accessibility
 
