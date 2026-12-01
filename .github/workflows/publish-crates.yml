@@ -45,14 +45,15 @@ jobs:
           expected=3
           # Several tags can point at one commit. A tag push matches its own
           # tag's run; a dispatch accepts any successful tag run of the commit.
-          query="event=push&head_sha=$SHA&per_page=1"
+          # gh encodes the fields, so a tag such as v1.0.0+build.1 still matches.
+          filter=(-f event=push -f head_sha="$SHA" -f per_page=1)
           if [ -n "$TAG" ]; then
-            query="$query&branch=$TAG"
+            filter+=(-f branch="$TAG")
           else
-            query="$query&status=success"
+            filter+=(-f status=success)
           fi
           while true; do
-            run_id="$(gh api "repos/$REPO/actions/workflows/release.yml/runs?$query" --jq '.workflow_runs[0].id // empty')"
+            run_id="$(gh api -X GET "repos/$REPO/actions/workflows/release.yml/runs" "${filter[@]}" --jq '.workflow_runs[0].id // empty')"
             if [ -n "$run_id" ]; then
               jobs="$(gh api --paginate "repos/$REPO/actions/runs/$run_id/jobs?per_page=100" \
                 --jq '.jobs[] | select(.name | startswith("fresh-install (")) | "\(.status) \(.conclusion) \(.name)"')"
