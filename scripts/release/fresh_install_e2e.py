@@ -41,11 +41,7 @@ FIXTURE_NO_IBAN = FIXTURE.split(" Pay to IBAN", 1)[0]
 # Known product failures: the exact refusal tolerated, keyed by check. Each
 # must still send nothing upstream; any other outcome, including success, is
 # reported. Remove an entry once the product is fixed.
-KNOWN_FAILURES = {
-    # The Anthropic codec refuses a message holding both a name and an IBAN
-    # sentence (fail-closed, an availability bug, not a leak).
-    "anthropic_name_with_iban": (422, "ControlWouldMutate"),
-}
+KNOWN_FAILURES: dict[str, tuple[int, str]] = {}
 # Any of these reaching the mock provider is a leak.
 SENSITIVE = ("Schmidt", "alice@example.invalid", "example.invalid", "202-555-0142", "555-0142",
              "DE89 3704", "3704 0044 0532 0130 00")
