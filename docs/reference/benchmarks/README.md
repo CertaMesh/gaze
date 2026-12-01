@@ -2029,7 +2029,7 @@ Relative to the panel specification, the [identity-checker specification](specif
 Relative to that specification, the [K v9 specification](specifications/e0a171dc1281049687dd0c12ce9c9cacc76500b9671dfde98ce67da6a10f2dfd.json) changes only `known_record_cells.py` for K v9. C/A/D/R capture inputs and layer IDs are unchanged.
 Relative to K v9, the [Linux reuse specification](specifications/10370312be79e9cac1520f1dd6df77023f18b0e0de45a878d383d703d6930cc0.json) updates Linux cache resolution and cache diagnostics. All four layer IDs change because they bind the capture code; the populations and scoring contracts do not change.
 Relative to Linux reuse, the [built-in rule certification specification](specifications/f18c03a980243ab1a107d3c772c29c14a03157ce9c224f72028f99b717f91e53.json) adds certification for isolated built-in rule changes measured against the exact main predecessor. Only the certifier digest changes; all four layer IDs bind it.
-The [current specification](specifications/c5841f0311095d92579dd3c10b05f0126c20f7f0740ea44de0e902055b7d8854.json) measures the [generator v34 source-spelled separator cells](specifications/cbaaef175ec449ec5586be7255e65ff8c575a28883a2a530d27246d1d9fb0ecc.json) with that harness.
+For generator v34, the [current specification](specifications/c5841f0311095d92579dd3c10b05f0126c20f7f0740ea44de0e902055b7d8854.json) measures the [source-spelled separator cells](specifications/cbaaef175ec449ec5586be7255e65ff8c575a28883a2a530d27246d1d9fb0ecc.json) with that harness.
 
 Final protection evidence optionally carries `protection_outcome`, serialized
 from `ProtectionOutcome`. `PossiblySensitive(reason)` protection counts
