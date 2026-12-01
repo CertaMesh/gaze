@@ -71,7 +71,8 @@ rulepack and class-map error messages keep the old `Custom("phone")` spelling.
 
 The default safety-net fallback changed from `redact` to `refuse`. Output is
 now either fully restorable or refused: where Gaze used to write a one-way
-`[REDACTED:<class>]` marker, `gaze clean` and `gaze eval` exit `3` with
+`[REDACTED:<class>]` marker, `gaze clean`, `gaze eval` and `gaze index ingest`
+exit `3` with
 `{"error":"SafetyNetFallback","exit":3,"reason":"safety_net_fallback_<reason>"}`,
 `gaze daemon` answers `"error":"SafetyNetFallback"` with the same `reason`, and
 Rust callers of `SafetyNetPolicy::default()` or `clean_with_safety_net*` get
