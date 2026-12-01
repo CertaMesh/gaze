@@ -299,11 +299,17 @@ def cpu_seconds(pid: int) -> float | None:
     return ps_seconds(out) if out else None
 
 
-def cpu_table() -> dict[int, tuple[int, float]]:
-    """Parent pid and cumulative CPU seconds of every live process; a failed census raises."""
-    if Path("/proc/self/stat").exists():
-        stats = {int(p.name): proc_stat(int(p.name)) for p in Path("/proc").iterdir() if p.name.isdigit()}
-        return {pid: stat for pid, stat in stats.items() if stat}
+def cpu_table_proc() -> dict[int, tuple[int, float]]:
+    """Linux: parent pid and cumulative CPU seconds of every live process from /proc."""
+    stats = {int(p.name): proc_stat(int(p.name)) for p in Path("/proc").iterdir() if p.name.isdigit()}
+    table = {pid: stat for pid, stat in stats.items() if stat}
+    if os.getpid() not in table:
+        raise RuntimeError("CPU census failed (/proc did not list this process)")
+    return table
+
+
+def cpu_table_ps() -> dict[int, tuple[int, float]]:
+    """macOS: parent pid and cumulative CPU seconds of every live process from ps."""
     run = subprocess.run(["ps", "-axo", "pid=,ppid=,time="], capture_output=True, text=True)
     table = {}
     for line in run.stdout.splitlines():
@@ -313,6 +319,11 @@ def cpu_table() -> dict[int, tuple[int, float]]:
     if run.returncode or os.getpid() not in table:
         raise RuntimeError(f"CPU census failed (ps exit {run.returncode})")
     return table
+
+
+def cpu_table() -> dict[int, tuple[int, float]]:
+    """Every live process's parent pid and CPU seconds; a failed census raises."""
+    return cpu_table_proc() if Path("/proc/self/stat").exists() else cpu_table_ps()
 
 
 class ForeignCpu:
@@ -428,6 +439,8 @@ def preflight_failures(pre: dict | None) -> list[str]:
     """The preflight is judged on its own; later quiet samples cannot dilute it."""
     if not pre or pre["end_s"] - pre["start_s"] < PREFLIGHT_SECONDS:
         return ["preflight missing or shorter than 30 s"]
+    if not isinstance(pre.get("foreign"), list):
+        return ["preflight has no process census"]
     if pre.get("foreign") or foreign_cores(pre) >= QUIET_FOREIGN_CORES:
         return [f"preflight not quiet: {foreign_cores(pre):.2f} foreign cores, {pre.get('foreign')}"]
     return []
@@ -439,35 +452,43 @@ def foreign_cpu_failures(record: dict | None) -> list[str]:
         return ["no foreign CPU record"]
     if record.get("error"):
         return [f"foreign CPU sampler failed: {record['error']}"]
-    pre, samples, end = record.get("preflight"), record.get("samples") or [], record.get("run_end_s")
+    pre, samples, end = record.get("preflight"), record.get("samples") or [], record.get("workload_end_s")
     failures = preflight_failures(pre)
     if not pre:
         return failures
     if not samples or end is None:
-        return failures + ["no samples over the run"]
+        return failures + ["no samples over the run, or no recorded workload end"]
     cursor = pre["end_s"]
     for s in samples:
         length = s["end_s"] - s["start_s"]
         if s["start_s"] != cursor or length <= 0 or length > MAX_INTERVAL_SECONDS:
             return failures + [f"sampling gap or stall at {s['start_s']:.1f} s"]
+        if not isinstance(s.get("foreign"), list):
+            return failures + [f"no process census in the interval at {s['start_s']:.1f} s"]
         cursor = s["end_s"]
-    if cursor != end:
-        failures.append("sampling does not cover the run to its end")
-    if any(s.get("foreign") for s in samples):
+    if cursor < end:
+        failures.append(f"sampling stops at {cursor:.1f} s, before the workload ended at {end:.1f} s")
+    if any(s["foreign"] for s in samples):
         failures.append("foreign build or benchmark process during the run")
-    # Time-weighted 30 s windows ending at every sample end; the run counts as a
-    # window when it is shorter. Partial overlap is prorated.
+    # Foreign CPU is uniform within an interval, so the cumulative curve is piecewise
+    # linear and the busiest 30 s window starts or ends at an interval boundary.
+    # Check both alignments, clipped to the run; a shorter run is one window.
     start = pre["end_s"]
-    for s in samples:
-        lo = max(start, s["end_s"] - QUIET_WINDOW_SECONDS)
-        foreign = 0.0
-        for t in samples:
-            overlap = min(t["end_s"], s["end_s"]) - max(t["start_s"], lo)
-            if overlap > 0:
-                foreign += (t["busy_s"] - t["own_s"]) * overlap / (t["end_s"] - t["start_s"])
-        if foreign / (s["end_s"] - lo) >= QUIET_FOREIGN_CORES:
-            failures.append(f"foreign CPU {foreign / (s['end_s'] - lo):.2f} cores over the 30 s to {s['end_s']:.0f} s")
-            break
+    bounds = [start] + [s["end_s"] for s in samples]
+    windows = {(max(start, b - QUIET_WINDOW_SECONDS), b) for b in bounds[1:]}
+    windows |= {(b, min(cursor, b + QUIET_WINDOW_SECONDS)) for b in bounds[:-1]}
+    worst = None
+    for lo, hi in windows:
+        if hi - lo < min(QUIET_WINDOW_SECONDS, cursor - start) - 1e-9:
+            continue
+        foreign = sum((t["busy_s"] - t["own_s"]) * (min(t["end_s"], hi) - max(t["start_s"], lo))
+                      / (t["end_s"] - t["start_s"])
+                      for t in samples if min(t["end_s"], hi) > max(t["start_s"], lo))
+        cores = foreign / (hi - lo)
+        if worst is None or cores > worst[0]:
+            worst = (cores, lo, hi)
+    if worst and worst[0] >= QUIET_FOREIGN_CORES:
+        failures.append(f"foreign CPU {worst[0]:.2f} cores over {worst[1]:.0f}-{worst[2]:.0f} s")
     return failures
 
 
@@ -769,11 +790,12 @@ def measure(args) -> dict:
         policy_sha = sha256_file(policy)
         shutil.rmtree(work, ignore_errors=True)
     # load1 still carries the daemon's last minute right after it exits.
+    workload_end = time.monotonic()
     end_probe = host_probe(daemon.own_cores_at(time.monotonic()))
     probes.append(end_probe)
     sampler.stop()
     foreign_cpu = {"rule": "foreign-cpu-v1", "preflight": preflight, "samples": sampler.samples,
-                   "run_end_s": sampler.samples[-1]["end_s"] if sampler.samples else None,
+                   "workload_end_s": round(workload_end - meter.origin, 6),
                    "error": sampler.error}
 
     pipeline_ids = {pid for _, pid in cold}

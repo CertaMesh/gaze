@@ -20,7 +20,7 @@ def foreign_record(cores=(0.7,) * 24, lengths=None, preflight_cores=0.3):
     for c, n in zip(cores, lengths):
         samples.append({"start_s": t, "end_s": t + n, "busy_s": c * n + 3.4 * n, "own_s": 3.4 * n, "foreign": []})
         t += n
-    return {"rule": "foreign-cpu-v1", "preflight": pre, "samples": samples, "run_end_s": t, "error": None}
+    return {"rule": "foreign-cpu-v1", "preflight": pre, "samples": samples, "workload_end_s": t, "error": None}
 
 
 def receipt(turn, quiet=True, concurrency=1, **overrides):
@@ -89,11 +89,26 @@ def test_gaps_stalls_short_coverage_and_sampler_failures_fail():
     gap["samples"][5]["start_s"] += 1.0
     stall = foreign_record(cores=(0.7,) * 3, lengths=[5.0, 16.0, 5.0])
     short = foreign_record()
-    short["run_end_s"] += 5.0
+    short["workload_end_s"] += 5.0
+    no_end = foreign_record()
+    del no_end["workload_end_s"]
     failed = dict(foreign_record(), error="RuntimeError: process census failed")
     missing = None
-    for record in (gap, stall, short, failed, missing):
+    for record in (gap, stall, short, no_end, failed, missing):
         assert foreign_failures(record), record
+
+
+def test_windows_aligned_to_either_boundary_are_checked():
+    # 10 s at 0, 3 and 1.5 cores, then 13 s at 1.7: no window ending at a boundary
+    # reaches 2.0, but 10-40 s averages (30 + 15 + 17) / 30 = 2.07 cores.
+    assert foreign_failures(foreign_record(cores=(0.0, 3.0, 1.5, 1.7), lengths=[10.0, 10.0, 10.0, 13.0]))
+
+
+def test_every_interval_and_the_preflight_need_a_process_census():
+    for where in ("sample", "preflight"):
+        record = foreign_record()
+        del (record["samples"][1] if where == "sample" else record["preflight"])["foreign"]
+        assert foreign_failures(record), where
 
 
 def test_a_foreign_build_at_any_sample_fails_without_using_cpu():
@@ -201,16 +216,36 @@ def test_a_sibling_build_of_the_same_shell_is_foreign_but_a_child_is_not():
         child.kill(), child.wait()
 
 
-def test_a_failed_process_census_raises(monkeypatch):
+def raises(census):
+    try:
+        census()
+    except RuntimeError:
+        return True
+    return False
+
+
+def test_a_failed_ps_census_raises(monkeypatch):
+    # The process census and the macOS CPU census both read ps on every platform here.
     import subprocess
     monkeypatch.setattr(f8.subprocess, "run",
                         lambda *a, **k: subprocess.CompletedProcess(a[0], 1, stdout="", stderr="denied"))
-    for census in (f8.foreign_processes, f8.cpu_table):
-        try:
-            census()
-        except RuntimeError:
-            continue
-        raise AssertionError(f"{census.__name__} did not fail closed")
+    assert raises(f8.foreign_processes) and raises(f8.cpu_table_ps)
+
+
+def test_a_proc_census_without_this_process_raises(monkeypatch, tmp_path):
+    # The Linux CPU census reads /proc; one that does not list this process fails closed.
+    (tmp_path / "1").mkdir()
+    real_path = f8.Path
+    monkeypatch.setattr(f8, "Path", lambda p: tmp_path if p == "/proc" else real_path(p))
+    monkeypatch.setattr(f8, "proc_stat", lambda pid: (0, 1.0))
+    assert raises(f8.cpu_table_proc)
+
+
+def test_cpu_table_dispatches_by_platform(monkeypatch):
+    linux = f8.Path("/proc/self/stat").exists()
+    monkeypatch.setattr(f8, "cpu_table_proc", lambda: "proc")
+    monkeypatch.setattr(f8, "cpu_table_ps", lambda: "ps")
+    assert f8.cpu_table() == ("proc" if linux else "ps")
 
 
 def test_foreign_cpu_excludes_own_children_and_counts_other_processes():
