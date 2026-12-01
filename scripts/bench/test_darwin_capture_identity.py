@@ -132,8 +132,8 @@ class DarwinCaptureIdentityTests(unittest.TestCase):
                     closure()
                 loaded.remove(other)
                 loaded.remove(dep)
-                with self.assertRaisesRegex(ValueError, 'unresolved loaded dependency'):
+                with self.assertRaisesRegex(ValueError, 'owner runpath target not mapped'):
                     closure()
                 dep.unlink()
-                with self.assertRaisesRegex(ValueError, 'missing or ambiguous owner runpath'):
+                with self.assertRaisesRegex(ValueError, 'missing owner runpath target'):
                     closure()

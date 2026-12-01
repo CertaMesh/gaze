@@ -233,8 +233,10 @@ def _darwin_libraries(roots: set[Path], os_build: str, *, child_roots=()) -> dic
                         # A disk-only candidate might be rejected at map time, letting
                         # dyld continue to an unknown inherited path. Never guess it.
                         on_disk = {p for p in local if p.is_file()}
-                        if len(on_disk) != 1:
-                            raise ValueError(f'missing or ambiguous owner runpath: {owner}: {name}')
+                        if not on_disk:
+                            raise ValueError(f'missing owner runpath target: {owner}: {name}')
+                        if len(on_disk) > 1:
+                            raise ValueError(f'ambiguous owner runpath targets: {owner}: {name}')
                         local = on_disk
                     candidates = local & loaded
                     # A matching install name alone cannot establish the owner's binding.
@@ -243,6 +245,8 @@ def _darwin_libraries(roots: set[Path], os_build: str, *, child_roots=()) -> dic
                                 if ident == name or str(p).endswith('/' + suffix)}
                     if len(possible | candidates) > 1:
                         raise ValueError(f'ambiguous loaded dependency: {owner}: {name}')
+                    if not live and not candidates:
+                        raise ValueError(f'owner runpath target not mapped: {owner}: {name}')
                     candidates &= {p for p, ident in install_names().items() if ident == name}
                 else:
                     candidates = {anchor(name, owner)} & loaded
