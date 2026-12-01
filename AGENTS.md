@@ -238,12 +238,32 @@ contracts. This exception does not apply to ordinary phone or card recognizer ru
    candidate sha, scorecard paths, v2 and v1 leaked bytes per layer, false-positive bytes per layer,
    and refusals. A PR skips the block only by ticking "not a detection change and not a benchmark
    change".
+8. Exception to the gain requirement of rule 3 and to rule 4, for decided fail-closed defaults
+   only. It applies to a default change that does nothing but turn a one-way marker or a shipped
+   residual into a typed refusal, leaves every tokenized manifest identical, and is recorded as a
+   project decision in a tracked document in this repository (cite its path in the PR body). Such
+   a change is gated on identical full-corpus base/candidate scorecards under v2 and v1, refusal
+   counts included, plus targeted tests that drive the changed path through each affected surface.
+   Any other change, including any change to what is detected, tokenized or restored, follows
+   rules 1-7.
 
 Main stays certified. No detection change reaches main without full-corpus-equivalent evidence
 for the exact integrated candidate. Certification requires a full evaluation, a verified
 incremental evaluation with a sound affected-unit selector validated in shadow first, or a
 full-gated combined merge train. A targeted subset can inform a PR, but never certifies main.
 Both gated contracts, mechanism policy deltas and the full release benchmark remain required.
+A gate's mechanism pair must isolate the mechanism the PR changes. For a new or changed rule,
+use a same-binary rulepack ablation without that rule. For a Nym or NER change, switch that model
+off and on. The reviewer confirms the declared pair before anyone measures it; a pair for another
+mechanism, such as Nym off/on for a rule-only change, cannot certify the PR.
+A change to built-in rule definitions has no policy or rulepack delta to ablate. Its gain pair is
+its mechanism pair (mechanism kind `builtin-rules`) when the build inputs that differ between base
+and candidate are only `crates/gaze-recognizers/embedded/*.toml` and `crates/gaze-recognizers/tests/` files. Fetch `origin/main` before admission: the measured base must equal its tip and be an ancestor of the candidate. The
+manifest names the base, the changed paths and the independent reviewer who confirmed that scope
+before measurement. The certifier recomputes the diff, requires identical policies and refuses
+any other build change. The full-population gain gate under both contracts checks aggregate
+bytes; a passing certificate does not establish that no individual document gained exposure.
+Check new exposure separately against the two observation records.
 
 Benchmark specifications have immutable version IDs. Never compare results across specifications.
 Integrity checks remain mandatory. Historical remeasurement is off the PR critical path:

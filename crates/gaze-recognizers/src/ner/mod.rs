@@ -1,6 +1,6 @@
 //! Transformer-based NER detector with pluggable backends.
 
-mod backend;
+pub(crate) mod backend;
 pub(crate) mod decode;
 mod detector;
 mod error;
@@ -96,7 +96,7 @@ mod tests {
             PiiClass::Name => ":Name_",
             PiiClass::Organization => ":Organization_",
             PiiClass::Location => ":Location_",
-            PiiClass::Custom(_) => ":Custom:",
+            _ => ":Custom:",
         }
     }
 
