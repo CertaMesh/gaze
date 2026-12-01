@@ -36,14 +36,23 @@ jobs:
       REPO: ${{ github.repository }}
       SHA: ${{ github.sha }}
       WAIT: ${{ github.event_name == 'push' && '1' || '0' }}
+      TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
     steps:
       - name: Wait for fresh-install on every target
         shell: bash
         run: |
           set -euo pipefail
           expected=3
+          # Several tags can point at one commit. A tag push matches its own
+          # tag's run; a dispatch accepts any successful tag run of the commit.
+          query="event=push&head_sha=$SHA&per_page=1"
+          if [ -n "$TAG" ]; then
+            query="$query&branch=$TAG"
+          else
+            query="$query&status=success"
+          fi
           while true; do
-            run_id="$(gh api "repos/$REPO/actions/workflows/release.yml/runs?event=push&head_sha=$SHA&per_page=1" --jq '.workflow_runs[0].id // empty')"
+            run_id="$(gh api "repos/$REPO/actions/workflows/release.yml/runs?$query" --jq '.workflow_runs[0].id // empty')"
             if [ -n "$run_id" ]; then
               jobs="$(gh api --paginate "repos/$REPO/actions/runs/$run_id/jobs?per_page=100" \
                 --jq '.jobs[] | select(.name | startswith("fresh-install (")) | "\(.status) \(.conclusion) \(.name)"')"
