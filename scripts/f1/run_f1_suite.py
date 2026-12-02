@@ -177,7 +177,7 @@ def assert_no_leak(raw: bytes | str, sensitive: list[str], where: str) -> None:
 
 
 def string_leaves(value: object) -> list[str]:
-    """Every string in a JSON value, in document order. Embedded JSON strings
+    """Every string in a JSON value, in sorted-key order. Embedded JSON strings
     are canonicalized so re-serialization of tool arguments compares equal."""
     if isinstance(value, str):
         try:
@@ -188,7 +188,8 @@ def string_leaves(value: object) -> list[str]:
             return [json.dumps(inner, sort_keys=True, ensure_ascii=False)]
         return [value]
     if isinstance(value, dict):
-        return [leaf for item in value.values() for leaf in string_leaves(item)]
+        # Sorted keys: the proxy may re-serialize objects in another key order.
+        return [leaf for key in sorted(value) for leaf in string_leaves(value[key])]
     if isinstance(value, list):
         return [leaf for item in value for leaf in string_leaves(item)]
     return []

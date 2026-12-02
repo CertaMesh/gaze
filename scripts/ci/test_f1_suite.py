@@ -101,6 +101,10 @@ class Driver(unittest.TestCase):
         self.assertEqual(caught.exception.kind, "leak")
         self.assertNotIn("alice", str(caught.exception))
 
+    def test_reordered_object_keys_compare_equal(self):
+        self.assertEqual(f1.string_leaves({"model": "m", "messages": [{"content": "c"}]}),
+                         f1.string_leaves({"messages": [{"content": "c"}], "model": "m"}))
+
     def test_reserialized_tool_arguments_compare_equal(self):
         original = {"arguments": '{"to": "a", "n": 1}'}
         upstream = {"arguments": '{"n":1,"to":"a"}'}
