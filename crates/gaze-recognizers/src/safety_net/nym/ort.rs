@@ -27,9 +27,13 @@ const DEFAULT_MAX_INPUT_BYTES: usize = 1024 * 1024;
 /// the caller's own thread pool needs the cores.
 pub const DEFAULT_NYM_INTRA_THREADS: NonZeroUsize = NonZeroUsize::new(4).unwrap();
 /// Window workers: threads that score a request's uncached windows in parallel on
-/// the one shared ORT session. Each window's scores do not depend on which
-/// session ran it, and windows merge in plan order, so output is identical for any count.
-pub const DEFAULT_NYM_WINDOW_WORKERS: NonZeroUsize = NonZeroUsize::new(1).unwrap();
+/// the one shared ORT session. Each window's scores do not depend on which thread
+/// ran it, and windows merge in plan order, so output is identical for any count
+/// (see `docs/reference/benchmarks/gates/nym-window-workers/`). On the F8 laptop
+/// envelope two workers cut turn p50 by about 60 ms and p99 by about 290 ms for about
+/// 80 MB more resident memory. Lower it with [`NymConfig::with_window_workers`] to
+/// trade that latency back for memory.
+pub const DEFAULT_NYM_WINDOW_WORKERS: NonZeroUsize = NonZeroUsize::new(2).unwrap();
 
 /// Configuration for the Nym-small safety net.
 #[derive(Debug, Clone)]
@@ -55,7 +59,8 @@ impl NymConfig {
         }
     }
 
-    /// Reads `GAZE_NYM_MODEL_DIR` (required) and `GAZE_NYM_INTRA_THREADS` (optional).
+    /// Reads `GAZE_NYM_MODEL_DIR` (required), `GAZE_NYM_INTRA_THREADS` and
+    /// `GAZE_NYM_WINDOW_WORKERS` (both optional).
     pub fn from_env() -> Result<Self, SafetyNetError> {
         let model_dir =
             std::env::var_os("GAZE_NYM_MODEL_DIR").ok_or_else(|| SafetyNetError::Unavailable {
@@ -334,7 +339,9 @@ impl NymOrtBackend {
                         let mut done = Vec::new();
                         loop {
                             let slot = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                            let Some(&index) = misses.get(slot) else { break };
+                            let Some(&index) = misses.get(slot) else {
+                                break;
+                            };
                             done.push((index, self.run_window(&ids[windows[index].clone()])));
                         }
                         done
@@ -357,10 +364,7 @@ impl NymOrtBackend {
         out
     }
 
-    fn run_window(
-        &self,
-        ids: &[u32],
-    ) -> Result<Vec<[f32; NUM_LABELS]>, SafetyNetError> {
+    fn run_window(&self, ids: &[u32]) -> Result<Vec<[f32; NUM_LABELS]>, SafetyNetError> {
         let runtime = |what: &str, err: &dyn std::fmt::Display| SafetyNetError::Runtime {
             message: format!("nym {what}: {}", sanitize_error(&err.to_string())),
         };

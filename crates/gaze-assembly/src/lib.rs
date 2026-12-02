@@ -150,13 +150,6 @@ pub fn attach_nym_safety_net(
     if let Some(threads) = intra_threads {
         config = config.with_intra_threads(threads);
     }
-    // TEMPORARY measurement hook: removed once the default worker count is decided.
-    if let Some(workers) = std::env::var("GAZE_NYM_WINDOW_WORKERS")
-        .ok()
-        .and_then(|raw| raw.parse::<NonZeroUsize>().ok())
-    {
-        config = config.with_window_workers(workers);
-    }
     let net = NymSafetyNet::new(config);
     net.preload().map_err(BuildError::NymBundle)?;
     attach_preloaded_safety_net(pipeline, net)

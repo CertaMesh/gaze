@@ -371,6 +371,11 @@ pub mod test_support {
         net.backend()?.score_pieces(text)
     }
 
+    /// How many model windows a text of `piece_count` pieces is scored in.
+    pub fn window_count(piece_count: usize) -> usize {
+        decode::plan_windows(piece_count).len()
+    }
+
     /// Re-runs every reused window and compares all probability bits before decoding.
     /// Both views remain distinct. The second scan also verifies cross-scan reuse.
     pub fn verify_window_reuse(net: &NymSafetyNet, text: &str) -> Result<usize, SafetyNetError> {
