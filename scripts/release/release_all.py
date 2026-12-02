@@ -19,6 +19,13 @@ plan, including the candidate, the previous release and every pinned input
 hash. `run` resumes and `gate` decides only from receipts of the current plan,
 so a new candidate planned into the same directory never inherits another
 plan's results, and `gate` also refuses when a pinned input has since changed.
+A receipt also records the hashes of the upstream outputs its step read (any
+earlier step output named in its argv). A step's evidence holds only while its
+own outputs and that whole upstream chain still verify, so a rerun upstream
+step, even one interrupted before its consumers reran, never lets an older
+downstream verdict certify the new bytes. `run` and every `gate` invocation
+first remove the previous decision files; a refused gate replaces them with a
+refused decision.
 """
 import argparse
 import hashlib
@@ -358,10 +365,57 @@ def output_verified(receipt, path):
     return recorded is not None and Path(path).is_file() and sha256(path) == recorded
 
 
-def step_verified(plan, item):
+def upstream(plan, item):
+    """The earlier steps that produce an output this step reads, named in its argv."""
+    argv, found = set(item['argv']), []
+    for other in plan['steps']:
+        if other['id'] == item['id']:
+            return found
+        if argv.intersection(other['outputs']):
+            found.append(other)
+    return found
+
+
+def upstream_digests(plan, item):
+    """The current bytes of every upstream output this step reads."""
+    return {path: (sha256(path) if Path(path).is_file() else None)
+            for other in upstream(plan, item) for path in other['outputs']}
+
+
+def evidence_problem(plan, item, cache):
+    """None while the step's receipt, its outputs and its whole upstream chain still verify."""
+    if item['id'] in cache:
+        return cache[item['id']]
     receipt = read_receipt(plan, item)
-    return (receipt is not None and receipt.get('exit_code') == 0
-            and all(output_verified(receipt, path) for path in item['outputs']))
+    if receipt is None:
+        problem = 'no receipt for this plan step'
+    elif receipt.get('exit_code') not in item['completed_exit_codes']:
+        problem = f'exit {receipt.get("exit_code")}'
+    elif not all(output_verified(receipt, path) for path in item['outputs']):
+        problem = f'exit {receipt.get("exit_code")}; output missing or changed'
+    else:
+        problem, expected = None, {}
+        for other in upstream(plan, item):
+            other_problem = evidence_problem(plan, other, cache)
+            if other_problem is not None:
+                problem = f'upstream {other["id"]}: {other_problem}'
+                break
+            # Verified above, so the upstream receipt's digests are the current bytes.
+            expected.update(read_receipt(plan, other)['outputs'])
+        if problem is None and receipt.get('upstream') != expected:
+            problem = 'upstream output changed since this step ran'
+    cache[item['id']] = problem
+    return problem
+
+
+def step_verified(plan, item, cache):
+    return evidence_problem(plan, item, cache) is None and read_receipt(plan, item).get('exit_code') == 0
+
+
+def clear_decision(plan):
+    """No earlier decision may outlive a run or a recheck of this directory."""
+    for name in ('gate.json', 'gate.md'):
+        (Path(plan['output']) / name).unlink(missing_ok=True)
 
 
 def execute(plan, item):
@@ -376,6 +430,7 @@ def execute(plan, item):
         if path.is_file() and path.resolve().is_relative_to(output):
             path.unlink()
         path.parent.mkdir(parents=True, exist_ok=True)
+    inputs = upstream_digests(plan, item)
     log = output / 'logs' / f'{item["id"]}.log'
     log.parent.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
@@ -390,7 +445,7 @@ def execute(plan, item):
     write_json(receipt_file, {'schema_version': SCHEMA_VERSION, 'plan_identity': plan_identity(plan),
                               'id': item['id'], 'argv': item['argv'],
                               'cwd': item['cwd'], 'exit_code': code, 'duration_seconds': duration,
-                              'log': str(log), 'outputs': outputs})
+                              'log': str(log), 'upstream': inputs, 'outputs': outputs})
     return code, outputs, log
 
 
@@ -399,12 +454,13 @@ def run_command(plan_path):
         plan = load_plan(plan_path)
     except RefusedError as error:
         return refuse([str(error)])
+    clear_decision(plan)
     problems, _ = preflight(plan)
     if problems:
         return refuse(problems)
-    rerun = False
+    rerun, cache = False, {}
     for item in plan['steps']:
-        if not rerun and step_verified(plan, item):
+        if not rerun and step_verified(plan, item, cache):
             print(f'skip {item["id"]}: receipt and outputs verified')
             continue
         # Anything unverified reruns, and so does every later step.
@@ -472,10 +528,10 @@ REPORT_STEPS = {'freshness', 'presidio-research', 'new-exposure'}
 
 def evaluate(plan):
     steps = {item['id']: item for item in plan['steps']}
+    cache = {}
 
     def verified(item, path):
-        receipt = read_receipt(plan, item) if item else None
-        if receipt is None or not output_verified(receipt, path):
+        if item is None or evidence_problem(plan, item, cache) is not None or path not in item['outputs']:
             raise ValueError('output missing or changed since its run')
         return _load(path)
 
@@ -493,16 +549,14 @@ def evaluate(plan):
                              detail=f'plan labels this step {item["role"]}; expected {expected}'))
             continue
         receipt = read_receipt(plan, item)
+        problem = evidence_problem(plan, item, cache)
         if expected == 'report':
-            done = receipt is not None and receipt.get('exit_code') == 0 and all(
-                output_verified(receipt, path) for path in item['outputs'])
+            done = problem is None and receipt.get('exit_code') == 0
             rows.append(dict(step=item['id'], benchmark=name, role='report', status='report',
                              detail='completed' if done else 'not available'))
             continue
-        if receipt is None:
-            status, detail = 'unavailable', 'no receipt for this plan step'
-        elif not all(output_verified(receipt, path) for path in item['outputs']):
-            status, detail = 'unavailable', f'exit {receipt.get("exit_code")}; output missing or changed'
+        if problem is not None:
+            status, detail = 'unavailable', problem
         else:
             try:
                 passed, detail = GATE_READERS[item['id']](item, context)
@@ -531,24 +585,32 @@ def markdown(rows):
     return '\n'.join(lines) + '\n'
 
 
+def write_decision(plan, decision, rows, problems=()):
+    output = Path(plan['output'])
+    write_json(output / 'gate.json', {'schema_version': SCHEMA_VERSION, 'plan_identity': plan_identity(plan),
+                                      'candidate': plan['candidate'], 'previous': plan['previous'],
+                                      'decision': decision, 'refused': list(problems), 'rows': rows})
+    table = markdown(rows)
+    refused = ''.join(f'- refused: {problem}\n' for problem in problems)
+    (output / 'gate.md').write_text(f'# Release gate: {plan["candidate"]} against {plan["previous"]}\n\n'
+                                    + table + refused + f'\nDecision: {decision}\n', encoding='utf-8')
+    return table
+
+
 def gate_command(plan_path):
     try:
         plan = load_plan(plan_path)
     except RefusedError as error:
         return refuse([str(error)])
+    clear_decision(plan)
     problems = pin_problems(plan)
     if problems:
+        write_decision(plan, 'refused', [], problems)
         return refuse(problems)
     rows = evaluate(plan)
     blocked = [row for row in rows if row['role'] == 'gate' and row['status'] != 'pass']
     decision = 'pass' if not blocked else 'decision required'
-    output = Path(plan['output'])
-    write_json(output / 'gate.json', {'schema_version': SCHEMA_VERSION, 'plan_identity': plan_identity(plan),
-                                      'candidate': plan['candidate'],
-                                      'previous': plan['previous'], 'decision': decision, 'rows': rows})
-    table = markdown(rows)
-    (output / 'gate.md').write_text(f'# Release gate: {plan["candidate"]} against {plan["previous"]}\n\n'
-                                    + table + f'\nDecision: {decision}\n', encoding='utf-8')
+    table = write_decision(plan, decision, rows)
     print(table, end='')
     if blocked:
         print('decision required: ' + ', '.join(f'{row["step"]} ({row["status"]})' for row in blocked))

@@ -329,6 +329,7 @@ class GateTest(Fixture):
             release_all.write_json(release_all.receipt_path(self.plan_value, item), {
                 'schema_version': 1, 'plan_identity': release_all.plan_identity(self.plan_value), 'id': item['id'], 'argv': item['argv'], 'cwd': item['cwd'],
                 'exit_code': exit_codes.get(item['id'], 0), 'duration_seconds': 0.0, 'log': 'synthetic',
+                'upstream': release_all.upstream_digests(self.plan_value, item),
                 'outputs': {path: digest(path) for path in item['outputs']}})
         path = self.out / 'plan.json'
         release_all.write_json(path, self.plan_value)
@@ -352,7 +353,7 @@ class GateTest(Fixture):
 
         def execute(plan_value, item):
             calls.append(item['id'])
-            return 1, {}, self.out / 'logs' / 'stub.log'
+            return 127, {}, self.out / 'logs' / 'stub.log'
         with mock.patch.object(release_all, 'execute', execute):
             code, output = quiet(release_all.run_command, plan)
         return code, output, calls
@@ -396,7 +397,66 @@ class GateTest(Fixture):
         code, output = quiet(release_all.gate_command, plan)
         self.assertEqual(code, 2)
         self.assertIn('pinned input SHA-256 differs', output)
+        self.assertEqual(self.decision(), ('refused', 'Decision: refused'))
+
+    def decision(self):
+        return (json.loads((self.out / 'gate.json').read_text())['decision'],
+                (self.out / 'gate.md').read_text().splitlines()[-1])
+
+    def test_a_refused_recheck_replaces_a_passing_decision(self):
+        plan = self.complete()
+        self.assertEqual(self.gate(plan)[0], 0)
+        pin = Path(self.plan_value['pins'][0]['path'])
+        original = pin.read_text()
+        pin.write_text('changed after the run\n')
+        self.assertEqual(quiet(release_all.gate_command, plan)[0], 2)
+        self.assertEqual(self.decision(), ('refused', 'Decision: refused'))
+        self.assertIn('pinned input SHA-256 differs', (self.out / 'gate.md').read_text())
+        pin.write_text(original)
+        self.assertEqual(self.gate(plan)[0], 0)
+        self.assertEqual(self.decision(), ('pass', 'Decision: pass'))
+
+    def test_a_missing_upstream_output_blocks_its_gate(self):
+        plan = self.complete()
+        self.assertEqual(self.gate(plan)[0], 0)
+        rescore = next(item for item in self.plan_value['steps'] if item['id'] == 'rescore-v2')
+        Path(rescore['outputs'][0]).unlink()
+        code, output, result = self.gate(plan)
+        self.assertEqual(code, 1, output)
+        self.assertEqual(self.decision(), ('decision required', 'Decision: decision required'))
+        rows = {row['step']: row for row in result['rows']}
+        self.assertEqual(rows['agentic-gate-v2']['status'], 'unavailable')
+        self.assertIn('upstream rescore-v2', rows['agentic-gate-v2']['detail'])
+        self.assertEqual(rows['agentic-gate-v1']['status'], 'pass')
+
+    def test_an_interrupted_rerun_never_lets_an_old_verdict_certify_new_bytes(self):
+        head = self.commit()
+        plan = self.plan_head(head)
+        self.complete()
+        self.assertEqual(self.gate(plan)[0], 0)
+        # A rerun regenerated rescore-v2 and wrote its receipt, then stopped before the gate reran.
+        rescore = next(item for item in self.plan_value['steps'] if item['id'] == 'rescore-v2')
+        Path(rescore['outputs'][0]).write_text(json.dumps({'synthetic': 'regenerated'}))
+        receipt_file = release_all.receipt_path(self.plan_value, rescore)
+        receipt = json.loads(receipt_file.read_text())
+        receipt['outputs'] = {rescore['outputs'][0]: digest(rescore['outputs'][0])}
+        release_all.write_json(receipt_file, receipt)
+        code, output, result = self.gate(plan)
+        self.assertEqual(code, 1, output)
+        rows = {row['step']: row for row in result['rows']}
+        self.assertEqual((rows['agentic-gate-v2']['status'], rows['agentic-gate-v2']['detail']),
+                         ('unavailable', 'upstream output changed since this step ran'))
+        # Resume reruns from the stale gate, and run itself removes the previous decision.
+        code, output, calls = self.run_plan(plan)
+        self.assertEqual((code, calls), (1, ['agentic-gate-v2']), output)
         self.assertFalse((self.out / 'gate.json').exists())
+        self.assertFalse((self.out / 'gate.md').exists())
+
+    def test_gate_reads_upstream_from_argv(self):
+        steps = {item['id']: item for item in self.plan_value['steps']}
+        names = lambda step_id: [item['id'] for item in release_all.upstream(self.plan_value, steps[step_id])]
+        self.assertEqual(names('agentic-gate-v2'), ['capture', 'rescore-v2', 'history'])
+        self.assertEqual(names('capture'), ['setup-policy'])
 
     def test_all_pass_exits_zero(self):
         code, output, result = self.gate(self.complete())

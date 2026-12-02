@@ -108,7 +108,13 @@ previous release and every pinned input hash. A rerun of the same plan skips
 only steps whose receipt and output hashes still verify; everything from the
 first unverified step reruns. A new candidate or any other plan change
 reruns every step, even in the same directory, and `gate` decides only from
-the current plan's receipts and refuses when a pinned input has changed.
+the current plan's receipts and refuses when a pinned input has changed. A
+receipt also records the hashes of the upstream outputs its step read, so a
+step's evidence holds only while its whole upstream chain still verifies: a
+missing or regenerated rescore makes its rule gate unavailable, and a rerun
+interrupted before its gates reran never lets an old verdict certify new
+bytes. `run` and every `gate` first remove `gate.json` and `gate.md`; a
+refused gate replaces them with a `refused` decision.
 
 The runner calls these benchmarks, in this order:
 
