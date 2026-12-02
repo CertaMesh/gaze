@@ -670,7 +670,8 @@ def classify(cell_id: str, failure: CellFailed | None, ledger: dict[str, dict]) 
     return "known" if matches else f"fail-{failure.kind}"
 
 
-def run_suite(binary: Path, receipts: Path, *, survey: bool, only: str | None) -> int:
+def run_suite(binary: Path, receipts: Path, *, survey: bool, only: str | None,
+              public: bool = False) -> int:
     manifest = verify(HERE)
     cell_ids = {c["id"] for c in manifest["cells"]}
     ledger_list = json.loads((HERE / "known-failures.json").read_text("utf-8"))
@@ -699,8 +700,13 @@ def run_suite(binary: Path, receipts: Path, *, survey: bool, only: str | None) -
                 failure = CellFailed("mismatch", f"{type(error).__name__}: {error}")
             outcome = classify(cell["id"], failure, ledger)
             record = {"outcome": outcome}
-            if failure is not None:
+            if public and failure is not None and failure.kind == "leak":
+                # Public output never says which cell leaked or how: leaks go to
+                # a private security advisory, not CI logs.
+                record = {"outcome": "known" if outcome == "known" else "fail"}
+            elif failure is not None:
                 record.update(message=str(failure), observed=failure.observed)
+            outcome = record["outcome"]
             summary["cells"][cell["id"]] = record
             print(f"f1-suite: {cell['id']}: {outcome}", flush=True)
     finally:
@@ -712,7 +718,7 @@ def run_suite(binary: Path, receipts: Path, *, survey: bool, only: str | None) -
         counts[record["outcome"]] = counts.get(record["outcome"], 0) + 1
     summary["counts"] = counts
     gating_failures = sum(n for outcome, n in counts.items()
-                          if outcome.startswith("fail-") or outcome == "stale-ledger")
+                          if outcome.startswith("fail") or outcome == "stale-ledger")
     summary["result"] = "survey" if survey else ("pass" if not gating_failures else "fail")
     (receipts / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", "utf-8")
     print(json.dumps({"spec_id": summary["spec_id"], "counts": counts,
@@ -732,10 +738,13 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--survey", action="store_true",
                      help="record outcomes without failing; the ledger may then list leaks")
     run.add_argument("--cell", help="run only this cell")
+    run.add_argument("--public-output", action="store_true",
+                     help="withhold the kind and details of leak outcomes (public CI)")
     args = parser.parse_args(argv)
     if args.command == "run":
         try:
-            return run_suite(args.binary, args.receipts, survey=args.survey, only=args.cell)
+            return run_suite(args.binary, args.receipts, survey=args.survey, only=args.cell,
+                             public=args.public_output)
         except (SuiteError, OSError, ValueError, KeyError) as error:
             print(f"f1-suite: {error}", file=sys.stderr)
             return 1

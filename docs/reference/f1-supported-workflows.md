@@ -22,7 +22,8 @@ a local mock provider that records each request body and answers with the
 request's strings, so the owner-side reply must restore to the original
 request. The non-required `F1 supported-workflow suite` workflow builds the
 binary and runs the suite on a hosted Linux runner whenever `scripts/f1/`
-changes. Receipts hold outcomes and counts only, never fixture values.
+changes. Receipts hold outcomes and counts only, never fixture values. In that
+public run, a leak outcome is reported only as `fail`, without its kind or details.
 
 A run fails on any outcome the ledger does not list, and on a ledger entry
 that no longer occurs. `--survey` records outcomes without failing.
