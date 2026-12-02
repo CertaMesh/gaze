@@ -53,14 +53,19 @@ jobs:
           fi
           git worktree remove --force "$rebuild"
           echo "reproducible: $first"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.artifact }}
           path: dist/*
+      # Download the exact artifact just uploaded, by ID rather than by name.
+      # A single ID extracts directly into `path`, and the archive digest is
+      # still checked against the upload.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ${{ inputs.artifact }}
+          artifact-ids: ${{ steps.upload.outputs.artifact-id }}
           path: smoke
+          digest-mismatch: error
       - name: Smoke artifact
         shell: bash
         run: |
