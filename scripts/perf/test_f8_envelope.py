@@ -162,3 +162,96 @@ def test_every_amendment_matches_the_live_budget():
     # Every envelope gates unless its latest amendment says otherwise.
     for name, envelope in BUDGETS["envelopes"].items():
         assert envelope["release_gate"] is latest.get((name, "release_gate"), True)
+        # A report-only budget keeps its target, names a known guard, and came by amendment.
+        assert envelope.get("report_only", {}) == latest.get((name, "report_only"), {})
+        for budget, rule in envelope.get("report_only", {}).items():
+            assert budget in envelope["budgets"] and rule["guard"] == "candidate_not_worse_than_base"
+
+
+def side(commit, reclean, turn=None, **overrides):
+    fields = {"commit": commit, "binary_sha256": commit * 8, "output_sha256": "d" * 64, **overrides}
+    r = receipt(turn or [100.0] * 100, **fields)
+    r["workload"].update({"seed": 20261126, "samples": 100, "turns_per_sample": 1})
+    r["samples_ms"]["reclean"] = reclean
+    return r
+
+
+def paired(base_reclean, cand_reclean, **cand_overrides):
+    return f8.gate(side("b", base_reclean), side("c", cand_reclean, **cand_overrides), BUDGETS)
+
+
+def test_reclean_is_report_only_for_one_laptop_receipt_but_keeps_its_target():
+    r = side("c", [3_000.0] * 20)
+    assert f8.check(r, BUDGETS) == []
+    assert f8.evaluate(r, BUDGETS)["reports"] == [
+        "reclean_p95_ms: 3000.0 misses target 2000 (report-only; paired guard in gate)"]
+    assert BUDGETS["envelopes"]["laptop"]["budgets"]["reclean_p95_ms"] == 2000
+
+
+def test_gate_passes_a_candidate_that_improves_on_a_base_over_target_and_reports_the_miss():
+    result = paired([3_000.0] * 20, [2_500.0] * 20)
+    assert result["pass"], result["failures"]
+    (guard,) = result["guards"]
+    assert (guard["target"], guard["base"], guard["candidate"], guard["delta"]) == (2000, 3000.0, 2500.0, -500.0)
+    assert not guard["candidate_meets_target"] and guard["known_miss"]
+    assert result["candidate_reports"]
+
+
+def test_gate_accepts_equal_reclean_without_tolerance_either_way():
+    assert paired([2_500.0] * 20, [2_500.0] * 20)["pass"]
+    # 0.1 ms worse, unrounded, is worse.
+    assert not paired([2_500.0] * 20, [2_500.1] * 20)["pass"]
+
+
+def test_gate_fails_a_reclean_regression_above_and_below_the_target():
+    for base, cand in ((2_500.0, 2_600.0), (1_000.0, 1_500.0)):
+        result = paired([base] * 20, [cand] * 20)
+        assert any("worse than base" in f for f in result["failures"]), (base, cand)
+
+
+def test_a_base_miss_of_a_hard_budget_never_excuses_the_candidate():
+    slow = [100.0] * 98 + [1_200.0] * 2
+    base = side("b", [3_000.0] * 20, turn=slow)
+    cand = side("c", [2_900.0] * 20, turn=slow)
+    result = f8.gate(base, cand, BUDGETS)
+    assert result["failures"] == ["candidate: turn_p99_ms: 1200.0 exceeds budget 1000"]
+    # A base-only hard miss is reported and does not fail a clean candidate.
+    result = f8.gate(base, side("c", [2_900.0] * 20), BUDGETS)
+    assert result["pass"] and result["base_misses"] == ["turn_p99_ms: 1200.0 exceeds budget 1000"]
+
+
+def test_steady_rss_still_gates_the_candidate():
+    result = paired([3_000.0] * 20, [2_900.0] * 20, rss_bytes={"steady": 1_350_000_001, "peak": 1_400_000_000})
+    assert result["failures"] == ["candidate: steady_rss_bytes: 1350000001.0 exceeds budget 1350000000"]
+
+
+def test_gate_fails_closed_on_missing_malformed_or_noisy_evidence():
+    assert not paired([3_000.0] * 20, [2_900.0] * 19)["pass"]          # too few to name a p95
+    assert not paired([3_000.0] * 20, ["fast"] * 20)["pass"]           # malformed samples
+    assert not paired([3_000.0] * 20, [float("nan")] * 20)["pass"]     # not a number
+    noisy = f8.gate(side("b", [3_000.0] * 20, quiet=False), side("c", [2_900.0] * 20), BUDGETS)
+    assert any(f.startswith("base invalid: host was not quiet") for f in noisy["failures"])
+
+
+def test_one_receipt_is_not_a_pair():
+    r = side("c", [2_900.0] * 20)
+    assert any("one receipt is not a pair" in f for f in f8.gate(r, r, BUDGETS)["failures"])
+    unsourced = side("b", [3_000.0] * 20)
+    del unsourced["commit"]
+    assert any("commit missing" in f for f in f8.gate(unsourced, r, BUDGETS)["failures"])
+
+
+def test_gate_requires_identical_output_and_workload():
+    assert "outputs differ" in paired([3_000.0] * 20, [2_900.0] * 20, output_sha256="e" * 64)["failures"]
+    cand = side("c", [2_900.0] * 20)
+    cand["workload"]["seed"] = 1
+    assert "receipts used different workloads" in f8.gate(side("b", [3_000.0] * 20), cand, BUDGETS)["failures"]
+
+
+def test_server_reclean_keeps_its_absolute_budget():
+    server = BUDGETS["envelopes"]["server"]
+    assert "report_only" not in server and server["release_gate"] is False
+    r = receipt([100.0] * 100, concurrency=4, envelope="server",
+                host={"os": "Linux", "machine": "x86_64", "cpu_count": 4, "probes": [QUIET, QUIET]})
+    r["samples_ms"]["reclean"] = [3_500.0] * 20
+    assert f8.check(r, BUDGETS) == ["reclean_p95_ms: 3500.0 exceeds budget 3000"]

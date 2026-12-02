@@ -9,3 +9,9 @@
 - The F8 laptop steady-RSS budget rises from 1.2 GB to 1.35 GB by a dated
   amendment in `docs/reference/benchmarks/f8-budgets.json`, to pay for the
   second window worker. Every other budget is unchanged.
+- The F8 release gate is now `scripts/perf/f8_envelope.py gate base.json
+  candidate.json`, which judges a candidate receipt against its `main` base
+  receipt. For 1.0 the laptop re-clean p95 is report-only against its
+  unchanged 2,000 ms target, which every measured build misses; the gate
+  instead requires the candidate's re-clean p95 to be no worse than the base's.
+  Every other laptop budget still gates the candidate on its own.

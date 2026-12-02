@@ -18,6 +18,12 @@
         "cold_start_max_ms": 3000,
         "steady_rss_bytes": 1350000000,
         "peak_rss_bytes": 1500000000
+      },
+      "report_only": {
+        "reclean_p95_ms": {
+          "guard": "candidate_not_worse_than_base",
+          "known_miss": "Every measured laptop build misses it: in 2026-12 diagnostic runs the one-worker build (main behaviour) measured 3566 ms and the two-worker build 2878-2964 ms. Cutting re-clean cost is post-1.0 work."
+        }
       }
     },
     "server": {
@@ -94,6 +100,27 @@
         "per_worker_sessions_rejected": "one ORT session per worker with prepacked shared weights: steady RSS about 1.49 GB at 2 workers and 2.03 GB at 4, about 345 MB per worker"
       },
       "receipt": "A quiet laptop receipt of the merged two-worker default replaces these diagnostic measurements as the release evidence; this amendment does not waive the quiet rule."
+    },
+    {
+      "date": "2026-12-02",
+      "envelope": "laptop",
+      "change": {
+        "report_only": {
+          "from": {},
+          "to": {
+            "reclean_p95_ms": {
+              "guard": "candidate_not_worse_than_base",
+              "known_miss": "Every measured laptop build misses it: in 2026-12 diagnostic runs the one-worker build (main behaviour) measured 3566 ms and the two-worker build 2878-2964 ms. Cutting re-clean cost is post-1.0 work."
+            }
+          }
+        }
+      },
+      "unchanged": "the 2000 ms re-clean target itself, every other laptop budget (including the 1.35 GB steady RSS from the previous amendment), the laptop release gate, and every server budget and disposition",
+      "reason": "The decision to defer re-clean optimization past 1.0 leaves a target no build meets, so an absolute re-clean check would fail every candidate for a known, unrelated miss. For 1.0 the target stays published and every receipt reports it; the release gate instead requires a valid, matched, quiet pair in which the candidate's re-clean p95 is no higher than main's, compared unrounded with no tolerance. A base miss of any absolute budget never excuses a candidate miss. Decided by the project's coordinating thread on 2026-12-02.",
+      "measurements": {
+        "main_and_candidate_reclean": "diagnostic laptop runs, --allow-noisy: one worker (main behaviour) re-clean p95 3566 ms; two workers 2964 ms and 2878 ms; none under 2000 ms"
+      },
+      "reinstate": "Re-clean p95 gates absolutely again once the post-1.0 re-clean work lands and a quiet receipt meets 2000 ms."
     }
   ]
 }
