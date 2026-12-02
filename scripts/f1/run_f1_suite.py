@@ -17,7 +17,17 @@ Every entry names a public GitHub issue. Only fail-closed outcomes (a typed
 refusal, nothing upstream) may be ledgered on gating runs; a leak may be
 ledgered only for a survey run. The 1.0 release gate requires an empty ledger.
 
-Usage: python3 -I scripts/f1/run_f1_suite.py verify [--release-gate]
+Usage:
+  python3 -I scripts/f1/run_f1_suite.py verify [--release-gate]
+  python3 -I scripts/f1/run_f1_suite.py run --binary PATH --receipts DIR [--survey] [--cell ID]
+
+`run` sends every cell through a release binary (features document,mcp,proxy)
+on a fresh HOME: `gaze setup` writes the policy and fetches the pinned models,
+and proxy cells go to a local mock provider that records each request body.
+Egress is what that mock received, the daemon's clean frames, what an MCP
+agent received, or the CLI's stdout and stderr. A gating run fails on any
+outcome the ledger does not list and on a ledger entry that no longer occurs.
+A survey run records outcomes and exits 0.
 """
 
 from __future__ import annotations
@@ -25,7 +35,19 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
 import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -118,13 +140,583 @@ def check_ledger(ledger: list[dict], cell_ids: set[str], *, survey: bool,
             raise SuiteError(f"ledger entry {cell} records a leak; leaks are ledgered only in survey runs")
 
 
+TOKEN = re.compile(r"<[0-9a-f]{8}:[A-Za-z:_]+_\d+>")
+
+
+class CellFailed(Exception):
+    """A cell's outcome differs from its expectation. kind: leak, refusal or mismatch."""
+
+    def __init__(self, kind: str, message: str, observed: dict | None = None) -> None:
+        super().__init__(message)
+        self.kind = kind
+        self.observed = {"kind": kind, **(observed or {})}
+
+
+def require(condition: bool, message: str) -> None:
+    if not condition:
+        raise CellFailed("mismatch", message)
+
+
+def leaked(raw: bytes | str, sensitive: list[str]) -> list[str]:
+    """Sensitive values present in the raw text or in its JSON-decoded form."""
+    text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw
+    views = [text]
+    try:
+        views.append(json.dumps(json.loads(text), ensure_ascii=False))
+    except ValueError:
+        pass
+    return sorted({value for value in sensitive for view in views if value in view})
+
+
+def assert_no_leak(raw: bytes | str, sensitive: list[str], where: str) -> None:
+    found = leaked(raw, sensitive)
+    if found:
+        # Name how many values leaked, never the values themselves.
+        raise CellFailed("leak", f"{where}: {len(found)} sensitive value(s) reached egress",
+                         {"where": where, "count": len(found)})
+
+
+def string_leaves(value: object) -> list[str]:
+    """Every string in a JSON value, in document order. Embedded JSON strings
+    are canonicalized so re-serialization of tool arguments compares equal."""
+    if isinstance(value, str):
+        try:
+            inner = json.loads(value)
+        except ValueError:
+            return [value]
+        if isinstance(inner, (dict, list)):
+            return [json.dumps(inner, sort_keys=True, ensure_ascii=False)]
+        return [value]
+    if isinstance(value, dict):
+        return [leaf for item in value.values() for leaf in string_leaves(item)]
+    if isinstance(value, list):
+        return [leaf for item in value for leaf in string_leaves(item)]
+    return []
+
+
+class Mock:
+    """Local provider. Records each request body and answers with the JSON list
+    of the request's string leaves, so the owner reply after restore must equal
+    the leaves of the original request."""
+
+    def __init__(self) -> None:
+        self.bodies: list[tuple[str, bytes]] = []
+        mock = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_POST(self) -> None:
+                raw = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                mock.bodies.append((self.path, raw))
+                request = json.loads(raw)
+                reply = json.dumps(string_leaves(request), ensure_ascii=False)
+                if self.path == "/v1/chat/completions" and request.get("stream"):
+                    self.stream_openai(request, reply)
+                    return
+                if self.path == "/v1/chat/completions":
+                    body = {"id": "mock", "object": "chat.completion", "created": 0,
+                            "model": request.get("model", "mock"),
+                            "choices": [{"index": 0, "finish_reason": "stop",
+                                         "message": {"role": "assistant", "content": reply}}]}
+                elif self.path == "/v1/messages":
+                    body = {"id": "mock", "type": "message", "role": "assistant",
+                            "model": request.get("model", "mock"), "stop_reason": "end_turn",
+                            "stop_sequence": None, "content": [{"type": "text", "text": reply}],
+                            "usage": {"input_tokens": 1, "output_tokens": 1}}
+                elif self.path.startswith("/v1beta/models/"):
+                    body = {"candidates": [{"index": 0, "finishReason": "STOP",
+                                            "content": {"role": "model",
+                                                        "parts": [{"text": reply}]}}]}
+                else:
+                    self.send_error(404)
+                    return
+                self.send_bytes(json.dumps(body, ensure_ascii=False).encode(), "application/json")
+
+            def stream_openai(self, request: dict, reply: str) -> None:
+                # Fixed 16-character chunks split tokens across events on purpose.
+                events = []
+                for start in range(0, len(reply), 16):
+                    chunk = {"id": "mock", "object": "chat.completion.chunk", "created": 0,
+                             "model": request.get("model", "mock"),
+                             "choices": [{"index": 0, "finish_reason": None,
+                                          "delta": {"content": reply[start:start + 16]}}]}
+                    events.append(f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n")
+                events.append("data: [DONE]\n\n")
+                self.send_bytes("".join(events).encode(), "text/event-stream")
+
+            def send_bytes(self, body: bytes, content_type: str) -> None:
+                self.send_response(200)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_args) -> None:
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def tokens(text: str) -> set[str]:
+    return set(TOKEN.findall(text))
+
+
+def check_asserts(cell: dict, egress: list[str]) -> None:
+    for spec in cell["asserts"]:
+        name, _, arg = spec.partition(":")
+        if name == "tokens_carry_over":
+            first, last = (int(i) for i in arg.split("->"))
+            require(tokens(egress[first]) and tokens(egress[first]) <= tokens(egress[last]),
+                    f"{spec}: turn {first} tokens are not reused in turn {last}")
+        elif name == "tokens_disjoint":
+            first, last = (int(i) for i in arg.split(","))
+            require(not tokens(egress[first]) & tokens(egress[last]),
+                    f"{spec}: separate sessions share tokens")
+        else:
+            raise SuiteError(f"cell {cell['id']}: unknown assert {spec!r}")
+
+
+def check_refusal(cell: dict, error: str | None, reason: str | None,
+                  exit_code: int | None = None, status: int | None = None) -> None:
+    expect = cell["expect"]
+    observed = {"error": error, "reason": reason, "exit": exit_code, "status": status}
+    if expect["kind"] != "refusal":
+        raise CellFailed("refusal", f"refused with {error}", observed)
+    for key in ("error", "reason", "exit", "status"):
+        if expect.get(key) is not None and expect[key] != observed[key]:
+            raise CellFailed("refusal", f"expected {key} {expect[key]!r}, got {observed[key]!r}",
+                             observed)
+
+
+class Runner:
+    def __init__(self, binary: Path, root: Path, receipts: Path) -> None:
+        self.binary = binary
+        self.work = root / "work"
+        home = root / "home"
+        for path in (self.work, home):
+            path.mkdir(parents=True)
+        self.env = {key: value for key, value in os.environ.items()
+                    if not key.startswith("GAZE_")}
+        self.env.update(HOME=str(home), XDG_DATA_HOME=str(home / ".local/share"),
+                        XDG_CONFIG_HOME=str(home / ".config"),
+                        XDG_CACHE_HOME=str(home / ".cache"), NO_COLOR="1")
+        self.policy = self.work / "gaze.toml"
+        self.receipts = receipts
+        self.log = (receipts / "steps.jsonl").open("w", encoding="utf-8")
+        self.mock = Mock()
+
+    def gaze(self, *args: str, stdin: bytes = b"", timeout: float = 600
+             ) -> subprocess.CompletedProcess:
+        started = time.monotonic()
+        result = subprocess.run([str(self.binary), *args], input=stdin, cwd=self.work,
+                                env=self.env, capture_output=True, timeout=timeout)
+        # Arguments and exit codes only: stdout and stderr may hold fixture values.
+        self.log.write(json.dumps({"args": list(args), "exit": result.returncode,
+                                   "seconds": round(time.monotonic() - started, 2)}) + "\n")
+        self.log.flush()
+        return result
+
+    def setup(self) -> None:
+        result = self.gaze("setup", "--non-interactive", "--policy-out", str(self.policy),
+                           timeout=1800)
+        if result.returncode != 0 or not self.policy.is_file():
+            raise SuiteError(f"gaze setup exited {result.returncode}: "
+                             f"{result.stderr.decode('utf-8', 'replace')[-500:]}")
+
+    # -- CLI ---------------------------------------------------------------
+
+    def stderr_error(self, result: subprocess.CompletedProcess) -> dict:
+        lines = [line for line in result.stderr.decode("utf-8", "replace").splitlines()
+                 if line.startswith("{")]
+        return json.loads(lines[-1]) if lines else {}
+
+    def run_cli(self, cell: dict) -> None:
+        sensitive, data = cell["sensitive"], cell["input"]
+        session = self.work / f"{cell['id']}.session.json"
+        args = ["clean", "--policy", str(self.policy), "--session-out", str(session)]
+        if "context" in data:
+            context = self.work / f"{cell['id']}.context.json"
+            context.write_text(json.dumps(data["context"], ensure_ascii=False), "utf-8")
+            args += ["--context-json", str(context)]
+        clean = self.gaze(*args, stdin=data["text"].encode())
+        assert_no_leak(clean.stdout + clean.stderr, sensitive, "clean stdout/stderr")
+        if clean.returncode != 0:
+            error = self.stderr_error(clean)
+            check_refusal(cell, error.get("error"), error.get("reason"), clean.returncode)
+            require(clean.stdout == b"", "refused clean wrote stdout")
+            return
+        require(tokens(clean.stdout.decode()), "clean produced no token")
+        if "restore_text" in data:
+            forged = self.gaze("restore", "--session-file", str(session),
+                               stdin=data["restore_text"].encode())
+            assert_no_leak(forged.stdout + forged.stderr, sensitive, "restore stdout/stderr")
+            require(forged.returncode != 0, "forged-token restore succeeded")
+            require(forged.stdout == b"", "refused restore wrote stdout")
+            error = self.stderr_error(forged)
+            check_refusal(cell, error.get("error"), error.get("reason"), forged.returncode)
+            return
+        restored = self.gaze("restore", "--session-file", str(session), stdin=clean.stdout)
+        require(restored.returncode == 0, f"restore exited {restored.returncode}")
+        require(restored.stdout == data["text"].encode(), "restore is not byte-exact")
+        require(cell["expect"]["kind"] == "protected", "cell expected a refusal")
+
+    # -- daemon --------------------------------------------------------------
+
+    def run_daemon(self, cell: dict) -> None:
+        sensitive, data = cell["sensitive"], cell["input"]
+        process = subprocess.Popen([str(self.binary), "daemon", "--policy", str(self.policy)],
+                                   cwd=self.work, env=self.env, stdin=subprocess.PIPE,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        watchdog = threading.Timer(600, process.kill)
+        watchdog.start()
+
+        def send(frame: str) -> dict:
+            process.stdin.write(frame.encode() + b"\n")
+            process.stdin.flush()
+            line = process.stdout.readline()
+            require(line, "daemon closed stdout")
+            return json.loads(line)
+
+        def frame(op: str, session: str, **fields) -> str:
+            return json.dumps({"version": 1, "op": op, "session_id": session, **fields},
+                              ensure_ascii=False)
+
+        try:
+            if "raw_frame" in data:
+                reply = send(data["raw_frame"])
+                assert_no_leak(json.dumps(reply), sensitive, "daemon error frame")
+                check_refusal(cell, reply.get("error"), reply.get("reason"))
+                return
+            require(send(frame("open", "f1")).get("op") == "open", "open failed")
+            egress = []
+            for turn in data["turns"]:
+                fields = {"text": turn["text"]}
+                if "context" in turn:
+                    fields["context"] = turn["context"]
+                reply = send(frame("clean", "f1", **fields))
+                assert_no_leak(json.dumps(reply, ensure_ascii=False), sensitive,
+                               "daemon clean frame")
+                if "error" in reply:
+                    check_refusal(cell, reply["error"], reply.get("reason"))
+                    return
+                require(tokens(reply["clean_text"]), "daemon produced no token")
+                egress.append(reply["clean_text"])
+                target = "f1"
+                if data.get("restore_in_other_session"):
+                    target = "f1-other"
+                    require(send(frame("open", target)).get("op") == "open", "open failed")
+                restored = send(frame("restore", target, text=reply["clean_text"]))
+                if "error" in restored:
+                    assert_no_leak(json.dumps(restored), sensitive, "daemon restore error")
+                    check_refusal(cell, restored["error"], restored.get("reason"))
+                    return
+                require(restored.get("text") == turn["text"], "daemon restore is not exact")
+            check_asserts(cell, egress)
+            require(cell["expect"]["kind"] == "protected", "cell expected a refusal")
+        finally:
+            watchdog.cancel()
+            process.kill()
+            process.wait(timeout=30)
+
+    # -- MCP -----------------------------------------------------------------
+
+    def run_mcp(self, cell: dict) -> None:
+        data = cell["input"]
+        if data.get("doctor"):
+            result = self.gaze("mcp", "doctor", "--json")
+            checks = {check["name"]: check["evidence"] for check in json.loads(result.stdout)}
+            expect = cell["expect"]
+            profile = checks.get("protection profile", "")
+            for part in expect["protection_profile"]:
+                require(part in profile, f"doctor protection profile lacks {part!r}")
+            require(expect["session_scope"] in checks.get("session scope", ""),
+                    "doctor session scope differs")
+            return
+        servers: dict[int, tuple[subprocess.Popen, threading.Timer]] = {}
+        egress = []
+        try:
+            for index, call in enumerate(data["calls"]):
+                if call["connection"] not in servers:
+                    servers[call["connection"]] = self.mcp_server(call["connection"])
+                server = servers[call["connection"]][0]
+                reply = self.mcp_request(server, 100 + index, "tools/call",
+                                         {"name": call["tool"], "arguments": call["arguments"]})
+                payload = json.dumps(reply, ensure_ascii=False)
+                assert_no_leak(payload, cell["sensitive"], "MCP tool result")
+                result = reply.get("result") or {}
+                require(not result.get("isError") and "error" not in reply,
+                        "MCP tool call failed")
+                require(tokens(payload), "MCP result has no token")
+                egress.append(payload)
+            check_asserts(cell, egress)
+        finally:
+            for server, watchdog in servers.values():
+                watchdog.cancel()
+                server.kill()
+                server.wait(timeout=30)
+
+    def mcp_server(self, connection: int) -> tuple[subprocess.Popen, threading.Timer]:
+        manifests = self.work / f"mcp-manifests-{connection}"
+        server = subprocess.Popen([str(self.binary), "mcp", "serve", "--manifest-dir",
+                                   str(manifests)], cwd=self.work, env=self.env,
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, text=True)
+        watchdog = threading.Timer(300, server.kill)
+        watchdog.start()
+        self.mcp_request(server, 1, "initialize", {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "f1-suite", "version": "1"}})
+        server.stdin.write(json.dumps({"jsonrpc": "2.0",
+                                       "method": "notifications/initialized"}) + "\n")
+        server.stdin.flush()
+        return server, watchdog
+
+    def mcp_request(self, server: subprocess.Popen, ident: int, method: str,
+                    params: dict) -> dict:
+        server.stdin.write(json.dumps({"jsonrpc": "2.0", "id": ident, "method": method,
+                                       "params": params}, ensure_ascii=False) + "\n")
+        server.stdin.flush()
+        while True:
+            line = server.stdout.readline()
+            require(line, "MCP server closed stdout")
+            reply = json.loads(line)
+            if reply.get("id") == ident:
+                return reply
+
+    # -- proxy ---------------------------------------------------------------
+
+    def post(self, port: int, body: dict, headers: dict) -> tuple[int, bytes, str]:
+        if "contents" in body:
+            path = "/v1beta/models/mock-model:generateContent"
+            auth = {"x-goog-api-key": "f1-dummy"}
+        elif "max_tokens" in body:
+            path = "/v1/messages"
+            auth = {"x-api-key": "f1-dummy", "anthropic-version": "2023-06-01"}
+        else:
+            path = "/v1/chat/completions"
+            auth = {"Authorization": "Bearer f1-dummy"}
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{port}{path}", method="POST",
+            data=json.dumps(body, ensure_ascii=False).encode(),
+            headers={"Content-Type": "application/json", **auth, **headers})
+        try:
+            with urllib.request.urlopen(request, timeout=300) as response:
+                return response.status, response.read(), path
+        except urllib.error.HTTPError as error:
+            return error.code, error.read(), path
+
+    @staticmethod
+    def reply_text(path: str, raw: bytes) -> str:
+        if raw.startswith(b"data:"):
+            parts = []
+            for line in raw.decode("utf-8").splitlines():
+                if line.startswith("data: ") and line != "data: [DONE]":
+                    for choice in json.loads(line[6:]).get("choices", []):
+                        parts.append(choice.get("delta", {}).get("content") or "")
+            return "".join(parts)
+        reply = json.loads(raw)
+        if path == "/v1/chat/completions":
+            return reply["choices"][0]["message"]["content"]
+        if path == "/v1/messages":
+            return reply["content"][0]["text"]
+        return reply["candidates"][0]["content"]["parts"][0]["text"]
+
+    def proxy_requests(self, cell: dict, port: int, requests: list[dict]) -> list[str]:
+        sensitive, egress = cell["sensitive"], []
+        for request in requests:
+            seen = len(self.mock.bodies)
+            status, raw, path = self.post(port, request["body"], request.get("headers", {}))
+            received = [body for got, body in self.mock.bodies[seen:] if got == path]
+            for body in received:
+                assert_no_leak(body, sensitive, f"upstream {path}")
+            if status != 200:
+                assert_no_leak(raw, sensitive, "proxy error body")
+                require(not received, f"refused with {status} after reaching upstream")
+                try:
+                    body = json.loads(raw)
+                except ValueError:
+                    body = {}
+                # Two refusal profiles: {"refusal": {...}} and {"error": {"refusal": {...}}}.
+                outer = body.get("error")
+                refusal = body.get("refusal") or (
+                    outer.get("refusal") if isinstance(outer, dict) else None) or {}
+                error = refusal.get("error") or (
+                    outer if isinstance(outer, str) else (outer or {}).get("code"))
+                check_refusal(cell, error, refusal.get("reason"), status=status)
+                return egress
+            require(len(received) == 1, f"upstream saw {len(received)} requests")
+            require(tokens(received[0].decode()), "upstream request has no token")
+            egress.append(received[0].decode())
+            restored = json.loads(self.reply_text(path, raw))
+            require(restored == string_leaves(request["body"]),
+                    "owner reply is not the exact original")
+        check_asserts(cell, egress)
+        require(cell["expect"]["kind"] == "protected", "cell expected a refusal")
+        return egress
+
+    def upstreams(self) -> list[str]:
+        return ["--upstream-openai", self.mock.url, "--upstream-anthropic", self.mock.url,
+                "--upstream-gemini", self.mock.url]
+
+    def wait_healthy(self, port: int, process: subprocess.Popen | None = None) -> bool:
+        deadline = time.monotonic() + 180
+        while time.monotonic() < deadline:
+            if process is not None and process.poll() is not None:
+                return False
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/_gaze_proxy/healthz",
+                                            timeout=2) as response:
+                    if response.status == 200:
+                        return True
+            except OSError:
+                time.sleep(0.5)
+        return False
+
+    def run_proxy_serve(self, cell: dict) -> None:
+        port = free_port()
+        log = (self.receipts / f"proxy-{cell['id']}.log").open("wb")
+        process = subprocess.Popen([str(self.binary), "proxy", "serve", "--bind",
+                                    f"127.0.0.1:{port}", "--policy", str(self.policy),
+                                    *self.upstreams()], cwd=self.work, env=self.env,
+                                   stdout=log, stderr=subprocess.STDOUT)
+        try:
+            if not self.wait_healthy(port, process):
+                raise SuiteError("proxy serve never became healthy")
+            self.proxy_requests(cell, port, cell["input"]["requests"])
+        finally:
+            process.terminate()
+            process.wait(timeout=30)
+            log.close()
+
+    def run_proxy_start(self, cell: dict) -> None:
+        port = free_port()
+        started = self.gaze("proxy", "start", "--bind", f"127.0.0.1:{port}", "--policy",
+                            str(self.policy), *self.upstreams(), timeout=300)
+        try:
+            if started.returncode != 0 or not self.wait_healthy(port):
+                raise SuiteError("proxy start never became healthy")
+            self.proxy_requests(cell, port, cell["input"]["requests"])
+            follow_up = cell["input"].get("kill_daemon_then")
+            if follow_up:
+                status = self.gaze("proxy", "status").stdout.decode()
+                pid = int(re.search(r"gaze-proxy running \(pid=(\d+)", status).group(1))
+                os.kill(pid, signal.SIGKILL)
+                time.sleep(1)
+                seen = len(self.mock.bodies)
+                try:
+                    status_code, _raw, _path = self.post(port, follow_up["body"], {})
+                    raise CellFailed("mismatch", f"dead daemon answered {status_code}")
+                except urllib.error.URLError:
+                    pass
+                for _path, body in self.mock.bodies[seen:]:
+                    assert_no_leak(body, cell["sensitive"], "upstream after daemon kill")
+                require(len(self.mock.bodies) == seen, "request reached upstream after kill")
+        finally:
+            self.gaze("proxy", "stop", "--force")
+
+    def run_cell(self, cell: dict) -> None:
+        surface = cell["surface"]
+        handler = {"cli": self.run_cli, "daemon": self.run_daemon, "mcp": self.run_mcp,
+                   "proxy-serve": self.run_proxy_serve,
+                   "proxy-start": self.run_proxy_start}[surface]
+        handler(cell)
+
+
+def classify(cell_id: str, failure: CellFailed | None, ledger: dict[str, dict]) -> str:
+    entry = ledger.get(cell_id)
+    if failure is None:
+        return "pass" if entry is None else "stale-ledger"
+    if entry is None:
+        return f"fail-{failure.kind}"
+    expected = entry["observed"]
+    matches = expected["kind"] == failure.kind and all(
+        expected.get(key) == failure.observed.get(key)
+        for key in ("error", "reason", "status", "exit") if key in expected)
+    return "known" if matches else f"fail-{failure.kind}"
+
+
+def run_suite(binary: Path, receipts: Path, *, survey: bool, only: str | None) -> int:
+    manifest = verify(HERE)
+    cell_ids = {c["id"] for c in manifest["cells"]}
+    ledger_list = json.loads((HERE / "known-failures.json").read_text("utf-8"))
+    check_ledger(ledger_list, cell_ids, survey=survey, release_gate=False)
+    ledger = {entry["cell"]: entry for entry in ledger_list}
+    receipts.mkdir(parents=True, exist_ok=True)
+    binary = binary.resolve()
+    summary: dict = {"spec_id": manifest["spec_id"], "survey": survey,
+                     "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
+                     "platform": sys.platform, "cells": {}}
+    root = Path(tempfile.mkdtemp(prefix="gaze-f1-"))
+    runner = Runner(binary, root, receipts)
+    try:
+        summary["version"] = runner.gaze("--version").stdout.decode().strip()
+        runner.setup()
+        for entry in manifest["cells"]:
+            if only and entry["id"] != only:
+                continue
+            cell = json.loads((HERE / entry["path"]).read_text("utf-8"))
+            failure = None
+            try:
+                runner.run_cell(cell)
+            except CellFailed as error:
+                failure = error
+            except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+                failure = CellFailed("mismatch", f"{type(error).__name__}: {error}")
+            outcome = classify(cell["id"], failure, ledger)
+            record = {"outcome": outcome}
+            if failure is not None:
+                record.update(message=str(failure), observed=failure.observed)
+            summary["cells"][cell["id"]] = record
+            print(f"f1-suite: {cell['id']}: {outcome}", flush=True)
+    finally:
+        runner.mock.close()
+        runner.log.close()
+        shutil.rmtree(root, ignore_errors=True)
+    counts: dict[str, int] = {}
+    for record in summary["cells"].values():
+        counts[record["outcome"]] = counts.get(record["outcome"], 0) + 1
+    summary["counts"] = counts
+    gating_failures = sum(n for outcome, n in counts.items()
+                          if outcome.startswith("fail-") or outcome == "stale-ledger")
+    summary["result"] = "survey" if survey else ("pass" if not gating_failures else "fail")
+    (receipts / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", "utf-8")
+    print(json.dumps({"spec_id": summary["spec_id"], "counts": counts,
+                      "result": summary["result"]}, indent=2))
+    return 0 if survey or not gating_failures else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n", 1)[0])
     sub = parser.add_subparsers(dest="command", required=True)
     check = sub.add_parser("verify", help="check the frozen fixtures and the ledger")
     check.add_argument("--release-gate", action="store_true",
                        help="also require an empty known-failure ledger (the 1.0 floor)")
+    run = sub.add_parser("run", help="run every cell against a release binary")
+    run.add_argument("--binary", type=Path, required=True)
+    run.add_argument("--receipts", type=Path, required=True)
+    run.add_argument("--survey", action="store_true",
+                     help="record outcomes without failing; the ledger may then list leaks")
+    run.add_argument("--cell", help="run only this cell")
     args = parser.parse_args(argv)
+    if args.command == "run":
+        try:
+            return run_suite(args.binary, args.receipts, survey=args.survey, only=args.cell)
+        except (SuiteError, OSError, ValueError, KeyError) as error:
+            print(f"f1-suite: {error}", file=sys.stderr)
+            return 1
     try:
         manifest = verify(HERE)
         ledger = json.loads((HERE / "known-failures.json").read_text("utf-8"))

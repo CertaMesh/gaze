@@ -13,6 +13,20 @@ SHA-256, and the specification ID is the SHA-256 of that list.
 and compares the ID with the value pinned in the script. CI runs these checks
 in `scripts/ci/test_f1_suite.py`.
 
+## Running the suite
+
+`run_f1_suite.py run --binary <gaze> --receipts <dir>` sends every cell through
+a release binary built with `document,mcp,proxy`. It uses a fresh `HOME`:
+`gaze setup` writes the policy and fetches the pinned models. Proxy cells go to
+a local mock provider that records each request body and answers with the
+request's strings, so the owner-side reply must restore to the original
+request. The non-required `F1 supported-workflow suite` workflow builds the
+binary and runs the suite on a hosted Linux runner whenever `scripts/f1/`
+changes. Receipts hold outcomes and counts only, never fixture values.
+
+A run fails on any outcome the ledger does not list, and on a ledger entry
+that no longer occurs. `--survey` records outcomes without failing.
+
 ## Contract
 
 Each cell names a surface, a carrier, a language (EN or DE), a context and an

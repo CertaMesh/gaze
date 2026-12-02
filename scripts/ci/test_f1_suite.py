@@ -92,5 +92,30 @@ class Ledger(unittest.TestCase):
             self.check([self.entry(), self.entry()])
 
 
+class Driver(unittest.TestCase):
+    def test_escaped_json_value_still_counts_as_leak(self):
+        raw = b'{"content": "mail alice\\u0040example.invalid"}'
+        self.assertEqual(f1.leaked(raw, ["alice@example.invalid"]), ["alice@example.invalid"])
+        with self.assertRaises(f1.CellFailed) as caught:
+            f1.assert_no_leak(raw, ["alice@example.invalid"], "upstream")
+        self.assertEqual(caught.exception.kind, "leak")
+        self.assertNotIn("alice", str(caught.exception))
+
+    def test_reserialized_tool_arguments_compare_equal(self):
+        original = {"arguments": '{"to": "a", "n": 1}'}
+        upstream = {"arguments": '{"n":1,"to":"a"}'}
+        self.assertEqual(f1.string_leaves(original), f1.string_leaves(upstream))
+
+    def test_ledger_entry_must_match_the_observed_refusal(self):
+        ledger = {"c": {"cell": "c", "issue": 1,
+                        "observed": {"kind": "refusal", "error": "Untransformable"}}}
+        same = f1.CellFailed("refusal", "x", {"error": "Untransformable"})
+        other = f1.CellFailed("refusal", "x", {"error": "Pipeline"})
+        self.assertEqual(f1.classify("c", same, ledger), "known")
+        self.assertEqual(f1.classify("c", other, ledger), "fail-refusal")
+        self.assertEqual(f1.classify("c", None, ledger), "stale-ledger")
+        self.assertEqual(f1.classify("d", f1.CellFailed("leak", "x"), ledger), "fail-leak")
+
+
 if __name__ == "__main__":
     unittest.main()
