@@ -308,6 +308,35 @@ fn index_ingest_reports_a_safety_net_failure_as_a_typed_variant() {
     assert!(!stderr.contains("detail"), "stderr={stderr}");
 }
 
+/// A labelled JSON number has no reversible rendering. Ingest refuses it with the same typed
+/// `Untransformable` error and exit 8 as `gaze clean`, not a `PolicyConfig` detail string.
+#[test]
+#[file_serial(gaze_subprocess)]
+fn index_ingest_refuses_an_untransformable_value_with_the_typed_reason() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let corpus = temp.path().join("corpus");
+    let index = temp.path().join("index");
+    let index_env = index_ner(&temp);
+    fs::create_dir_all(&corpus).expect("corpus dir");
+    fs::write(corpus.join("record.md"), "{\"customer_id\":731284}\n").expect("write");
+
+    let ingest = gaze_index_command(&index_env)
+        .arg("ingest")
+        .arg(&corpus)
+        .args(["--domain", DOMAIN, "--index-path"])
+        .arg(&index)
+        .output()
+        .expect("run index ingest");
+
+    assert_eq!(ingest.status.code(), Some(8));
+    let stderr = String::from_utf8_lossy(&ingest.stderr);
+    assert_eq!(
+        stderr,
+        "{\"error\":\"Untransformable\",\"exit\":8,\"reason\":\"json_number_no_text_only_path\"}\n"
+    );
+    assert!(!index.exists(), "a refused ingest must not write an index");
+}
+
 /// A name-class sub-word is never tokenized. Default ingest refuses it; an explicit
 /// `--on-residual redact` keeps the old behavior and ingests.
 #[test]
