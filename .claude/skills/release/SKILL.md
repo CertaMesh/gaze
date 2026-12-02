@@ -116,9 +116,10 @@ interrupted before its gates reran never lets an old verdict certify new
 bytes. `run` and every `gate` first remove `gate.json` and `gate.md`; a
 refused gate replaces them with a `refused` decision. `plan` marks its
 output directory as a run directory, and `run` and `gate` accept only that
-directory's `plan.json`: if it cannot be read, both replace the directory's
-decision files with a `refused` decision, and a plan path outside a run
-directory is refused without touching anything.
+directory's `plan.json`. Both remove that directory's decision files before
+reading the plan, and if it cannot be read or is malformed they publish a
+`refused` decision there. A plan path outside a run directory is refused
+without touching anything.
 
 The runner calls these benchmarks, in this order:
 

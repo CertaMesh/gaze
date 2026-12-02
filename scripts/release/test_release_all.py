@@ -448,18 +448,36 @@ class GateTest(Fixture):
         self.assertFalse((self.out / 'gate.json').exists())
         self.assertFalse((self.out / 'gate.md').exists())
 
-    def test_an_unreadable_plan_invalidates_the_published_decision(self):
-        for command in (release_all.gate_command, release_all.run_command):
-            with self.subTest(command=command.__name__):
-                plan = self.complete()
-                self.assertEqual(self.gate(plan)[0], 0)
-                self.assertEqual(self.decision(), ('pass', 'Decision: pass'))
-                plan.write_text(plan.read_text()[:40])  # truncated
-                code, output = quiet(command, plan)
-                self.assertEqual(code, 2, output)
-                self.assertIn('cannot read plan', output)
-                self.assertEqual(self.decision(), ('refused', 'Decision: refused'))
-                self.assertIn('cannot read plan', (self.out / 'gate.md').read_text())
+    def test_an_unreadable_or_malformed_plan_invalidates_the_published_decision(self):
+        def truncated(text):
+            return text[:40]
+
+        def edited(change):
+            def apply(text):
+                value = json.loads(text)
+                change(value)
+                return json.dumps(value)
+            return apply
+
+        cases = {
+            'truncated JSON': (truncated, 'cannot read plan'),
+            'list-valued step id': (edited(lambda v: v['steps'][0].__setitem__('id', ['capture'])),
+                                    'the plan is malformed'),
+            'steps not a list': (edited(lambda v: v.__setitem__('steps', {'capture': {}})), 'the plan is malformed'),
+            'non-string output': (edited(lambda v: v.__setitem__('output', 7)), 'the plan is malformed'),
+        }
+        for case, (corrupt, reason) in cases.items():
+            for command in (release_all.gate_command, release_all.run_command):
+                with self.subTest(case=case, command=command.__name__):
+                    plan = self.complete()
+                    self.assertEqual(self.gate(plan)[0], 0)
+                    self.assertEqual(self.decision(), ('pass', 'Decision: pass'))
+                    plan.write_text(corrupt(plan.read_text()))
+                    code, output = quiet(command, plan)
+                    self.assertEqual(code, 2, output)
+                    self.assertIn(reason, output)
+                    self.assertEqual(self.decision(), ('refused', 'Decision: refused'))
+                    self.assertIn(reason, (self.out / 'gate.md').read_text())
 
     def test_a_plan_outside_a_run_directory_touches_nothing(self):
         plan = self.complete()

@@ -27,8 +27,8 @@ downstream verdict certify the new bytes. `run` and every `gate` invocation
 first remove the previous decision files; a refused gate replaces them with a
 refused decision. `plan` marks its output directory as a run directory and
 writes the plan there as plan.json; `run` and `gate` accept a plan only at that
-place, and when it cannot be read they replace that directory's decision files
-with a refused decision. A plan path outside a marked run directory is refused
+place, remove that directory's decision files before reading the plan, and
+publish a refused decision there when it cannot be read or is malformed. A plan path outside a marked run directory is refused
 without touching anything.
 """
 import argparse
@@ -353,10 +353,23 @@ def run_directory(plan_path):
     return None
 
 
-def load_plan(path):
-    directory = run_directory(path)
-    if directory is None:
-        raise RefusedError(f'{path} is not the {PLAN_FILE} of a run directory written by `plan`')
+def _strings(value):
+    return isinstance(value, list) and all(isinstance(entry, str) for entry in value)
+
+
+def _pin_shape(value):
+    return isinstance(value, dict) and isinstance(value.get('path'), str) and isinstance(value.get('sha256'), str)
+
+
+def _step_shape(item):
+    return (isinstance(item, dict) and isinstance(item.get('id'), str) and isinstance(item.get('role'), str)
+            and _strings(item.get('argv')) and isinstance(item.get('cwd'), str) and _strings(item.get('outputs'))
+            and isinstance(item.get('completed_exit_codes'), list)
+            and all(type(code) is int for code in item['completed_exit_codes']))
+
+
+def load_plan(path, directory):
+    """The plan in `directory`, validated by type before any field is used."""
     try:
         plan = json.loads(Path(path).read_text(encoding='utf-8'))
     except (OSError, ValueError) as error:
@@ -364,25 +377,37 @@ def load_plan(path):
     if not isinstance(plan, dict) or plan.get('kind') != 'gaze-release-all-plan' \
             or plan.get('schema_version') != SCHEMA_VERSION:
         raise RefusedError('not a release-all plan')
-    try:
-        if Path(plan['output']).resolve() != directory:
-            raise RefusedError('the plan names another output directory than the one it is in')
-        ids = [item['id'] for item in plan['steps']]
-    except (KeyError, TypeError) as error:
-        raise RefusedError('the plan is malformed') from error
-    if len(ids) != len(set(ids)) or not all(isinstance(i, str) and re.fullmatch(r'[a-z0-9-]+', i) for i in ids):
+    if not (all(isinstance(plan.get(key), str) for key in ('candidate', 'previous', 'root', 'output', 'history_plan'))
+            and _pin_shape(plan.get('inputs')) and isinstance(plan.get('pins'), list)
+            and all(_pin_shape(pin) for pin in plan['pins'])
+            and isinstance(plan.get('steps'), list) and all(_step_shape(item) for item in plan['steps'])):
+        raise RefusedError('the plan is malformed')
+    if Path(plan['output']).resolve() != directory:
+        raise RefusedError('the plan names another output directory than the one it is in')
+    ids = [item['id'] for item in plan['steps']]
+    if len(ids) != len(set(ids)) or not all(re.fullmatch(r'[a-z0-9-]+', i) for i in ids):
         raise RefusedError('plan step ids must be unique lowercase names')
     return plan
 
 
 def open_plan(plan_path):
-    """(plan, None), or (None, exit code) after a refusal that also invalidates the run directory's decision."""
+    """(plan, None), or (None, exit code) after a refusal.
+
+    A plan path outside a marked run directory is refused before anything is
+    written. Inside one, both published decision files are removed before the
+    plan is read at all, so no read, parse or validation failure, expected or
+    not, can leave an earlier decision standing; a refusal then publishes a
+    refused decision there.
+    """
+    directory = run_directory(plan_path)
+    if directory is None:
+        return None, refuse([f'{plan_path} is not the {PLAN_FILE} of a run directory written by `plan`'])
+    for name in DECISION_FILES:
+        (directory / name).unlink(missing_ok=True)
     try:
-        return load_plan(plan_path), None
+        return load_plan(plan_path, directory), None
     except RefusedError as error:
-        directory = run_directory(plan_path)
-        if directory is not None:
-            write_decision(directory, 'refused', [], [str(error)])
+        write_decision(directory, 'refused', [], [str(error)])
         return None, refuse([str(error)])
 
 
@@ -455,12 +480,6 @@ def step_verified(plan, item, cache):
     return evidence_problem(plan, item, cache) is None and read_receipt(plan, item).get('exit_code') == 0
 
 
-def clear_decision(plan):
-    """No earlier decision may outlive a run or a recheck of this directory."""
-    for name in DECISION_FILES:
-        (Path(plan['output']) / name).unlink(missing_ok=True)
-
-
 def execute(plan, item):
     output = Path(plan['output'])
     receipt_file = receipt_path(plan, item)
@@ -496,7 +515,6 @@ def run_command(plan_path):
     plan, code = open_plan(plan_path)
     if plan is None:
         return code
-    clear_decision(plan)
     problems, _ = preflight(plan)
     if problems:
         return refuse(problems)
@@ -647,7 +665,6 @@ def gate_command(plan_path):
     plan, code = open_plan(plan_path)
     if plan is None:
         return code
-    clear_decision(plan)
     problems = pin_problems(plan)
     if problems:
         write_decision(plan['output'], 'refused', [], problems, plan)
