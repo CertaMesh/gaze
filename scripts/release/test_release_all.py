@@ -208,9 +208,7 @@ class RunTest(Fixture):
         plan['steps'] = [release_all.step(step_id, 'prerequisite', None, [sys.executable, '-c', code],
                                           self.root, [out / f'{step_id}.txt'])
                          for step_id, code in steps]
-        path = out / 'plan.json'
-        release_all.write_json(path, plan)
-        return path, out
+        return release_all.write_plan(plan), out
 
     @staticmethod
     def writer(name, extra=''):
@@ -331,9 +329,7 @@ class GateTest(Fixture):
                 'exit_code': exit_codes.get(item['id'], 0), 'duration_seconds': 0.0, 'log': 'synthetic',
                 'upstream': release_all.upstream_digests(self.plan_value, item),
                 'outputs': {path: digest(path) for path in item['outputs']}})
-        path = self.out / 'plan.json'
-        release_all.write_json(path, self.plan_value)
-        return path
+        return release_all.write_plan(self.plan_value)
 
     def gate(self, plan):
         code, output = quiet(release_all.gate_command, plan)
@@ -451,6 +447,33 @@ class GateTest(Fixture):
         self.assertEqual((code, calls), (1, ['agentic-gate-v2']), output)
         self.assertFalse((self.out / 'gate.json').exists())
         self.assertFalse((self.out / 'gate.md').exists())
+
+    def test_an_unreadable_plan_invalidates_the_published_decision(self):
+        for command in (release_all.gate_command, release_all.run_command):
+            with self.subTest(command=command.__name__):
+                plan = self.complete()
+                self.assertEqual(self.gate(plan)[0], 0)
+                self.assertEqual(self.decision(), ('pass', 'Decision: pass'))
+                plan.write_text(plan.read_text()[:40])  # truncated
+                code, output = quiet(command, plan)
+                self.assertEqual(code, 2, output)
+                self.assertIn('cannot read plan', output)
+                self.assertEqual(self.decision(), ('refused', 'Decision: refused'))
+                self.assertIn('cannot read plan', (self.out / 'gate.md').read_text())
+
+    def test_a_plan_outside_a_run_directory_touches_nothing(self):
+        plan = self.complete()
+        elsewhere = self.root / 'elsewhere'
+        elsewhere.mkdir()
+        (elsewhere / 'plan.json').write_text(plan.read_text())
+        (elsewhere / 'gate.json').write_text('{"decision": "pass"}')
+        (elsewhere / 'gate.md').write_text('Decision: pass\n')
+        for command in (release_all.gate_command, release_all.run_command):
+            code, output = quiet(command, elsewhere / 'plan.json')
+            self.assertEqual(code, 2, output)
+            self.assertIn('not the plan.json of a run directory', output)
+        self.assertEqual((elsewhere / 'gate.json').read_text(), '{"decision": "pass"}')
+        self.assertEqual((elsewhere / 'gate.md').read_text(), 'Decision: pass\n')
 
     def test_gate_reads_upstream_from_argv(self):
         steps = {item['id']: item for item in self.plan_value['steps']}

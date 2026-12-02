@@ -114,7 +114,11 @@ step's evidence holds only while its whole upstream chain still verifies: a
 missing or regenerated rescore makes its rule gate unavailable, and a rerun
 interrupted before its gates reran never lets an old verdict certify new
 bytes. `run` and every `gate` first remove `gate.json` and `gate.md`; a
-refused gate replaces them with a `refused` decision.
+refused gate replaces them with a `refused` decision. `plan` marks its
+output directory as a run directory, and `run` and `gate` accept only that
+directory's `plan.json`: if it cannot be read, both replace the directory's
+decision files with a `refused` decision, and a plan path outside a run
+directory is refused without touching anything.
 
 The runner calls these benchmarks, in this order:
 

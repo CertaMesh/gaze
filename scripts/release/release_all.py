@@ -25,7 +25,11 @@ own outputs and that whole upstream chain still verify, so a rerun upstream
 step, even one interrupted before its consumers reran, never lets an older
 downstream verdict certify the new bytes. `run` and every `gate` invocation
 first remove the previous decision files; a refused gate replaces them with a
-refused decision.
+refused decision. `plan` marks its output directory as a run directory and
+writes the plan there as plan.json; `run` and `gate` accept a plan only at that
+place, and when it cannot be read they replace that directory's decision files
+with a refused decision. A plan path outside a marked run directory is refused
+without touching anything.
 """
 import argparse
 import hashlib
@@ -50,6 +54,9 @@ HEX40 = re.compile(r'[0-9a-f]{40}')
 HEX64 = re.compile(r'[0-9a-f]{64}')
 TAG = re.compile(r'v\d+\.\d+\.\d+')
 SPEC_ID = re.compile(r'gaze-benchmark-v1:[0-9a-f]{64}')
+PLAN_FILE = 'plan.json'
+RUN_MARKER = '.gaze-release-all-run'
+DECISION_FILES = ('gate.json', 'gate.md')
 
 
 class RefusedError(ValueError):
@@ -321,15 +328,35 @@ def plan_command(candidate, previous, inputs, output, check=False, root=ROOT):
             return refuse(problems)
         print(f'preflight passed for {candidate}')
         print(f'benchmark spec (pinned by the history plan): {spec}')
-    target = Path(plan['output']) / 'plan.json'
-    write_json(target, plan)
+    target = write_plan(plan)
     print(f'wrote {target} with {len(plan["steps"])} steps')
     return 0
 
 
 # --- run --------------------------------------------------------------------
 
+def write_plan(plan):
+    """Mark the output directory as a run directory and write its one plan."""
+    output = Path(plan['output'])
+    output.mkdir(parents=True, exist_ok=True)
+    (output / RUN_MARKER).write_text('gaze release-all run directory\n', encoding='utf-8')
+    target = output / PLAN_FILE
+    write_json(target, plan)
+    return target
+
+
+def run_directory(plan_path):
+    """The run directory this plan path names, or None when it is not <marked run directory>/plan.json."""
+    path = Path(plan_path).absolute()
+    if path.name == PLAN_FILE and (path.parent / RUN_MARKER).is_file():
+        return path.parent.resolve()
+    return None
+
+
 def load_plan(path):
+    directory = run_directory(path)
+    if directory is None:
+        raise RefusedError(f'{path} is not the {PLAN_FILE} of a run directory written by `plan`')
     try:
         plan = json.loads(Path(path).read_text(encoding='utf-8'))
     except (OSError, ValueError) as error:
@@ -337,10 +364,26 @@ def load_plan(path):
     if not isinstance(plan, dict) or plan.get('kind') != 'gaze-release-all-plan' \
             or plan.get('schema_version') != SCHEMA_VERSION:
         raise RefusedError('not a release-all plan')
-    ids = [item['id'] for item in plan['steps']]
-    if len(ids) != len(set(ids)) or not all(re.fullmatch(r'[a-z0-9-]+', i) for i in ids):
+    try:
+        if Path(plan['output']).resolve() != directory:
+            raise RefusedError('the plan names another output directory than the one it is in')
+        ids = [item['id'] for item in plan['steps']]
+    except (KeyError, TypeError) as error:
+        raise RefusedError('the plan is malformed') from error
+    if len(ids) != len(set(ids)) or not all(isinstance(i, str) and re.fullmatch(r'[a-z0-9-]+', i) for i in ids):
         raise RefusedError('plan step ids must be unique lowercase names')
     return plan
+
+
+def open_plan(plan_path):
+    """(plan, None), or (None, exit code) after a refusal that also invalidates the run directory's decision."""
+    try:
+        return load_plan(plan_path), None
+    except RefusedError as error:
+        directory = run_directory(plan_path)
+        if directory is not None:
+            write_decision(directory, 'refused', [], [str(error)])
+        return None, refuse([str(error)])
 
 
 def receipt_path(plan, item):
@@ -414,7 +457,7 @@ def step_verified(plan, item, cache):
 
 def clear_decision(plan):
     """No earlier decision may outlive a run or a recheck of this directory."""
-    for name in ('gate.json', 'gate.md'):
+    for name in DECISION_FILES:
         (Path(plan['output']) / name).unlink(missing_ok=True)
 
 
@@ -450,10 +493,9 @@ def execute(plan, item):
 
 
 def run_command(plan_path):
-    try:
-        plan = load_plan(plan_path)
-    except RefusedError as error:
-        return refuse([str(error)])
+    plan, code = open_plan(plan_path)
+    if plan is None:
+        return code
     clear_decision(plan)
     problems, _ = preflight(plan)
     if problems:
@@ -585,32 +627,35 @@ def markdown(rows):
     return '\n'.join(lines) + '\n'
 
 
-def write_decision(plan, decision, rows, problems=()):
-    output = Path(plan['output'])
-    write_json(output / 'gate.json', {'schema_version': SCHEMA_VERSION, 'plan_identity': plan_identity(plan),
-                                      'candidate': plan['candidate'], 'previous': plan['previous'],
+def write_decision(output, decision, rows, problems=(), plan=None):
+    """Publish gate.json and gate.md in the run directory; without a readable plan, a refusal only."""
+    output = Path(output)
+    candidate, previous = (plan['candidate'], plan['previous']) if plan else (None, None)
+    write_json(output / 'gate.json', {'schema_version': SCHEMA_VERSION,
+                                      'plan_identity': plan_identity(plan) if plan else None,
+                                      'candidate': candidate, 'previous': previous,
                                       'decision': decision, 'refused': list(problems), 'rows': rows})
     table = markdown(rows)
     refused = ''.join(f'- refused: {problem}\n' for problem in problems)
-    (output / 'gate.md').write_text(f'# Release gate: {plan["candidate"]} against {plan["previous"]}\n\n'
+    title = f'{candidate} against {previous}' if plan else 'unreadable plan'
+    (output / 'gate.md').write_text(f'# Release gate: {title}\n\n'
                                     + table + refused + f'\nDecision: {decision}\n', encoding='utf-8')
     return table
 
 
 def gate_command(plan_path):
-    try:
-        plan = load_plan(plan_path)
-    except RefusedError as error:
-        return refuse([str(error)])
+    plan, code = open_plan(plan_path)
+    if plan is None:
+        return code
     clear_decision(plan)
     problems = pin_problems(plan)
     if problems:
-        write_decision(plan, 'refused', [], problems)
+        write_decision(plan['output'], 'refused', [], problems, plan)
         return refuse(problems)
     rows = evaluate(plan)
     blocked = [row for row in rows if row['role'] == 'gate' and row['status'] != 'pass']
     decision = 'pass' if not blocked else 'decision required'
-    table = write_decision(plan, decision, rows)
+    table = write_decision(plan['output'], decision, rows, plan=plan)
     print(table, end='')
     if blocked:
         print('decision required: ' + ', '.join(f'{row["step"]} ({row["status"]})' for row in blocked))
