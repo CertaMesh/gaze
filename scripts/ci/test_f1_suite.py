@@ -106,6 +106,12 @@ class Driver(unittest.TestCase):
         upstream = {"arguments": '{"n":1,"to":"a"}'}
         self.assertEqual(f1.string_leaves(original), f1.string_leaves(upstream))
 
+    def test_restore_diff_names_shape_not_values(self):
+        diff = f1.restore_diff(["a", "alice@example.invalid"], ["a", "<deadbeef:Email_1>", "x"])
+        self.assertEqual(diff, {"leaves_expected": 2, "leaves_got": 3, "first_diff": 1,
+                                "unrestored_tokens": 1, "expected_len": 21, "got_len": 18})
+        self.assertNotIn("alice", json.dumps(diff))
+
     def test_ledger_entry_must_match_the_observed_refusal(self):
         ledger = {"c": {"cell": "c", "issue": 1,
                         "observed": {"kind": "refusal", "error": "Untransformable"}}}

@@ -274,6 +274,18 @@ def tokens(text: str) -> set[str]:
     return set(TOKEN.findall(text))
 
 
+def restore_diff(expected: list[str], got: list[str]) -> dict:
+    """Value-free shape of a restore mismatch: counts, the first differing
+    leaf's index and lengths, and tokens left unrestored."""
+    first = next((i for i, (a, b) in enumerate(zip(expected, got)) if a != b),
+                 min(len(expected), len(got)))
+    diff = {"leaves_expected": len(expected), "leaves_got": len(got), "first_diff": first,
+            "unrestored_tokens": sum(len(TOKEN.findall(leaf)) for leaf in got)}
+    if first < len(expected) and first < len(got):
+        diff.update(expected_len=len(expected[first]), got_len=len(got[first]))
+    return diff
+
+
 def check_asserts(cell: dict, egress: list[str]) -> None:
     for spec in cell["asserts"]:
         name, _, arg = spec.partition(":")
@@ -290,9 +302,11 @@ def check_asserts(cell: dict, egress: list[str]) -> None:
 
 
 def check_refusal(cell: dict, error: str | None, reason: str | None,
-                  exit_code: int | None = None, status: int | None = None) -> None:
+                  exit_code: int | None = None, status: int | None = None,
+                  detail: dict | None = None) -> None:
     expect = cell["expect"]
-    observed = {"error": error, "reason": reason, "exit": exit_code, "status": status}
+    observed = {"error": error, "reason": reason, "exit": exit_code, "status": status,
+                **(detail or {})}
     if expect["kind"] != "refusal":
         raise CellFailed("refusal", f"refused with {error}", observed)
     for key in ("error", "reason", "exit", "status"):
@@ -555,14 +569,22 @@ class Runner:
                     outer.get("refusal") if isinstance(outer, dict) else None) or {}
                 error = refusal.get("error") or (
                     outer if isinstance(outer, str) else (outer or {}).get("code"))
-                check_refusal(cell, error, refusal.get("reason"), status=status)
+                # Value-free proxy diagnostics: error code, phase and fallback reason.
+                detail = {key: value for key, value in (outer if isinstance(outer, dict)
+                                                        else {}).items()
+                          if key in ("code", "phase") and isinstance(value, str)}
+                if refusal.get("fallback_reason"):
+                    detail["fallback_reason"] = refusal["fallback_reason"]
+                check_refusal(cell, error, refusal.get("reason"), status=status, detail=detail)
                 return egress
             require(len(received) == 1, f"upstream saw {len(received)} requests")
             require(tokens(received[0].decode()), "upstream request has no token")
             egress.append(received[0].decode())
             restored = json.loads(self.reply_text(path, raw))
-            require(restored == string_leaves(request["body"]),
-                    "owner reply is not the exact original")
+            expected = string_leaves(request["body"])
+            if restored != expected:
+                raise CellFailed("mismatch", "owner reply is not the exact original",
+                                 restore_diff(expected, restored))
         check_asserts(cell, egress)
         require(cell["expect"]["kind"] == "protected", "cell expected a refusal")
         return egress
