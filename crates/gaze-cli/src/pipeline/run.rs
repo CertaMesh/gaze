@@ -95,6 +95,13 @@ fn selected_safety_nets(
         match policy.safety_net.backend {
             gaze::SafetyNetPolicyBackend::None => Vec::new(),
             gaze::SafetyNetPolicyBackend::Nym => vec![SafetyNetBackend::Nym],
+            // A backend this build cannot run is still a configured safety net: refuse rather
+            // than run without one.
+            _ => {
+                return Err(CliError::SafetyNetPolicyConfigDetail(
+                    "policy selects a safety-net backend this gaze build cannot run".into(),
+                ));
+            }
         }
     } else if let Some(backend) = options.safety_net_backend {
         vec![backend]

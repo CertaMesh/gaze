@@ -258,6 +258,7 @@ impl std::fmt::Debug for SweepMatcher {
 
 /// The sweep refused to run; the request fails closed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum ManifestSweepError {
     /// The value list passed the pattern-count or pattern-byte cap.
     #[error("manifest sweep value list exceeds its size cap")]

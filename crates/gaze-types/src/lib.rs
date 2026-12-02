@@ -2661,8 +2661,11 @@ pub enum LeakReportTelemetry {
     },
 }
 
-/// Closed reasons for refusing a validated safety-net model span.
+/// Reasons for refusing a validated safety-net model span.
+///
+/// Non-exhaustive: a minor release may add a reason. Treat an unknown reason as a refusal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SafetyNetRefusalReason {
     /// Nym BUILDING_NUMBER on an ASCII-digit pagination/count field from key table v1.
     NymPaginationKeyV1,
