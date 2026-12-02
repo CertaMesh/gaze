@@ -1,7 +1,8 @@
 # Gaze CLI
 
-The [crate README](../../crates/gaze-cli/README.md) lists all flags and exit
-codes. This page indexes commands and their operating contracts.
+The [crate README](../../crates/gaze-cli/README.md) lists the common flags and
+all exit codes; `gaze <command> --help` is authoritative for every flag. This
+page indexes commands and their operating contracts.
 
 ## Subcommands
 
@@ -23,6 +24,8 @@ Every verb below is defined by the clap `Subcommand` enum in
 | `gaze mcp install` | Install `gaze mcp serve` into a supported MCP client config. See [guide](#gaze-mcp-install--doctor--serve) and [crate README](../../crates/gaze-cli/README.md#mcp-installation). | `mcp`; in the release binary |
 | `gaze mcp doctor` | Diagnose MCP runtime dependencies, client config, and AGENTS.md guidance. See [guide](#gaze-mcp-install--doctor--serve) and [crate README](../../crates/gaze-cli/README.md#mcp-installation). | `mcp`; in the release binary |
 | `gaze mcp serve` | Run the stdio MCP server exposing agent-tier document tools. See [guide](#gaze-mcp-install--doctor--serve) and [crate README](../../crates/gaze-cli/README.md#mcp-installation). | `mcp`; in the release binary |
+| `gaze mcp bridge` | Run the policy-gated MCP bridge over stdio in front of another MCP server. See [Set up the MCP bridge](../how-to/mcp/set-up-mcp-bridge.md). | `mcp`; in the release binary |
+| [`gaze index ingest` / `search`](../../crates/gaze-cli/README.md#index) | Owner-side local text and Markdown index: ingest files, then search with safety-net-checked snippets. | `index`; not in the release binary |
 | `gaze proxy` | Run or manage the multi-provider HTTP chokepoint daemon. See [guide](#gaze-proxy) and [crate README](../../crates/gaze-proxy/README.md). | built into the default release binary since v0.8.1 |
 
 ## Warnings and exit codes
@@ -185,6 +188,7 @@ input without a response for that frame, as before.
 | `--session-cap <N>` | Maximum live sessions before LRU eviction. Default: `1000`. |
 | `--session-idle-timeout <secs>` | Evict sessions idle for this many seconds. Default: `3600`. |
 | `--idle-timeout <secs>` | Exit the process after stdin inactivity for this many seconds. Default: `1800`. |
+| Other flags | `gaze daemon` also accepts `gaze clean`'s audit (`--audit-db`), locale, NER, rulepack and safety-net override flags. It does not accept `--context-json`, `--format`, `--max-bytes` or the `--session-*` file flags. Run `gaze daemon --help` for the full list. |
 
 SIGINT and SIGTERM set a shutdown flag; the daemon finishes the current line,
 flushes stdout and audit writes, then exits. The session registry evicts by LRU
@@ -315,8 +319,8 @@ The release binaries include both features.
 | `doctor --agents-md <path>` | AGENTS.md path to inspect. Default: `./AGENTS.md`. |
 | `doctor --strict` | Exit non-zero when any warning is present. |
 | `doctor --json` | Emit machine-readable diagnostic JSON. |
-| `serve --manifest-dir <path>` | Directory where MCP call manifest records are written. |
-| `serve --max-file-size <bytes>` | Maximum file size accepted by `gaze_read_file`. |
+| `serve --manifest-dir <path>` | Directory where MCP call manifest records are written. Default: `mcp-manifests` in the platform data directory, or `.gaze/mcp-manifests` when none is available. |
+| `serve --max-file-size <bytes>` | Maximum file size accepted by `gaze_read_file`. Default: `26214400` (25 MiB). |
 
 `gaze_read_text` accepts already-extracted text. `gaze_read_file` accepts a
 PNG, JPG, or PDF path and returns safe content through the same
@@ -366,6 +370,7 @@ proxy.
 | `--upstream-openai <url>` | OpenAI upstream. Default: `https://api.openai.com`. |
 | `--upstream-anthropic <url>` | Anthropic upstream. Default: `https://api.anthropic.com`. |
 | `--upstream-gemini <url>` | Gemini upstream. Default: `https://generativelanguage.googleapis.com`. |
+| `--anthropic-beta <value>` | `serve` only; repeatable. Allow one `anthropic-beta` header value, in addition to `[proxy].anthropic_betas` in the policy. |
 | `--force` | For `stop` / `restart`, send the hard stop after the bounded wait. |
 | `--timeout <duration>` | Stop / restart wait before force. Default: `10s`. |
 
@@ -416,14 +421,21 @@ README.
 
 ## Protection outcome audit filters
 
-`gaze audit query` and `gaze audit export` accept these additional filters:
+`gaze audit query` and `gaze audit export` accept these filters next to
+`--class`, `--source`, `--action`, `--document-kind`, `--from` and `--to`:
 
 | Flag | Value |
 | --- | --- |
+| `--session` | An opaque audit session id |
+| `--has-ambiguity` | No value; only rows with an ambiguity side-channel record |
+| `--ambiguity-reason` | An ambiguity reason such as `no-anchor` |
+| `--collision-family` | A collision family identifier |
+| `--collision-variant` | A collision variant identifier |
+| `--restore-events` | No value; only restore telemetry rows |
 | `--outcome` | `protected`, `non_sensitive`, `possibly_sensitive`, or `confirmed_untransformable` |
 | `--outcome-reason` | A closed reason such as `label_value_shape_unclear`, `other_field_repeat`, or `json_number_no_text_only_path` |
 
-Kebab-case spellings are also accepted. Both filters combine with all other
+Kebab-case spellings are also accepted for `--outcome` and `--outcome-reason`. All filters combine with all other
 filters using AND. Legacy rows without outcome metadata do not match.
 The output includes `outcome`, `outcome_reason`, `field_path_depth`, and
 `field_evidence`. Path depth counts JSON-pointer segments. Keys and scalar values
