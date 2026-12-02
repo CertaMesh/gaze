@@ -252,18 +252,27 @@ class RunTest(Fixture):
         self.assertFalse((out / 'steps/two.json').exists())
 
     def test_resume_skips_verified_steps(self):
-        plan, out = self.stub_plan([('one', self.writer('one')), ('two', self.writer('two') + '; sys.exit(3)')])
-        quiet(release_all.run_command, plan)
-        # Repair the failing step in place; its argv changes, so its receipt no longer matches.
-        value = json.loads(plan.read_text())
-        value['steps'][1] = release_all.step('two', 'prerequisite', None,
-                                             [sys.executable, '-c', self.writer('two')], self.root,
-                                             [out / 'two.txt'])
-        release_all.write_json(plan, value)
+        # Step two fails until its precondition exists; the plan itself never changes.
+        plan, out = self.stub_plan([('one', self.writer('one')),
+                                    ('two', self.writer('two') + '; sys.exit(0 if pathlib.Path("out/ready").exists() else 3)')])
+        self.assertEqual(quiet(release_all.run_command, plan)[0], 1)
+        (out / 'ready').write_text('')
         code, output = quiet(release_all.run_command, plan)
         self.assertEqual(code, 0)
         self.assertIn('skip one', output)
         self.assertEqual(self.calls(out), ['one', 'two', 'two'])
+
+    def test_an_edited_plan_reruns_every_step(self):
+        plan, out = self.stub_plan([('one', self.writer('one')), ('two', self.writer('two'))])
+        quiet(release_all.run_command, plan)
+        value = json.loads(plan.read_text())
+        value['candidate'] = 'b' * 40  # any change to the plan is another plan identity
+        release_all.write_json(plan, value)
+        with mock.patch.object(release_all, 'preflight', return_value=([], None)):
+            code, output = quiet(release_all.run_command, plan)
+        self.assertEqual(code, 0)
+        self.assertNotIn('skip ', output)
+        self.assertEqual(self.calls(out), ['one', 'two', 'one', 'two'])
 
     def test_tampered_output_reruns_that_step_and_every_later_one(self):
         plan, out = self.stub_plan([('one', self.writer('one')), ('two', self.writer('two')),
@@ -318,7 +327,7 @@ class GateTest(Fixture):
                 Path(path).parent.mkdir(parents=True, exist_ok=True)
                 Path(path).write_text(json.dumps(overrides.get(item['id'], self.content(item, path))))
             release_all.write_json(release_all.receipt_path(self.plan_value, item), {
-                'schema_version': 1, 'id': item['id'], 'argv': item['argv'], 'cwd': item['cwd'],
+                'schema_version': 1, 'plan_identity': release_all.plan_identity(self.plan_value), 'id': item['id'], 'argv': item['argv'], 'cwd': item['cwd'],
                 'exit_code': exit_codes.get(item['id'], 0), 'duration_seconds': 0.0, 'log': 'synthetic',
                 'outputs': {path: digest(path) for path in item['outputs']}})
         path = self.out / 'plan.json'
@@ -328,6 +337,66 @@ class GateTest(Fixture):
     def gate(self, plan):
         code, output = quiet(release_all.gate_command, plan)
         return code, output, json.loads((self.out / 'gate.json').read_text())
+
+    def plan_head(self, head):
+        """Plan `head` the normal way, with preflight, into the shared output directory."""
+        code, output = quiet(release_all.plan_command, head, PREVIOUS, self.root / 'release-inputs.json',
+                             self.out, check=True, root=self.root)
+        self.assertEqual(code, 0, output)
+        self.plan_value = json.loads((self.out / 'plan.json').read_text())
+        return self.out / 'plan.json'
+
+    def run_plan(self, plan):
+        """`run` with every step execution replaced by a failing stub; returns the stub's calls."""
+        calls = []
+
+        def execute(plan_value, item):
+            calls.append(item['id'])
+            return 1, {}, self.out / 'logs' / 'stub.log'
+        with mock.patch.object(release_all, 'execute', execute):
+            code, output = quiet(release_all.run_command, plan)
+        return code, output, calls
+
+    def test_a_new_head_in_the_same_directory_never_reuses_receipts(self):
+        head_a = self.commit()
+        plan = self.plan_head(head_a)
+        self.complete()
+        self.assertEqual(self.gate(plan)[0], 0)
+        # Re-planning the unchanged head keeps the plan identity, so run resumes every step.
+        plan = self.plan_head(head_a)
+        code, output, calls = self.run_plan(plan)
+        self.assertEqual((code, calls), (0, []), output)
+        self.assertEqual(output.count('skip '), len(self.plan_value['steps']))
+        self.assertEqual(self.gate(plan)[0], 0)
+
+        self.write('src/change.txt', 'a candidate change\n')
+        git(self.root, 'add', 'src/change.txt')
+        git(self.root, 'commit', '-q', '-m', 'candidate change')
+        head_b = git(self.root, 'rev-parse', 'HEAD')
+        plan = self.plan_head(head_b)
+        self.assertEqual(self.plan_value['steps'][0]['argv'],
+                         json.loads(json.dumps(self.plan(candidate=head_a)['steps'][0]['argv'])))
+        # Gate before run: A's receipts sit in the directory, but none belongs to B's plan.
+        code, output, result = self.gate(plan)
+        self.assertEqual(code, 1, output)
+        self.assertEqual(result['decision'], 'decision required')
+        self.assertEqual(result['candidate'], head_b)
+        gating = [row for row in result['rows'] if row['role'] == 'gate']
+        self.assertEqual({row['status'] for row in gating}, {'unavailable'})
+        self.assertEqual({row['detail'] for row in gating}, {'no receipt for this plan step'})
+        # Run: nothing is skipped; the first step (capture order starts at step one) executes.
+        code, output, calls = self.run_plan(plan)
+        self.assertEqual(code, 1, output)
+        self.assertNotIn('skip ', output)
+        self.assertEqual(calls, [self.plan_value['steps'][0]['id']])
+
+    def test_gate_refuses_a_pinned_input_changed_after_the_run(self):
+        plan = self.complete()
+        Path(self.plan_value['pins'][0]['path']).write_text('changed after the run\n')
+        code, output = quiet(release_all.gate_command, plan)
+        self.assertEqual(code, 2)
+        self.assertIn('pinned input SHA-256 differs', output)
+        self.assertFalse((self.out / 'gate.json').exists())
 
     def test_all_pass_exits_zero(self):
         code, output, result = self.gate(self.complete())

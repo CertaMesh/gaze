@@ -13,6 +13,12 @@ and resumes only steps whose receipt and output hashes still verify. `gate`
 reads the gate scripts' own verdict fields and exits 0 only when every gating
 row passes. A missing, failed or unreadable gating row is unavailable, never a
 pass.
+
+Every receipt records the identity of the plan it ran under: a hash of the whole
+plan, including the candidate, the previous release and every pinned input
+hash. `run` resumes and `gate` decides only from receipts of the current plan,
+so a new candidate planned into the same directory never inherits another
+plan's results, and `gate` also refuses when a pinned input has since changed.
 """
 import argparse
 import hashlib
@@ -239,10 +245,27 @@ def build_plan(candidate, previous, inputs_path, output, root=ROOT):
             'pins': pins, 'steps': steps}
 
 
+def plan_identity(plan):
+    """The hash of the whole plan; any change to its candidate, inputs or steps changes it."""
+    canonical = json.dumps(plan, sort_keys=True, separators=(',', ':'), ensure_ascii=True)
+    return hashlib.sha256(canonical.encode('utf-8')).hexdigest()
+
+
 # --- preflight --------------------------------------------------------------
 
 def _git(root, *args):
     return subprocess.run(['git', *args], cwd=root, check=True, capture_output=True, text=True).stdout
+
+
+def pin_problems(plan):
+    problems = []
+    for pin in [plan['inputs'], *plan['pins']]:
+        path = Path(pin['path'])
+        if not path.is_file():
+            problems.append(f'pinned input is missing: {path}')
+        elif sha256(path) != pin['sha256']:
+            problems.append(f'pinned input SHA-256 differs: {path}')
+    return problems
 
 
 def preflight(plan):
@@ -259,12 +282,7 @@ def preflight(plan):
             problems.append(f'HEAD is {head}, not the candidate {plan["candidate"]}')
     except (OSError, subprocess.CalledProcessError):
         problems.append('cannot read the git state of the checkout')
-    for pin in [plan['inputs'], *plan['pins']]:
-        path = Path(pin['path'])
-        if not path.is_file():
-            problems.append(f'pinned input is missing: {path}')
-        elif sha256(path) != pin['sha256']:
-            problems.append(f'pinned input SHA-256 differs: {path}')
+    problems.extend(pin_problems(plan))
     spec = None
     try:
         history = json.loads(Path(plan['history_plan']).read_text(encoding='utf-8'))
@@ -323,12 +341,13 @@ def receipt_path(plan, item):
 
 
 def read_receipt(plan, item):
-    """The step's receipt when it matches this plan step, else None."""
+    """The step's receipt when it ran under this exact plan and matches this step, else None."""
     try:
         receipt = json.loads(receipt_path(plan, item).read_text(encoding='utf-8'))
     except (OSError, ValueError):
         return None
-    if (not isinstance(receipt, dict) or receipt.get('argv') != item['argv'] or receipt.get('cwd') != item['cwd']
+    if (not isinstance(receipt, dict) or receipt.get('plan_identity') != plan_identity(plan)
+            or receipt.get('argv') != item['argv'] or receipt.get('cwd') != item['cwd']
             or not isinstance(receipt.get('outputs'), dict) or set(receipt['outputs']) != set(item['outputs'])):
         return None
     return receipt
@@ -368,7 +387,8 @@ def execute(plan, item):
             code = 127
     duration = round(time.monotonic() - started, 3)
     outputs = {path: (sha256(path) if Path(path).is_file() else None) for path in item['outputs']}
-    write_json(receipt_file, {'schema_version': SCHEMA_VERSION, 'id': item['id'], 'argv': item['argv'],
+    write_json(receipt_file, {'schema_version': SCHEMA_VERSION, 'plan_identity': plan_identity(plan),
+                              'id': item['id'], 'argv': item['argv'],
                               'cwd': item['cwd'], 'exit_code': code, 'duration_seconds': duration,
                               'log': str(log), 'outputs': outputs})
     return code, outputs, log
@@ -516,11 +536,15 @@ def gate_command(plan_path):
         plan = load_plan(plan_path)
     except RefusedError as error:
         return refuse([str(error)])
+    problems = pin_problems(plan)
+    if problems:
+        return refuse(problems)
     rows = evaluate(plan)
     blocked = [row for row in rows if row['role'] == 'gate' and row['status'] != 'pass']
     decision = 'pass' if not blocked else 'decision required'
     output = Path(plan['output'])
-    write_json(output / 'gate.json', {'schema_version': SCHEMA_VERSION, 'candidate': plan['candidate'],
+    write_json(output / 'gate.json', {'schema_version': SCHEMA_VERSION, 'plan_identity': plan_identity(plan),
+                                      'candidate': plan['candidate'],
                                       'previous': plan['previous'], 'decision': decision, 'rows': rows})
     table = markdown(rows)
     (output / 'gate.md').write_text(f'# Release gate: {plan["candidate"]} against {plan["previous"]}\n\n'

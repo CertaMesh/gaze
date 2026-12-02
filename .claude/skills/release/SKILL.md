@@ -102,9 +102,13 @@ python3 scripts/release/release_all.py gate --plan target/release-all/vX.Y.Z/pla
 
 `--check` refuses a dirty tree, a `HEAD` other than the candidate, and any
 missing or changed pinned input. `run` executes the steps in order, writes a
-receipt per step and stops at the first failed step. A rerun skips only steps
-whose receipt and output hashes still verify; everything from the first
-unverified step reruns.
+receipt per step and stops at the first failed step. Each receipt records the
+plan's identity, a hash of the whole plan including the candidate, the
+previous release and every pinned input hash. A rerun of the same plan skips
+only steps whose receipt and output hashes still verify; everything from the
+first unverified step reruns. A new candidate or any other plan change
+reruns every step, even in the same directory, and `gate` decides only from
+the current plan's receipts and refuses when a pinned input has changed.
 
 The runner calls these benchmarks, in this order:
 
