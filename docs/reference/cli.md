@@ -25,8 +25,12 @@ Every verb below is defined by the clap `Subcommand` enum in
 | `gaze mcp doctor` | Diagnose MCP runtime dependencies, client config, and AGENTS.md guidance. See [guide](#gaze-mcp-install--doctor--serve) and [crate README](../../crates/gaze-cli/README.md#mcp-installation). | `mcp`; in the release binary |
 | `gaze mcp serve` | Run the stdio MCP server exposing agent-tier document tools. See [guide](#gaze-mcp-install--doctor--serve) and [crate README](../../crates/gaze-cli/README.md#mcp-installation). | `mcp`; in the release binary |
 | `gaze mcp bridge` | Run the policy-gated MCP bridge over stdio in front of another MCP server. See [Set up the MCP bridge](../how-to/mcp/set-up-mcp-bridge.md). | `mcp`; in the release binary |
-| [`gaze index ingest` / `search`](../../crates/gaze-cli/README.md#index) | Owner-side local text and Markdown index: ingest files, then search with safety-net-checked snippets. | `index`; not in the release binary |
 | `gaze proxy` | Run or manage the multi-provider HTTP chokepoint daemon. See [guide](#gaze-proxy) and [crate README](../../crates/gaze-proxy/README.md). | built into the default release binary since v0.8.1 |
+
+Source builds with the `index` feature also have `gaze index ingest` and
+`gaze index search`, an owner-side local text and Markdown index. The release
+binary does not include it, so it is not in the table; see the
+[crate README](../../crates/gaze-cli/README.md#index).
 
 ## Warnings and exit codes
 
