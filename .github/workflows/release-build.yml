@@ -58,6 +58,21 @@ jobs:
         with:
           name: ${{ inputs.artifact }}
           path: dist/*
+      # Right after finalization the download has failed to find the new
+      # artifact. Wait, at most 60 s, until its public metadata names this
+      # run, this upload's ID and digest. This mitigates the lag; it does not
+      # prove the download action can see the artifact, so a later download
+      # failure stays fatal. Read-only and without credentials.
+      - name: Wait until the uploaded artifact is visible
+        shell: bash
+        env:
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.upload.outputs.artifact-digest }}
+        run: |
+          python3 -I scripts/release/wait_for_artifact.py \
+            --api-url "$GITHUB_API_URL" --repository "$GITHUB_REPOSITORY" \
+            --run-id "$GITHUB_RUN_ID" --artifact-id "$ARTIFACT_ID" \
+            --name "${{ inputs.artifact }}" --digest "$ARTIFACT_DIGEST" --timeout 60
       # Download the exact artifact just uploaded, by ID rather than by name.
       # A single ID extracts directly into `path`, and the archive digest is
       # still checked against the upload.
