@@ -66,8 +66,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # The same tree the upload sends (dist/* has its root at dist/), subdirectories included.
           mkdir smoke
-          cp dist/* smoke/
+          cp -R dist/. smoke/
       - name: Smoke artifact
         shell: bash
         run: |
