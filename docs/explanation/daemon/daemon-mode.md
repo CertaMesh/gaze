@@ -47,8 +47,11 @@ Invalid JSON syntax returns unversioned `JsonMalformed`. A syntactically valid
 version 1 object with missing or wrongly typed fields returns versioned
 `ProtocolInvalid`, including when `session_id` is empty.
 
-The `error` field takes one of these values. The set is closed; anything not
-listed below is reported as `CliError`.
+Unversioned and version 1 frames report one of these `error` values. The set
+is closed: any other failure is reported as `CliError`. Version 2 frames have
+their own error set, including cache and block errors such as `BlockMissing`
+and `HashMismatch`; see the
+[daemon v2 Text profile](../../reference/daemon-text-blocks-v1.md).
 
 | `error` | Meaning |
 | --- | --- |
@@ -61,7 +64,7 @@ listed below is reported as `CliError`.
 | `Untransformable` | A confirmed sensitive value has no safe reversible rendering. Adds the closed `reason`. |
 | `SafetyNetFallback` | A safety-net fallback refused a residual it could not tokenize. Adds the closed `safety_net_fallback_*` `reason`. |
 | `SafetyNetConfig`, `PolicyConfig`, `PolicyOpen`, `Io` | Configuration or I/O failure; `detail` is sanitized. |
-| A safety-net variant such as `SuspectedLeak` or `Timeout` | A safety net failed closed. The daemon reports the variant itself where `gaze clean` reports `SafetyNet` with a `variant` field. |
+| `Unavailable`, `WeightsMissing`, `ModelUnavailable`, `ModelIntegrityMismatch`, `InputTooLarge`, `Timeout`, `Runtime`, `InvalidOutput`, `SuspectedLeak`, `TolerantModeDisabled`, `Unknown` | A safety net failed closed. The daemon reports the variant itself where `gaze clean` reports `SafetyNet` with the same value in its `variant` field. |
 | `CliError` | Any other failure, with `detail` `gaze daemon request failed closed`. |
 
 When the audit row for a session eviction cannot be written, the daemon prints
