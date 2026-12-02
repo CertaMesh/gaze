@@ -379,8 +379,10 @@ async fn numeric_admission_matches_the_configured_policy_across_providers() {
             support::spawn_json_upstream(move |_| provider.response()).await;
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let bind = listener.local_addr().unwrap();
+        let mut config = ProxyConfig::new(bind, vec![provider.adapter(upstream)]);
+        config.request_residual_expansion_limit_bytes = Some(256);
         let proxy_task = support::spawn_proxy(
-            ProxyConfig::new(bind, vec![provider.adapter(upstream)]),
+            config,
             || {
                 Arc::new(
                     Pipeline::builder()
@@ -418,6 +420,19 @@ async fn numeric_admission_matches_the_configured_policy_across_providers() {
                 .unwrap();
             assert!(response.status().is_success(), "{provider:?}/{carrier}");
             assert_eq!(forwarded.lock().await.pop(), Some(control));
+
+            if !matches!(provider, Provider::Anthropic) {
+                // Each number fits on its own; the repeated member views share the limit.
+                let request = provider.request(json!({"quantity": [1,2,3,4,5,6,7,8]}), carrier);
+                let response = provider
+                    .post(&client, bind)
+                    .json(&request)
+                    .send()
+                    .await
+                    .unwrap();
+                assert!(!response.status().is_success(), "{provider:?}/{carrier}");
+                assert!(forwarded.lock().await.is_empty());
+            }
 
             for stream in [false, true] {
                 let mut request = provider.request(json!({"meter":8}), carrier);

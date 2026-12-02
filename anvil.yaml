@@ -196,7 +196,7 @@ checks:
     inputs: *rust-inputs
     toolchain: *rust-tools
     commands:
-      - env CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0 python3 scripts/anvil/test_nonempty.py cargo test --locked -p gaze-proxy --test structured_field_record_ids numeric_admission
+      - env CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0 python3 scripts/anvil/test_nonempty.py cargo test --locked -p gaze-proxy --lib --test structured_field_record_ids numeric_admission
   fast:
     description: Format and lint before full verification
     reusable: true

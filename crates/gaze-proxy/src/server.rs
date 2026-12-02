@@ -1332,6 +1332,7 @@ struct PipelineRequestPseudonymizer<'pipeline, 'context, 'transaction, 'session>
     /// Why protection refused, kept aside because the codec carries only a closed code.
     refusal: Option<BoundaryRefusal>,
     token_gap_pass: TokenGapPass,
+    numeric_probe_remaining: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1357,6 +1358,7 @@ impl<'pipeline, 'context, 'transaction, 'session>
             dictionaries,
             refusal: None,
             token_gap_pass: TokenGapPass::Initial,
+            numeric_probe_remaining: DEFAULT_MAX_REQUEST_BYTES,
         }
     }
 
@@ -1485,6 +1487,7 @@ impl PipelineRequestPseudonymizer<'_, '_, '_, '_> {
                     self.dictionaries,
                     &number.path,
                     &input[range.clone()],
+                    &mut self.numeric_probe_remaining,
                 );
                 self.refused(result)?;
             }
@@ -1497,6 +1500,7 @@ impl PipelineRequestPseudonymizer<'_, '_, '_, '_> {
                 self.dictionaries,
                 &number.path,
                 input,
+                &mut self.numeric_probe_remaining,
             );
             self.refused(result)?;
         }
@@ -2031,6 +2035,7 @@ fn prepare_and_commit_direct_request_with_hook(
     max_request_bytes: usize,
     mut before_commit: impl FnMut(u8, &Session, &SessionTransaction<'_>) -> Result<(), DirectProxyError>,
 ) -> Result<CommittedDirectRequest, DirectProxyError> {
+    let mut numeric_probe_remaining = max_request_bytes;
     for attempt in 0..=1 {
         let mut pass = TokenGapPass::Initial;
         let (proved_body, transaction) = loop {
@@ -2042,6 +2047,7 @@ fn prepare_and_commit_direct_request_with_hook(
                 &mut transaction,
             );
             pseudonymizer.token_gap_pass = pass;
+            pseudonymizer.numeric_probe_remaining = numeric_probe_remaining;
             let protected = {
                 let mut context =
                     RequestTransformContext::new(&mut pseudonymizer, WireFormat::Json, limits);
@@ -2050,6 +2056,7 @@ fn prepare_and_commit_direct_request_with_hook(
                 }
                 codec.protect_request(original_body, &mut context)
             };
+            numeric_probe_remaining = pseudonymizer.numeric_probe_remaining;
             if pseudonymizer.token_gap_pass == TokenGapPass::ChangedField
                 && protected.as_ref().is_err_and(|error| {
                     error.phase() == CodecPhase::RequestProof
@@ -2485,6 +2492,7 @@ async fn proxy_inner(
     let locale_chain = state.config.locale_chain();
     let dictionaries = state.config.dictionaries();
     let redacted = redact_surfaces(
+        state.config.residual_expansion_limit(),
         &state.pipeline,
         &session,
         adapter.request_pii_surfaces(&mut json),
@@ -2519,13 +2527,13 @@ async fn proxy_inner(
                 RequestResidualScan {
                     pipeline: &state.pipeline,
                     transaction: &redacted.transaction,
-                    expansion_limit_bytes: state.config.residual_expansion_limit(),
+                    expansion_limit_bytes: redacted.numeric_probe_remaining,
                     surfaced: &redacted.field_paths,
                     locale_chain,
                     dictionaries,
                 },
                 &json,
-                adapter.name() == "openai",
+                LegacyRoute::from_endpoint(adapter.name(), path),
             )?;
         }
         // A codec-proved adapter must have been routed to the codec branch above. Reaching this
@@ -3286,52 +3294,64 @@ async fn session_for(state: &AppState, headers: &HeaderMap) -> Result<Arc<Sessio
     }
 }
 
-/// Numeric request positions that are caller-authored generation controls rather than data
-/// supplied by the data owner.
-///
-/// [`residual_scan_request`] treats every JSON number in a legacy request as a potential PII
-/// carrier EXCEPT numbers whose immediate key appears here. Each entry is a sampling or
-/// generation knob: the CALLER picks the value to shape decoding, a data owner's identifier
-/// can never arrive in it, and probing it would reject ordinary traffic — `max_tokens: 20000`
-/// is a five-digit numeral indistinguishable from a postal code to a digit recognizer.
-///
-/// Schema BOUNDS (`minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`)
-/// are deliberately absent: they remain carriers and fail closed. That matches the Anthropic
-/// codec's ruling on numeric schema literals, and a proxy that answered differently from the
-/// codec for the same input shape would be an axis-4 determinism and traceability regression.
-///
-/// The list is exact and exhaustive — no wildcards, no prefix or suffix matching — so every
-/// position exempt from probing is visible to a reviewer. Entries cover both the snake_case
-/// (OpenAI, Anthropic) and lowerCamelCase (Gemini) spellings of the same control.
-const NON_CARRIER_NUMERIC_KEYS: &[&str] = &[
-    "budget_tokens",
-    "candidateCount",
-    "frequencyPenalty",
-    "frequency_penalty",
-    "logprobs",
-    "maxOutputTokens",
-    "max_completion_tokens",
-    "max_tokens",
-    "n",
-    "presencePenalty",
-    "presence_penalty",
-    "seed",
-    "temperature",
-    "topK",
-    "topP",
-    "top_k",
-    "top_logprobs",
-    "top_p",
-];
+#[derive(Clone, Copy)]
+enum LegacyRoute {
+    Chat,
+    Completions,
+    Responses,
+    GeminiGenerate,
+    Other,
+}
 
-/// A control's name is meaningful only in the provider envelope, not inside caller data.
-fn is_numeric_control(path: &gaze_types::FieldPath) -> bool {
-    match path.segments().as_slice() {
-        [key] | ["generationConfig" | "generation_config", key] => {
-            NON_CARRIER_NUMERIC_KEYS.contains(key)
+impl LegacyRoute {
+    fn from_endpoint(provider: &str, path: &str) -> Self {
+        match (provider, path) {
+            ("openai", "/v1/chat/completions") => Self::Chat,
+            ("openai", "/v1/completions") => Self::Completions,
+            ("openai", "/v1/responses") => Self::Responses,
+            ("gemini", path)
+                if path.starts_with("/v1beta/models/")
+                    && (path.ends_with(":generateContent")
+                        || path.ends_with(":streamGenerateContent")) =>
+            {
+                Self::GeminiGenerate
+            }
+            _ => Self::Other,
         }
-        ["thinking", "budget_tokens"] => true,
-        _ => false,
+    }
+
+    fn numeric_control(self, path: &gaze_types::FieldPath) -> bool {
+        use LegacyRoute::*;
+        matches!(
+            (self, path.segments().as_slice()),
+            (Chat | Completions | Responses, ["temperature" | "top_p"])
+                | (
+                    Chat | Completions,
+                    ["frequency_penalty" | "presence_penalty" | "seed" | "n" | "max_tokens"]
+                )
+                | (Chat, ["max_completion_tokens" | "top_logprobs"])
+                | (Completions, ["logprobs"])
+                | (
+                    GeminiGenerate,
+                    [
+                        "generationConfig" | "generation_config",
+                        "candidateCount"
+                            | "candidate_count"
+                            | "maxOutputTokens"
+                            | "max_output_tokens"
+                            | "topP"
+                            | "top_p"
+                            | "topK"
+                            | "top_k"
+                            | "frequencyPenalty"
+                            | "frequency_penalty"
+                            | "presencePenalty"
+                            | "presence_penalty"
+                            | "temperature"
+                            | "seed"
+                    ]
+                )
+        )
     }
 }
 
@@ -3349,6 +3369,7 @@ fn is_numeric_control(path: &gaze_types::FieldPath) -> bool {
 /// (`postal.de`, `postal.us`, the national phone recognizers) run on proxied traffic at all.
 /// [`residual_scan_request`] MUST be given the same slice.
 fn redact_surfaces<'session>(
+    numeric_probe_limit: usize,
     pipeline: &Pipeline,
     session: &'session Session,
     surfaces: crate::adapter::RequestSurfaces<'_>,
@@ -3360,6 +3381,7 @@ fn redact_surfaces<'session>(
     let mut texts = Vec::with_capacity(surfaces.len());
     let mut pseudonymizer =
         PipelineRequestPseudonymizer::new(pipeline, locale_chain, dictionaries, &mut transaction);
+    pseudonymizer.numeric_probe_remaining = numeric_probe_limit;
     // Discovery expands owned tokens but runs no learned detectors or nets.
     for surface in &surfaces {
         pseudonymizer
@@ -3400,12 +3422,14 @@ fn redact_surfaces<'session>(
         field_paths.insert(surface.field_path);
     }
     Ok(RedactedSurfaces {
+        numeric_probe_remaining: pseudonymizer.numeric_probe_remaining,
         field_paths,
         transaction,
     })
 }
 
 struct RedactedSurfaces<'session> {
+    numeric_probe_remaining: usize,
     /// Every redacted surface's field path, which the residual re-scan skips.
     field_paths: HashSet<crate::adapter::CoveragePath>,
     /// Published only after the whole request's residual proof succeeds.
@@ -3430,12 +3454,12 @@ struct RedactedSurfaces<'session> {
 fn residual_scan_request(
     scan: RequestResidualScan<'_, '_>,
     body: &Value,
-    model_is_routing_control: bool,
+    route: LegacyRoute,
 ) -> Result<(), ProxyError> {
     let limit_bytes = scan.expansion_limit_bytes;
     let mut remaining_bytes = limit_bytes;
     // Charge every expanded leaf before any expansion, normalization or matching.
-    scan.visit_request(body, model_is_routing_control, &mut |_, text, kind| {
+    scan.visit_request(body, route, &mut |_, text, kind| {
         if !matches!(kind, ResidualKind::Model) {
             remaining_bytes = remaining_bytes
                 .checked_sub(scan.expanded_len(text)?)
@@ -3443,24 +3467,20 @@ fn residual_scan_request(
         }
         Ok(())
     })?;
-    scan.visit_request(
-        body,
-        model_is_routing_control,
-        &mut |path, text, kind| match kind {
-            ResidualKind::Model => residual_scan_model_control(
-                scan.pipeline,
-                scan.transaction,
-                text,
-                scan.locale_chain,
-                scan.dictionaries,
-            ),
-            ResidualKind::Text => scan.probe(path, text),
-            ResidualKind::Number(field) => {
-                scan.admit_labelled_number(field, text)?;
-                scan.probe(path, text)
-            }
-        },
-    )
+    scan.visit_request(body, route, &mut |path, text, kind| match kind {
+        ResidualKind::Model => residual_scan_model_control(
+            scan.pipeline,
+            scan.transaction,
+            text,
+            scan.locale_chain,
+            scan.dictionaries,
+        ),
+        ResidualKind::Text => scan.probe(path, text),
+        ResidualKind::Number(field) => {
+            scan.admit_labelled_number(field, text, &mut remaining_bytes)?;
+            scan.probe(path, text)
+        }
+    })
 }
 
 fn residual_scan_model_control(
@@ -3519,12 +3539,24 @@ fn admit_numeric_member(
     dictionaries: &DictionaryBundle,
     path: &gaze_types::FieldPath,
     spelling: &str,
+    remaining: &mut usize,
 ) -> Result<(), BoundaryRefusal> {
     let segments = path.segments();
     let name = segments
         .iter()
         .rev()
-        .find(|key| !key.bytes().all(|b| b.is_ascii_digit()));
+        .find(|key| key.len() > 20 || !key.bytes().all(|b| b.is_ascii_digit()));
+    // Up to six JSON-escaped bytes per source byte, two quotes and a colon. Charge both
+    // inputs before serializing a name or invoking either probe, even on repeated labels.
+    let cost = name.map_or(spelling.len(), |key| {
+        key.len()
+            .saturating_mul(6)
+            .saturating_add(3)
+            .saturating_add(spelling.len().saturating_mul(2))
+    });
+    *remaining = remaining
+        .checked_sub(cost)
+        .ok_or(gaze::ProtectionError::UnsupportedCoverage)?;
     let member = name.map(|key| format!("{}:{spelling}", Value::from(*key)));
     for text in std::iter::once(spelling).chain(member.as_deref()) {
         if !pipeline
@@ -3635,6 +3667,7 @@ impl RequestResidualScan<'_, '_> {
         &self,
         field: &gaze_types::FieldPath,
         spelling: &str,
+        remaining: &mut usize,
     ) -> Result<(), ProxyError> {
         admit_numeric_member(
             self.pipeline,
@@ -3643,6 +3676,7 @@ impl RequestResidualScan<'_, '_> {
             self.dictionaries,
             field,
             spelling,
+            remaining,
         )
         .map_err(|refusal| ProxyError::Refused { refusal })?;
         let provenance = gaze_types::FieldProvenance::new(
@@ -3704,33 +3738,42 @@ impl RequestResidualScan<'_, '_> {
     fn visit_request(
         &self,
         body: &Value,
-        model_is_routing_control: bool,
+        route: LegacyRoute,
         visit: &mut impl FnMut(
             &crate::adapter::CoveragePath,
             &str,
             ResidualKind<'_>,
         ) -> Result<(), ProxyError>,
     ) -> Result<(), ProxyError> {
+        let mut visit =
+            |path: &crate::adapter::CoveragePath, text: &str, kind: ResidualKind<'_>| {
+                if matches!(kind, ResidualKind::Number(field) if route.numeric_control(field)) {
+                    return Ok(());
+                }
+                visit(path, text, kind)
+            };
         let Value::Object(root) = body else {
             return self.walk(
                 &crate::adapter::CoveragePath::default(),
                 &gaze_types::FieldPath::default(),
                 body,
                 true,
-                visit,
+                &mut visit,
             );
         };
         for (key, value) in root {
-            match (model_is_routing_control, key.as_str(), value) {
-                (true, "model", Value::String(text)) => {
-                    visit(&key.as_str().into(), text, ResidualKind::Model)?
-                }
+            match (route, key.as_str(), value) {
+                (
+                    LegacyRoute::Chat | LegacyRoute::Completions | LegacyRoute::Responses,
+                    "model",
+                    Value::String(text),
+                ) => visit(&key.as_str().into(), text, ResidualKind::Model)?,
                 _ => self.walk(
                     &key.as_str().into(),
                     &gaze_types::FieldPath::default().child(key.clone()),
                     value,
                     !key.is_empty() && !key.contains('.') && !key.contains('['),
-                    visit,
+                    &mut visit,
                 )?,
             }
         }
@@ -3762,10 +3805,7 @@ impl RequestResidualScan<'_, '_> {
                 }
             }
             Value::Number(number) => {
-                if !is_numeric_control(field) {
-                    let spelling = number.to_string();
-                    visit(path, &spelling, ResidualKind::Number(field))?;
-                }
+                visit(path, &number.to_string(), ResidualKind::Number(field))?;
             }
             Value::Array(items) => {
                 for (index, item) in items.iter().enumerate() {
@@ -4356,6 +4396,7 @@ mod tests {
             let session = Session::new(Scope::Ephemeral).unwrap();
             let surfaces = adapter.request_pii_surfaces(&mut body);
             let _staged = redact_surfaces(
+                DEFAULT_MAX_REQUEST_BYTES,
                 &pipeline,
                 &session,
                 surfaces,
@@ -4432,6 +4473,7 @@ mod tests {
                 .unwrap();
             let mut body = original.clone();
             let staged = redact_surfaces(
+                DEFAULT_MAX_REQUEST_BYTES,
                 &pipeline,
                 &session,
                 adapter.request_pii_surfaces(&mut body),
@@ -4698,6 +4740,7 @@ mod tests {
         let mut first = SYNTHETIC_EMAIL.to_owned();
         let mut second = "reject-this".to_owned();
         assert!(redact_surfaces(
+            DEFAULT_MAX_REQUEST_BYTES,
             &pipeline,
             &session,
             crate::RequestSurfaces {
@@ -4732,6 +4775,7 @@ mod tests {
             "unsupported_carrier":"outside@example.invalid"
         });
         let staged = redact_surfaces(
+            DEFAULT_MAX_REQUEST_BYTES,
             &pipeline,
             &session,
             adapter.request_pii_surfaces(&mut body),
@@ -4749,7 +4793,7 @@ mod tests {
                 dictionaries: &DictionaryBundle::default(),
             },
             &body,
-            false
+            LegacyRoute::Other
         )
         .is_err());
         drop(staged);
@@ -4782,6 +4826,7 @@ mod tests {
         });
         let dictionaries = DictionaryBundle::default();
         let staged = redact_surfaces(
+            DEFAULT_MAX_REQUEST_BYTES,
             &pipeline,
             &session,
             adapter.request_pii_surfaces(&mut body),
@@ -4793,7 +4838,7 @@ mod tests {
         assert!(matches!(residual_scan_request(RequestResidualScan {
         pipeline: &pipeline, transaction: &staged.transaction, expansion_limit_bytes: 32 * 1024 * 1024,
         surfaced: &staged.field_paths, locale_chain: &[LocaleTag::Global], dictionaries: &dictionaries,
-    }, &body, true), Err(ProxyError::UnsurfacedPii { field_path }) if field_path == "unsupported_carrier"));
+    }, &body, LegacyRoute::Chat), Err(ProxyError::UnsurfacedPii { field_path }) if field_path == "unsupported_carrier"));
         assert_eq!(body["unsupported_carrier"], "synthetic person");
         assert_eq!(staged.transaction.snapshot_entries(), staged_before);
         drop(staged);
@@ -4854,6 +4899,7 @@ mod tests {
         });
         let dictionaries = DictionaryBundle::default();
         let staged = redact_surfaces(
+            DEFAULT_MAX_REQUEST_BYTES,
             &pipeline,
             &session,
             adapter.request_pii_surfaces(&mut body),
@@ -4871,7 +4917,7 @@ mod tests {
                 dictionaries: &dictionaries,
             },
             &body,
-            true,
+            LegacyRoute::Chat,
         );
         assert!(
             result.is_ok(),
@@ -4953,7 +4999,7 @@ mod tests {
                 dictionaries: &DictionaryBundle::default(),
             },
             &body,
-            false,
+            LegacyRoute::Other,
         );
         assert!(matches!(
             result,
