@@ -295,14 +295,37 @@ impl NymOrtBackend {
             .collect::<Vec<_>>();
         let mut fresh = self.run_windows(&windows, ids, &misses);
         for ((window, (key, cached)), index) in windows.into_iter().zip(planned).zip(0..) {
-            // A repeated window in the same text was looked up before its twin's insert;
-            // reuse the twin's rows, as the serial lookup did, so the cache counts it once.
-            let probs = match cached.or_else(|| reuse::get(&key)) {
+            let probs = match cached {
                 Some(rows) => rows,
                 None => {
-                    let rows = Arc::new(fresh[index].take().expect("every miss was run")?);
-                    reuse::insert(key, Arc::clone(&rows));
-                    rows
+                    let rows = fresh[index].take().expect("every miss was run")?;
+                    // A window repeated within one text was looked up before its twin's
+                    // insert. Reuse the twin's rows, as the serial lookup did, so the cache
+                    // counts the window once.
+                    match reuse::get(&key) {
+                        Some(twin) => {
+                            #[cfg(feature = "test-support")]
+                            if reuse::verification_enabled() {
+                                if !twin
+                                    .iter()
+                                    .flatten()
+                                    .map(|p| p.to_bits())
+                                    .eq(rows.iter().flatten().map(|p| p.to_bits()))
+                                {
+                                    return Err(SafetyNetError::InvalidOutput {
+                                        message: "Nym repeated window differs from its twin".into(),
+                                    });
+                                }
+                                reuse::verified_twin();
+                            }
+                            twin
+                        }
+                        None => {
+                            let rows = Arc::new(rows);
+                            reuse::insert(key, Arc::clone(&rows));
+                            rows
+                        }
+                    }
                 }
             };
             merger.add_window(window, &probs);

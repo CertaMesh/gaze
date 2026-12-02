@@ -65,6 +65,34 @@ Every piece matched the one-worker, one-thread session bit for bit at 2 and 4 wi
 workers. The run used `nice -n 10` while desktop load was present; load changes thread
 scheduling, not the scores.
 
+## Repeated-window reuse check
+
+With workers, every window of a text is looked up in the request's reuse cache before
+any window runs, so a window repeated within one text misses twice. The merge then
+reuses the first copy's rows for the repeat, as the serial lookup did, and inserts the
+window once. The worker proof above runs each text once without such repeats, so it does
+not reach this path. `verify_nym_reuse` does: in verification mode the merge compares
+every reused twin bit for bit against the repeat's own fresh inference, which runs
+anyway, and fails on any difference. `--require-twins` fails the run unless at least
+one twin was compared.
+
+```sh
+cargo build --release -p gaze-recognizers --features safety-net-nym,test-support \
+  --example verify_nym_reuse
+python3 - <<'EOF' > target/nym-window-workers/twins.jsonl
+import json
+for text in ["Hallo " * 3000, "Dr. Schmidt wohnt in Berlin. " * 1500,
+             "Order 4711 shipped today. " * 2000]:
+    print(json.dumps({"text": text}))
+EOF
+env -u GAZE_NYM_INTRA_THREADS -u GAZE_NYM_WINDOW_WORKERS \
+GAZE_NYM_MODEL_DIR="$HOME/.local/share/gaze/models/nym-small-int8" \
+  target/release/examples/verify_nym_reuse --require-twins < target/nym-window-workers/twins.jsonl
+```
+
+The inputs repeat one short synthetic sentence, so the token sequence is periodic and
+windows far apart share a key.
+
 ## Limits
 
 The proof covers the CPU execution provider and the machines it ran on. A new ONNX
