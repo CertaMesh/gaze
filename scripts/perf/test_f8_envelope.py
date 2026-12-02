@@ -19,8 +19,10 @@ def receipt(turn, quiet=True, concurrency=1, **overrides):
         "budgets_sha256": f8.sha256_file(f8.BUDGETS),
         "policy_source": "gaze setup --non-interactive",
         "host": {"os": "Darwin", "machine": "arm64", "cpu_count": 18, "probes": probes},
-        "workload": {"concurrent_sessions": concurrency, "daemon_args": []},
-        "samples_ms": {"turn": turn, "reclean": [100.0] * 20, "restore": [5.0] * 20, "cold_start": [900.0] * 5},
+        "workload": {"seed": 20261126, "samples": len(turn), "turns_per_sample": 1,
+                     "concurrent_sessions": concurrency, "daemon_args": []},
+        "samples_ms": {"turn": turn, "reclean": [100.0] * len(turn), "restore": [5.0] * len(turn),
+                       "cold_start": [900.0] * 5},
         "rss_bytes": {"steady": 800_000_000, "peak": 1_000_000_000},
     }
     base.update(overrides)
@@ -51,7 +53,8 @@ def test_load_in_the_middle_of_a_run_fails_even_if_the_stored_flag_says_quiet():
 
 def test_receipt_must_match_the_decided_configuration():
     cases = {
-        "daemon flags": {"workload": {"concurrent_sessions": 1, "daemon_args": ["--safety-net", "none"]}},
+        "daemon flags": {"workload": {"seed": 20261126, "samples": 100, "turns_per_sample": 1,
+                                      "concurrent_sessions": 1, "daemon_args": ["--safety-net", "none"]}},
         "budgets file": {"budgets_sha256": "0" * 64},
         "gaze setup": {"policy_source": "custom"},
         "platform": {"host": {"os": "Linux", "machine": "x86_64", "cpu_count": 4, "probes": [QUIET, QUIET]}},
@@ -171,7 +174,6 @@ def test_every_amendment_matches_the_live_budget():
 def side(commit, reclean, turn=None, **overrides):
     fields = {"commit": commit, "binary_sha256": commit * 8, "output_sha256": "d" * 64, **overrides}
     r = receipt(turn or [100.0] * 100, **fields)
-    r["workload"].update({"seed": 20261126, "samples": 100, "turns_per_sample": 1})
     r["samples_ms"]["reclean"] = reclean
     return r
 
@@ -181,7 +183,7 @@ def paired(base_reclean, cand_reclean, **cand_overrides):
 
 
 def test_reclean_is_report_only_for_one_laptop_receipt_but_keeps_its_target():
-    r = side("c", [3_000.0] * 20)
+    r = side("c", [3_000.0] * 100)
     assert f8.check(r, BUDGETS) == []
     assert f8.evaluate(r, BUDGETS)["reports"] == [
         "reclean_p95_ms: 3000.0 misses target 2000 (report-only; paired guard in gate)"]
@@ -189,7 +191,7 @@ def test_reclean_is_report_only_for_one_laptop_receipt_but_keeps_its_target():
 
 
 def test_gate_passes_a_candidate_that_improves_on_a_base_over_target_and_reports_the_miss():
-    result = paired([3_000.0] * 20, [2_500.0] * 20)
+    result = paired([3_000.0] * 100, [2_500.0] * 100)
     assert result["pass"], result["failures"]
     (guard,) = result["guards"]
     assert (guard["target"], guard["base"], guard["candidate"], guard["delta"]) == (2000, 3000.0, 2500.0, -500.0)
@@ -198,54 +200,61 @@ def test_gate_passes_a_candidate_that_improves_on_a_base_over_target_and_reports
 
 
 def test_gate_accepts_equal_reclean_without_tolerance_either_way():
-    assert paired([2_500.0] * 20, [2_500.0] * 20)["pass"]
+    assert paired([2_500.0] * 100, [2_500.0] * 100)["pass"]
     # 0.1 ms worse, unrounded, is worse.
-    assert not paired([2_500.0] * 20, [2_500.1] * 20)["pass"]
+    assert not paired([2_500.0] * 100, [2_500.1] * 100)["pass"]
 
 
 def test_gate_fails_a_reclean_regression_above_and_below_the_target():
     for base, cand in ((2_500.0, 2_600.0), (1_000.0, 1_500.0)):
-        result = paired([base] * 20, [cand] * 20)
+        result = paired([base] * 100, [cand] * 100)
         assert any("worse than base" in f for f in result["failures"]), (base, cand)
 
 
 def test_a_base_miss_of_a_hard_budget_never_excuses_the_candidate():
     slow = [100.0] * 98 + [1_200.0] * 2
-    base = side("b", [3_000.0] * 20, turn=slow)
-    cand = side("c", [2_900.0] * 20, turn=slow)
+    base = side("b", [3_000.0] * 100, turn=slow)
+    cand = side("c", [2_900.0] * 100, turn=slow)
     result = f8.gate(base, cand, BUDGETS)
     assert result["failures"] == ["candidate: turn_p99_ms: 1200.0 exceeds budget 1000"]
     # A base-only hard miss is reported and does not fail a clean candidate.
-    result = f8.gate(base, side("c", [2_900.0] * 20), BUDGETS)
+    result = f8.gate(base, side("c", [2_900.0] * 100), BUDGETS)
     assert result["pass"] and result["base_misses"] == ["turn_p99_ms: 1200.0 exceeds budget 1000"]
 
 
 def test_steady_rss_still_gates_the_candidate():
-    result = paired([3_000.0] * 20, [2_900.0] * 20, rss_bytes={"steady": 1_350_000_001, "peak": 1_400_000_000})
+    result = paired([3_000.0] * 100, [2_900.0] * 100, rss_bytes={"steady": 1_350_000_001, "peak": 1_400_000_000})
     assert result["failures"] == ["candidate: steady_rss_bytes: 1350000001.0 exceeds budget 1350000000"]
 
 
 def test_gate_fails_closed_on_missing_malformed_or_noisy_evidence():
-    assert not paired([3_000.0] * 20, [2_900.0] * 19)["pass"]          # too few to name a p95
-    assert not paired([3_000.0] * 20, ["fast"] * 20)["pass"]           # malformed samples
-    assert not paired([3_000.0] * 20, [float("nan")] * 20)["pass"]     # not a number
-    noisy = f8.gate(side("b", [3_000.0] * 20, quiet=False), side("c", [2_900.0] * 20), BUDGETS)
+    assert not paired([3_000.0] * 100, [2_900.0] * 99)["pass"]          # one re-clean value short
+    assert not paired([3_000.0] * 100, ["fast"] * 100)["pass"]           # malformed samples
+    assert not paired([3_000.0] * 100, [float("nan")] * 100)["pass"]     # not a number
+    for field in ("samples", "turns_per_sample", "seed"):
+        unsized = side("c", [2_900.0] * 100)
+        del unsized["workload"][field]
+        assert any("workload" in f for f in f8.gate(side("b", [3_000.0] * 100), unsized, BUDGETS)["failures"])
+    cold = side("c", [2_900.0] * 100)
+    cold["samples_ms"]["cold_start"][0] = -1.0
+    assert not f8.gate(side("b", [3_000.0] * 100), cold, BUDGETS)["pass"]
+    noisy = f8.gate(side("b", [3_000.0] * 100, quiet=False), side("c", [2_900.0] * 100), BUDGETS)
     assert any(f.startswith("base invalid: host was not quiet") for f in noisy["failures"])
 
 
 def test_one_receipt_is_not_a_pair():
-    r = side("c", [2_900.0] * 20)
+    r = side("c", [2_900.0] * 100)
     assert any("one receipt is not a pair" in f for f in f8.gate(r, r, BUDGETS)["failures"])
-    unsourced = side("b", [3_000.0] * 20)
+    unsourced = side("b", [3_000.0] * 100)
     del unsourced["commit"]
     assert any("commit missing" in f for f in f8.gate(unsourced, r, BUDGETS)["failures"])
 
 
 def test_gate_requires_identical_output_and_workload():
-    assert "outputs differ" in paired([3_000.0] * 20, [2_900.0] * 20, output_sha256="e" * 64)["failures"]
-    cand = side("c", [2_900.0] * 20)
+    assert "outputs differ" in paired([3_000.0] * 100, [2_900.0] * 100, output_sha256="e" * 64)["failures"]
+    cand = side("c", [2_900.0] * 100)
     cand["workload"]["seed"] = 1
-    assert "receipts used different workloads" in f8.gate(side("b", [3_000.0] * 20), cand, BUDGETS)["failures"]
+    assert "receipts used different workloads" in f8.gate(side("b", [3_000.0] * 100), cand, BUDGETS)["failures"]
 
 
 def test_server_reclean_keeps_its_absolute_budget():
@@ -253,5 +262,28 @@ def test_server_reclean_keeps_its_absolute_budget():
     assert "report_only" not in server and server["release_gate"] is False
     r = receipt([100.0] * 100, concurrency=4, envelope="server",
                 host={"os": "Linux", "machine": "x86_64", "cpu_count": 4, "probes": [QUIET, QUIET]})
-    r["samples_ms"]["reclean"] = [3_500.0] * 20
+    r["samples_ms"]["reclean"] = [3_500.0] * 100
     assert f8.check(r, BUDGETS) == ["reclean_p95_ms: 3500.0 exceeds budget 3000"]
+
+
+def test_a_truncated_tail_cannot_hide_a_reclean_regression():
+    # The slow tail fails the guard; dropping it to fake a faster p95 must fail too.
+    base = [3_000.0] * 100
+    assert not paired(base, [2_900.0] * 94 + [10_000.0] * 6)["pass"]
+    truncated = paired(base, [2_900.0] * 94)
+    assert any("94 values, the workload produces 100" in f for f in truncated["failures"])
+
+
+def test_a_malformed_observation_outside_the_percentile_still_fails():
+    # The NaN would sort past the p95 rank; it must be rejected, not ignored.
+    for bad in (float("nan"), float("inf"), -1.0, "2900", None, True):
+        result = paired([3_000.0] * 100, [2_900.0] * 99 + [bad])
+        assert any("finite nonnegative" in f for f in result["failures"]), bad
+    turns = [100.0] * 99 + [float("nan")]
+    assert any("samples_ms.turn" in f for f in f8.check(receipt(turns), BUDGETS))
+
+
+def test_a_receipt_without_a_workload_is_invalid_not_a_crash():
+    r = receipt([100.0] * 100)
+    del r["workload"]
+    assert f8.check(r, BUDGETS) == ["workload or samples_ms missing (not a pass)"]

@@ -605,6 +605,10 @@ def evaluate(receipt: dict, budgets: dict) -> dict[str, list[str]]:
     envelope = budgets["envelopes"].get(receipt.get("envelope"))
     if envelope is None:
         return {"invalid": [f"unknown envelope {receipt.get('envelope')!r}"], "misses": [], "reports": []}
+    shape = sample_shape_problems(receipt)
+    if shape:
+        # A percentile over a truncated or malformed sample list can hide a regression: stop here.
+        return {"invalid": shape, "misses": [], "reports": []}
     probes = receipt.get("host", {}).get("probes") or []
     if len(probes) < 2 or not all(own_load(p.get("load", [99])[0], p.get("own_cores", 0.0)) < QUIET_LOAD_1M
                                   and not p.get("foreign") for p in probes):
@@ -627,10 +631,7 @@ def evaluate(receipt: dict, budgets: dict) -> dict[str, list[str]]:
         invalid.append("concurrent session count differs from the envelope workload")
     if len(receipt["samples_ms"]["cold_start"]) < COLD_RUNS_MIN:
         invalid.append(f"cold_start: fewer than {COLD_RUNS_MIN} runs (not a pass)")
-    try:
-        observed = metrics(receipt)
-    except (KeyError, TypeError, ValueError) as err:
-        return {"invalid": invalid + [f"malformed samples: {err!r} (not a pass)"], "misses": [], "reports": []}
+    observed = metrics(receipt)
     report_only = envelope.get("report_only", {})
     for name, limit in envelope["budgets"].items():
         value = observed.get(name)
@@ -643,6 +644,40 @@ def evaluate(receipt: dict, budgets: dict) -> dict[str, list[str]]:
             else:
                 misses.append(f"{name}: {value:.1f} exceeds budget {limit}")
     return {"invalid": invalid, "misses": misses, "reports": reports}
+
+
+def positive_int(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def sample_shape_problems(receipt: dict) -> list[str]:
+    """The sample lists must be exactly what `measure` produces for the declared workload:
+    samples x turns turn values, one re-clean and one restore value per sample, and every
+    observation (cold starts included) a finite, nonnegative number."""
+    workload = receipt.get("workload")
+    samples_ms = receipt.get("samples_ms")
+    if not isinstance(workload, dict) or not isinstance(samples_ms, dict):
+        return ["workload or samples_ms missing (not a pass)"]
+    problems = [f"workload.{key} must be a positive integer (not a pass)"
+                for key in ("samples", "turns_per_sample", "concurrent_sessions") if not positive_int(workload.get(key))]
+    if not isinstance(workload.get("seed"), int) or isinstance(workload.get("seed"), bool):
+        problems.append("workload.seed must be an integer (not a pass)")
+    if problems:
+        return problems
+    samples, turns = workload["samples"], workload["turns_per_sample"]
+    if samples % workload["concurrent_sessions"]:
+        problems.append("workload.samples is not a multiple of concurrent_sessions (not a pass)")
+    expected = {"turn": samples * turns, "reclean": samples, "restore": samples, "cold_start": None}
+    for name, count in expected.items():
+        values = samples_ms.get(name)
+        if not isinstance(values, list):
+            problems.append(f"samples_ms.{name} missing (not a pass)")
+            continue
+        if count is not None and len(values) != count:
+            problems.append(f"samples_ms.{name}: {len(values)} values, the workload produces {count} (not a pass)")
+        if not all(finite(v) and v >= 0 for v in values):
+            problems.append(f"samples_ms.{name}: every value must be a finite nonnegative number (not a pass)")
+    return problems
 
 
 def finite(value) -> bool:
@@ -678,7 +713,10 @@ def gate(base: dict, cand: dict, budgets: dict) -> dict:
         elif base[field] == cand[field]:
             failures.append(f"base and candidate share {field}; one receipt is not a pair")
     keys = ("seed", "samples", "turns_per_sample", "concurrent_sessions")
-    if [base.get("workload", {}).get(k) for k in keys] != [cand.get("workload", {}).get(k) for k in keys]:
+    sides = [r.get("workload") if isinstance(r.get("workload"), dict) else {} for r in (base, cand)]
+    if any(k not in w for w in sides for k in keys):
+        failures.append("workload fields missing on a side; the workloads cannot be matched")
+    elif [sides[0][k] for k in keys] != [sides[1][k] for k in keys]:
         failures.append("receipts used different workloads")
     if not base.get("output_sha256") or base.get("output_sha256") != cand.get("output_sha256"):
         failures.append("outputs differ")
@@ -687,10 +725,8 @@ def gate(base: dict, cand: dict, budgets: dict) -> dict:
         if rule.get("guard") != "candidate_not_worse_than_base":
             failures.append(f"{name}: unknown report-only guard {rule.get('guard')!r}")
             continue
-        try:
-            bv, cv = metrics(base).get(name), metrics(cand).get(name)
-        except (KeyError, TypeError, ValueError):
-            bv = cv = None
+        # Only a well-formed side has a value; a malformed one fails below as missing.
+        bv, cv = (metrics(r).get(name) if not sample_shape_problems(r) else None for r in (base, cand))
         target = envelope["budgets"].get(name)
         guard = {"name": name, "target": target, "base": bv, "candidate": cv,
                  "delta": cv - bv if finite(bv) and finite(cv) else None,
