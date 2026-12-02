@@ -250,8 +250,7 @@ async fn post_accepted(proxy: &ProxyServer, path: &str, body: Value) {
     );
 }
 
-/// Asserts the proxy failed closed with `UnsurfacedPii`, and that the client-facing body
-/// discloses only the error name — never the field path and never the detected value.
+/// A string has no rewrite surface; a protected number has no text-only rendering.
 async fn post_rejected(proxy: &ProxyServer, upstream: &MockUpstream, path: &str, body: Value) {
     let response = post_json(proxy, path, body).await;
     assert_eq!(
@@ -260,7 +259,14 @@ async fn post_rejected(proxy: &ProxyServer, upstream: &MockUpstream, path: &str,
         "expected a fail-closed rejection"
     );
     let rendered = response.text().await.unwrap();
-    assert_eq!(rendered, json!({"error": "UnsurfacedPii"}).to_string());
+    let error: Value = serde_json::from_str(&rendered).unwrap();
+    if error["error"] == "Refused" {
+        assert_eq!(error["refusal"]["error"], "Untransformable");
+        assert_eq!(error["refusal"]["reason"], "json_number_no_text_only_path");
+        assert!(error["refusal"].get("field_path").is_none());
+    } else {
+        assert_eq!(error, json!({"error": "UnsurfacedPii"}));
+    }
     assert!(!rendered.contains(EMAIL), "client body leaked the fixture");
     assert!(
         !rendered.contains(ORDER_ID_DIGITS),

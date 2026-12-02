@@ -1476,6 +1476,30 @@ impl PipelineRequestPseudonymizer<'_, '_, '_, '_> {
             input,
             &field.map(|field| field.path.clone()).unwrap_or_default(),
         );
+        for (range, number) in &embedded {
+            if number.json_type == gaze_types::JsonScalarType::Number {
+                let result = admit_numeric_member(
+                    self.pipeline,
+                    self.transaction,
+                    self.locale_chain,
+                    self.dictionaries,
+                    &number.path,
+                    &input[range.clone()],
+                );
+                self.refused(result)?;
+            }
+        }
+        if let Some(number) = field.filter(|f| f.json_type == gaze_types::JsonScalarType::Number) {
+            let result = admit_numeric_member(
+                self.pipeline,
+                self.transaction,
+                self.locale_chain,
+                self.dictionaries,
+                &number.path,
+                input,
+            );
+            self.refused(result)?;
+        }
         let field = if embedded.is_empty() { field } else { None };
         let output =
             self.protect_preserving_tokens(input, prefix_cache_write_mode, field, &embedded)?;
@@ -3300,24 +3324,16 @@ const NON_CARRIER_NUMERIC_KEYS: &[&str] = &[
     "top_p",
 ];
 
-/// Path segments whose subtrees keep numeric-carrier status even when a leaf key name collides
-/// with [`NON_CARRIER_NUMERIC_KEYS`].
-///
-/// A tool's JSON Schema may legitimately declare a property named `seed`, `n`, or
-/// `temperature`; a numeric literal in that position is tool-declared DATA, not a sampling
-/// control, and must stay probed. Without this guard the non-carrier list would punch holes in
-/// exactly the schema positions the Anthropic `const` finding proved exploitable.
-const CARRIER_SUBTREE_KEYS: &[&str] = &[
-    "functionDeclarations",
-    "functions",
-    "input_schema",
-    "json_schema",
-    "parameters",
-    "properties",
-    "response_format",
-    "schema",
-    "tools",
-];
+/// A control's name is meaningful only in the provider envelope, not inside caller data.
+fn is_numeric_control(path: &gaze_types::FieldPath) -> bool {
+    match path.segments().as_slice() {
+        [key] | ["generationConfig" | "generation_config", key] => {
+            NON_CARRIER_NUMERIC_KEYS.contains(key)
+        }
+        ["thinking", "budget_tokens"] => true,
+        _ => false,
+    }
+}
 
 /// Redacts every surface an adapter claims and returns the field paths it covered.
 ///
@@ -3419,8 +3435,8 @@ fn residual_scan_request(
     let limit_bytes = scan.expansion_limit_bytes;
     let mut remaining_bytes = limit_bytes;
     // Charge every expanded leaf before any expansion, normalization or matching.
-    scan.visit_request(body, model_is_routing_control, &mut |_, text, control| {
-        if !control {
+    scan.visit_request(body, model_is_routing_control, &mut |_, text, kind| {
+        if !matches!(kind, ResidualKind::Model) {
             remaining_bytes = remaining_bytes
                 .checked_sub(scan.expanded_len(text)?)
                 .ok_or(ProxyError::ResidualExpansionLimitExceeded { limit_bytes })?;
@@ -3430,16 +3446,17 @@ fn residual_scan_request(
     scan.visit_request(
         body,
         model_is_routing_control,
-        &mut |path, text, control| {
-            if control {
-                residual_scan_model_control(
-                    scan.pipeline,
-                    scan.transaction,
-                    text,
-                    scan.locale_chain,
-                    scan.dictionaries,
-                )
-            } else {
+        &mut |path, text, kind| match kind {
+            ResidualKind::Model => residual_scan_model_control(
+                scan.pipeline,
+                scan.transaction,
+                text,
+                scan.locale_chain,
+                scan.dictionaries,
+            ),
+            ResidualKind::Text => scan.probe(path, text),
+            ResidualKind::Number(field) => {
+                scan.admit_labelled_number(field, text)?;
                 scan.probe(path, text)
             }
         },
@@ -3491,6 +3508,48 @@ fn rule_hit_is_covered(text: &str, covered: &[bool], span: std::ops::Range<usize
         bytes.iter().all(|byte| *byte)
             || (character.is_whitespace() && bytes.iter().all(|byte| !*byte))
     })
+}
+
+/// Probe the member as text as well as binding its parsed path. Text rules can require the
+/// member name beside the digits; the number itself cannot contain a reversible text token.
+fn admit_numeric_member(
+    pipeline: &Pipeline,
+    transaction: &SessionTransaction<'_>,
+    locales: &[LocaleTag],
+    dictionaries: &DictionaryBundle,
+    path: &gaze_types::FieldPath,
+    spelling: &str,
+) -> Result<(), BoundaryRefusal> {
+    let segments = path.segments();
+    let name = segments
+        .iter()
+        .rev()
+        .find(|key| !key.bytes().all(|b| b.is_ascii_digit()));
+    let member = name.map(|key| format!("{}:{spelling}", Value::from(*key)));
+    for text in std::iter::once(spelling).chain(member.as_deref()) {
+        if !pipeline
+            .control_would_mutate(transaction, text, locales, dictionaries)
+            .map_err(|error| match error {
+                gaze::Error::Protection(error) => BoundaryRefusal::from(error),
+                _ => BoundaryRefusal::from(gaze::ProtectionError::Primary),
+            })?
+        {
+            continue;
+        }
+        return Err(gaze::ProtectionError::Untransformable {
+            reason: gaze_types::UntransformableReason::JsonNumberNoTextOnlyPath,
+            field_path: path.clone(),
+            others: Vec::new(),
+        }
+        .into());
+    }
+    Ok(())
+}
+
+enum ResidualKind<'a> {
+    Model,
+    Text,
+    Number(&'a gaze_types::FieldPath),
 }
 
 /// Walk state for the outbound request residual re-scan.
@@ -3577,6 +3636,15 @@ impl RequestResidualScan<'_, '_> {
         field: &gaze_types::FieldPath,
         spelling: &str,
     ) -> Result<(), ProxyError> {
+        admit_numeric_member(
+            self.pipeline,
+            self.transaction,
+            self.locale_chain,
+            self.dictionaries,
+            field,
+            spelling,
+        )
+        .map_err(|refusal| ProxyError::Refused { refusal })?;
         let provenance = gaze_types::FieldProvenance::new(
             field.clone(),
             gaze_types::JsonScalarType::Number,
@@ -3591,12 +3659,16 @@ impl RequestResidualScan<'_, '_> {
             gaze::ProtectionContext::strict(self.locale_chain, self.dictionaries)
                 .with_field(&provenance),
         ) {
-            Err(refusal)
-                if matches!(refusal.error, gaze::ProtectionError::Untransformable { .. }) =>
-            {
-                Err(ProxyError::Refused { refusal })
-            }
-            _ => Ok(()),
+            Err(refusal) => Err(ProxyError::Refused { refusal }),
+            Ok(protected) if protected != spelling => Err(ProxyError::Refused {
+                refusal: gaze::ProtectionError::Untransformable {
+                    reason: gaze_types::UntransformableReason::JsonNumberNoTextOnlyPath,
+                    field_path: field.clone(),
+                    others: Vec::new(),
+                }
+                .into(),
+            }),
+            Ok(_) => Ok(()),
         }
     }
 
@@ -3633,28 +3705,30 @@ impl RequestResidualScan<'_, '_> {
         &self,
         body: &Value,
         model_is_routing_control: bool,
-        visit: &mut dyn FnMut(&crate::adapter::CoveragePath, &str, bool) -> Result<(), ProxyError>,
+        visit: &mut impl FnMut(
+            &crate::adapter::CoveragePath,
+            &str,
+            ResidualKind<'_>,
+        ) -> Result<(), ProxyError>,
     ) -> Result<(), ProxyError> {
         let Value::Object(root) = body else {
             return self.walk(
                 &crate::adapter::CoveragePath::default(),
                 &gaze_types::FieldPath::default(),
-                "",
                 body,
-                false,
                 true,
                 visit,
             );
         };
         for (key, value) in root {
             match (model_is_routing_control, key.as_str(), value) {
-                (true, "model", Value::String(text)) => visit(&key.as_str().into(), text, true)?,
+                (true, "model", Value::String(text)) => {
+                    visit(&key.as_str().into(), text, ResidualKind::Model)?
+                }
                 _ => self.walk(
                     &key.as_str().into(),
                     &gaze_types::FieldPath::default().child(key.clone()),
-                    key,
                     value,
-                    CARRIER_SUBTREE_KEYS.contains(&key.as_str()),
                     !key.is_empty() && !key.contains('.') && !key.contains('['),
                     visit,
                 )?,
@@ -3669,28 +3743,28 @@ impl RequestResidualScan<'_, '_> {
     /// field paths. An empty JSON key or one containing `.` or `[` can make distinct nodes
     /// render the same path string. Such subtrees stop trusting path equality and are probed
     /// unconditionally. Extra probing is safe: a surfaced position is already clean.
-    #[allow(clippy::too_many_arguments)]
     fn walk(
         &self,
         path: &crate::adapter::CoveragePath,
         field: &gaze_types::FieldPath,
-        leaf_key: &str,
         value: &Value,
-        in_carrier_subtree: bool,
         unambiguous: bool,
-        visit: &mut dyn FnMut(&crate::adapter::CoveragePath, &str, bool) -> Result<(), ProxyError>,
+        visit: &mut impl FnMut(
+            &crate::adapter::CoveragePath,
+            &str,
+            ResidualKind<'_>,
+        ) -> Result<(), ProxyError>,
     ) -> Result<(), ProxyError> {
         match value {
             Value::String(text) => {
                 if !(unambiguous && self.surfaced.contains(path)) {
-                    visit(path, text, false)?;
+                    visit(path, text, ResidualKind::Text)?;
                 }
             }
             Value::Number(number) => {
-                if in_carrier_subtree || !NON_CARRIER_NUMERIC_KEYS.contains(&leaf_key) {
+                if !is_numeric_control(field) {
                     let spelling = number.to_string();
-                    self.admit_labelled_number(field, &spelling)?;
-                    visit(path, &spelling, false)?;
+                    visit(path, &spelling, ResidualKind::Number(field))?;
                 }
             }
             Value::Array(items) => {
@@ -3698,9 +3772,7 @@ impl RequestResidualScan<'_, '_> {
                     self.walk(
                         &path.index(index),
                         &field.child(index.to_string()),
-                        leaf_key,
                         item,
-                        in_carrier_subtree,
                         unambiguous,
                         visit,
                     )?;
@@ -3712,9 +3784,7 @@ impl RequestResidualScan<'_, '_> {
                     self.walk(
                         &child_path,
                         &field.child(key.clone()),
-                        key,
                         child,
-                        in_carrier_subtree || CARRIER_SUBTREE_KEYS.contains(&key.as_str()),
                         unambiguous && !key.is_empty() && !key.contains('.') && !key.contains('['),
                         visit,
                     )?;
