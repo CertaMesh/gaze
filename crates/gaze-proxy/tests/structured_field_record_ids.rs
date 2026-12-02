@@ -344,3 +344,75 @@ async fn gemini_routes_with_the_calibration_rule() {
 async fn openai_routes_with_the_calibration_rule() {
     captures(Provider::OpenAi, false).await;
 }
+
+#[tokio::test]
+async fn numeric_admission_matches_the_configured_policy_across_providers() {
+    use gaze::{Action, DefaultRule, PiiClass, Pipeline};
+    use gaze_recognizers::RegexDetector;
+
+    for provider in [Provider::Gemini, Provider::Anthropic, Provider::OpenAi] {
+        let (upstream, forwarded, upstream_task) =
+            support::spawn_json_upstream(move |_| provider.response()).await;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let bind = listener.local_addr().unwrap();
+        let proxy_task = support::spawn_proxy(
+            ProxyConfig::new(bind, vec![provider.adapter(upstream)]),
+            || {
+                Arc::new(
+                    Pipeline::builder()
+                        .detector(
+                            RegexDetector::new(r#"meter"\s*:\s*8\b"#, PiiClass::Name).unwrap(),
+                        )
+                        .rule(DefaultRule::new(Action::Tokenize))
+                        .build()
+                        .unwrap(),
+                )
+            },
+            listener,
+            support::Readiness::Poll {
+                interval: Duration::from_millis(10),
+            },
+        )
+        .await;
+        let client = Client::new();
+        for carrier in [
+            "call",
+            "result-string",
+            "prose",
+            if matches!(provider, Provider::Gemini) {
+                "result-structured"
+            } else {
+                "result-blocks"
+            },
+        ] {
+            let control = provider.request(json!({"count":8,"meter":9}), carrier);
+            let response = provider
+                .post(&client, bind)
+                .json(&control)
+                .send()
+                .await
+                .unwrap();
+            assert!(response.status().is_success(), "{provider:?}/{carrier}");
+            assert_eq!(forwarded.lock().await.pop(), Some(control));
+
+            let request = provider.request(json!({"meter":8}), carrier);
+            let response = provider
+                .post(&client, bind)
+                .json(&request)
+                .send()
+                .await
+                .unwrap();
+            assert!(!response.status().is_success(), "{provider:?}/{carrier}");
+            let body: Value = response.json().await.unwrap();
+            let refusal = body
+                .get("refusal")
+                .or_else(|| body.pointer("/error/refusal"))
+                .unwrap();
+            assert_eq!(refusal["error"], "Untransformable");
+            assert_eq!(refusal["reason"], "json_number_no_text_only_path");
+            assert!(forwarded.lock().await.is_empty(), "{provider:?}/{carrier}");
+        }
+        proxy_task.abort();
+        upstream_task.abort();
+    }
+}
