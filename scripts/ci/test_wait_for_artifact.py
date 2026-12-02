@@ -21,7 +21,7 @@ GOOD = {"id": 7, "name": "gaze-x86_64-linux-gnu", "expired": False, "digest": DI
 class Server:
     """Answers each GET with the next (status, body) in `replies`; the last repeats."""
 
-    def __init__(self, replies):
+    def __init__(self, replies, trickle=0.0):
         self.replies, self.calls = list(replies), 0
         server = self
 
@@ -33,12 +33,24 @@ class Server:
                 self.send_response(status)
                 self.send_header("Content-Length", str(len(raw)))
                 self.end_headers()
-                self.wfile.write(raw)
+                if not trickle:
+                    self.wfile.write(raw)
+                    return
+                # A valid body sent slowly: every read succeeds within the socket timeout.
+                for byte in raw:
+                    try:
+                        self.wfile.write(bytes([byte]))
+                        self.wfile.flush()
+                    except OSError:
+                        return
+                    time.sleep(trickle)
 
             def log_message(self, *_):
                 pass
 
         self.http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        # A trickling handler may outlive the client; do not join it on close.
+        self.http.daemon_threads, self.http.block_on_close = True, False
         self.url = f"http://127.0.0.1:{self.http.server_address[1]}"
         threading.Thread(target=self.http.serve_forever, daemon=True).start()
 
@@ -48,13 +60,15 @@ class Server:
 
 
 class Wait(unittest.TestCase):
-    def run_wait(self, replies, timeout=5.0, artifact_id="7"):
-        server = Server(replies)
+    def run_wait(self, replies, timeout=5.0, artifact_id="7", trickle=0.0):
+        server = Server(replies, trickle)
         waiter.POLL_SECONDS = 0.05
+        started = time.monotonic()
         try:
             code = waiter.main(["--api-url", server.url, "--repository", "o/r", "--run-id", "42",
                                 "--artifact-id", artifact_id, "--name", GOOD["name"],
                                 "--digest", "ab" * 32, "--timeout", str(timeout)])
+            self.elapsed = time.monotonic() - started
         finally:
             server.close()
         return code, server.calls
@@ -62,6 +76,27 @@ class Wait(unittest.TestCase):
     def test_absent_then_present_succeeds(self):
         code, calls = self.run_wait([(404, {}), (404, {}), (200, GOOD)])
         self.assertEqual((code, calls), (0, 3))
+
+    def test_slow_valid_response_fails_at_the_bound(self):
+        code, _ = self.run_wait([(200, GOOD)], timeout=0.5, trickle=0.05)
+        self.assertEqual(code, 1)
+        self.assertLess(self.elapsed, 1.0)
+
+    def test_valid_response_after_the_deadline_is_rejected(self):
+        ticks = iter([0.0, 0.0, 61.0])
+        original = waiter.fetch
+        waiter.fetch = lambda url, timeout: dict(GOOD)
+        try:
+            with self.assertRaisesRegex(waiter.Fatal, "within 60"):
+                waiter.wait(url="u", artifact_id=7, run_id=42, name=GOOD["name"],
+                            digest=DIGEST, timeout=60, clock=lambda: next(ticks),
+                            sleep=lambda _: None)
+            ticks = iter([0.0, 0.0, 59.0])
+            self.assertEqual(waiter.wait(url="u", artifact_id=7, run_id=42, name=GOOD["name"],
+                                         digest=DIGEST, timeout=60, clock=lambda: next(ticks),
+                                         sleep=lambda _: None), 1)
+        finally:
+            waiter.fetch = original
 
     def test_permanently_absent_times_out_within_bound(self):
         started = time.monotonic()

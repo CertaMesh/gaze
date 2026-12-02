@@ -10,7 +10,9 @@ and a later download failure stays fatal.
 
 Exit 0 when the artifact is visible and matches. Exit 1 on a timeout, a
 mismatched run, name or digest, an expired artifact, or any response other
-than 200 or 404 (including 401, 403 and 429), or malformed data.
+than 200 or 404 (including 401, 403 and 429), or malformed data. One
+wall-clock bound (a SIGALRM timer, so Linux and macOS only) covers every
+request and read, and a response that arrives after it is rejected.
 
 Usage: python3 -I wait_for_artifact.py --api-url URL --repository OWNER/NAME
          --run-id N --artifact-id N --name NAME --digest sha256:HEX [--timeout 60]
@@ -20,7 +22,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
+import signal
 import sys
 import time
 import urllib.error
@@ -83,12 +87,33 @@ def wait(*, url: str, artifact_id: int, run_id: int, name: str, digest: str,
             raise Fatal(f"artifact not visible after {timeout:g} s ({attempts} requests)")
         attempts += 1
         data = fetch(url, min(REQUEST_SECONDS, remaining))
+        if clock() > deadline:
+            # A response that arrives after the bound is not accepted, even a valid one.
+            raise Fatal(f"artifact not visible within {timeout:g} s ({attempts} requests)")
         if data is not None:
             check(data, artifact_id=artifact_id, run_id=run_id, name=name, digest=digest)
             return attempts
         remaining = deadline - clock()
         if remaining > 0:
             sleep(min(POLL_SECONDS, remaining))
+
+
+def bounded(timeout: float, operation):
+    """Run `operation` under a real-time alarm, so no blocking read can outlast the
+    bound. A socket timeout limits each read, not a whole slowly-sent response."""
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise Fatal("timeout must be a positive number of seconds")
+
+    def expire(_signum, _frame):
+        raise Fatal(f"wall-clock bound of {timeout:g} s exceeded")
+
+    previous = signal.signal(signal.SIGALRM, expire)
+    signal.setitimer(signal.ITIMER_REAL, timeout)
+    try:
+        return operation()
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -112,8 +137,9 @@ def main(argv: list[str] | None = None) -> int:
             raise Fatal("digest must be a SHA-256")
         url = (f"{args.api_url.rstrip('/')}/repos/{args.repository}"
                f"/actions/artifacts/{args.artifact_id}")
-        attempts = wait(url=url, artifact_id=int(args.artifact_id), run_id=int(args.run_id),
-                        name=args.name, digest=digest, timeout=args.timeout)
+        attempts = bounded(args.timeout, lambda: wait(
+            url=url, artifact_id=int(args.artifact_id), run_id=int(args.run_id),
+            name=args.name, digest=digest, timeout=args.timeout))
     except Fatal as error:
         print(f"wait-for-artifact: {error}", file=sys.stderr)
         return 1
