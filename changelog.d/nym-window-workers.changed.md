@@ -2,7 +2,7 @@
   threads that share one ONNX Runtime session, instead of one window at a time.
   On the F8 laptop envelope this cuts a warm daemon turn's p50 by about 60 ms
   and p99 by about 290 ms, for about 80 MB more resident memory. Piece scores
-  and daemon output are bit-identical for any worker count; the proof is in
+  are bit-identical at 1, 2 and 4 workers; the proof is in
   `docs/reference/benchmarks/gates/nym-window-workers/`. Set the count with
   `NymConfig::with_window_workers`, or with `GAZE_NYM_WINDOW_WORKERS` for
   `NymConfig::from_env` in the library.

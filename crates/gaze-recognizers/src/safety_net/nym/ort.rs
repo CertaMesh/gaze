@@ -28,11 +28,11 @@ const DEFAULT_MAX_INPUT_BYTES: usize = 1024 * 1024;
 pub const DEFAULT_NYM_INTRA_THREADS: NonZeroUsize = NonZeroUsize::new(4).unwrap();
 /// Window workers: threads that score a request's uncached windows in parallel on
 /// the one shared ORT session. Each window's scores do not depend on which thread
-/// ran it, and windows merge in plan order, so output is identical for any count
-/// (see `docs/reference/benchmarks/gates/nym-window-workers/`). On the F8 laptop
-/// envelope two workers cut turn p50 by about 60 ms and p99 by about 290 ms for about
-/// 80 MB more resident memory. Lower it with [`NymConfig::with_window_workers`] to
-/// trade that latency back for memory.
+/// ran it, and windows merge in plan order, so output does not depend on the count;
+/// `docs/reference/benchmarks/gates/nym-window-workers/` proves it for 2 and 4
+/// workers. On the F8 laptop envelope two workers cut turn p50 by about 60 ms and
+/// p99 by about 290 ms for about 80 MB more resident memory. Lower it with
+/// [`NymConfig::with_window_workers`] to trade that latency back for memory.
 pub const DEFAULT_NYM_WINDOW_WORKERS: NonZeroUsize = NonZeroUsize::new(2).unwrap();
 
 /// Configuration for the Nym-small safety net.
@@ -295,7 +295,9 @@ impl NymOrtBackend {
             .collect::<Vec<_>>();
         let mut fresh = self.run_windows(&windows, ids, &misses);
         for ((window, (key, cached)), index) in windows.into_iter().zip(planned).zip(0..) {
-            let probs = match cached {
+            // A repeated window in the same text was looked up before its twin's insert;
+            // reuse the twin's rows, as the serial lookup did, so the cache counts it once.
+            let probs = match cached.or_else(|| reuse::get(&key)) {
                 Some(rows) => rows,
                 None => {
                     let rows = Arc::new(fresh[index].take().expect("every miss was run")?);
@@ -357,7 +359,6 @@ impl NymOrtBackend {
         gaze_types::perf_add!("nym_mutex_wait_ns", 0, misses.len());
         gaze_types::perf_add!("nym_ort_ns", wall, misses.len());
         gaze_types::perf_count!("nym_windows", misses.len());
-        let _ = wall;
         for (index, result) in results {
             out[index] = Some(result);
         }

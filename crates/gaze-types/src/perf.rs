@@ -57,7 +57,9 @@ macro_rules! perf_count {
 #[cfg(not(feature = "perf-timers"))]
 #[macro_export]
 macro_rules! perf_add {
-    ($key:expr, $ns:expr, $invocations:expr) => {};
+    ($key:expr, $ns:expr, $invocations:expr) => {
+        let _ = (&$ns, &$invocations);
+    };
 }
 #[cfg(feature = "perf-timers")]
 #[macro_export]

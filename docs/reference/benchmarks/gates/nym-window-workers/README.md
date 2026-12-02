@@ -13,16 +13,18 @@ output.
 
 `verify_nym_threads` loads one session with one intra-op thread and one window worker,
 and one session per count in `GAZE_NYM_VERIFY_WINDOW_WORKERS` (default `2,4`) with the
-default four intra-op threads. It scores every input text with each session, without
+configured intra-op threads (default four; the run command unsets
+`GAZE_NYM_INTRA_THREADS`). It scores every input text with each session, without
 inference reuse, so every window of a text runs through the worker pool. It then compares
 the tokenizer char offsets and, for every piece, the label, the begin flag and every bit
 of the score mass. Any difference exits with an error naming the document and worker
 count. The proof fails unless at least one input spans more than one window.
 
-The inputs are the F8 envelope workload: for generator seeds 20261126 to 20261225, every
-history block and the new message from `scripts/perf/f8_envelope.py` `conversation()`,
-plus each whole conversation joined into one text. That is 1,400 synthetic EN/DE texts;
-the 100 joined conversations are about 36 KiB each and span many windows.
+The inputs are the F8 envelope workload: for the 100 generator seeds 20261126 + 0 through
+20261126 + 99 (integers, not dates), every history block and the new message from
+`scripts/perf/f8_envelope.py` `conversation()`, plus each whole conversation joined into
+one text. That is 100 × 14 = 1,400 synthetic EN/DE texts; the 100 joined conversations
+are about 36 KiB each and span many windows.
 
 ## Run it
 
@@ -40,7 +42,7 @@ with open("target/nym-window-workers/inputs.jsonl", "w") as out:
         for text in history + new + ["\n\n".join(history + new)]:
             out.write(json.dumps({"text": text}, ensure_ascii=False) + "\n")
 EOF
-GAZE_NYM_VERIFY_THREADS= \
+env -u GAZE_NYM_INTRA_THREADS -u GAZE_NYM_WINDOW_WORKERS GAZE_NYM_VERIFY_THREADS= \
 GAZE_NYM_MODEL_DIR="$HOME/.local/share/gaze/models/nym-small-int8" \
   target/release/examples/verify_nym_threads < target/nym-window-workers/inputs.jsonl
 ```
@@ -50,7 +52,18 @@ GAZE_NYM_MODEL_DIR="$HOME/.local/share/gaze/models/nym-small-int8" \
 
 ## Result
 
-RESULT_PENDING
+2026-12-02, MacBook Pro M5 Max (arm64, macOS), ONNX Runtime from the pinned `ort`
+crate (2.0.0-rc.12), bundle `nym-small-int8`, example built from commit
+`0ec075e7711c582d5363d692854911bbc0e09ab7`, inputs sha256
+`3a20454b301a95abf5349e3dea9692ffada57bee845c9aaf21e8396bd88b8d42`:
+
+```json
+{"documents":1400,"multi_window_documents":1315,"pieces":1531500,"threads":[],"window_workers":[2,4]}
+```
+
+Every piece matched the one-worker, one-thread session bit for bit at 2 and 4 window
+workers. The run used `nice -n 10` while desktop load was present; load changes thread
+scheduling, not the scores.
 
 ## Limits
 

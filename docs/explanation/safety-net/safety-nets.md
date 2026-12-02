@@ -369,9 +369,9 @@ Piece scores are bit-identical across thread counts; the
 records the evidence.
 A request's uncached windows run on two worker threads by default, sharing the one
 session (`NymConfig::with_window_workers`, `GAZE_NYM_WINDOW_WORKERS` for `from_env`).
-Windows merge in plan order, so piece scores are bit-identical for any worker count; the
+Windows merge in plan order, so piece scores do not depend on the worker count; the
 [window-worker proof](../../reference/benchmarks/gates/nym-window-workers/README.md)
-records the evidence.
+records the evidence for 2 and 4 workers.
 The model weights are embedding-int8 with fp16 body weights and fp32 compute,
 so there is no int8-kernel speedup.
 
