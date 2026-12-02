@@ -1,6 +1,6 @@
 # Gaze NER testdata
 
-This directory holds **test fixtures** for the `NerDetector` load contract.
+This directory holds **test fixtures** for the NER load contract (`NerRecognizer::load_with_options`).
 No real model weights live here and none ever should. The canonical adopter
 contracts live in `crates/gaze-recognizers/assets/ner/`, and the runtime weights are fetched
 out-of-repo via `scripts/fetch/fetch-ner-model.sh`.
@@ -14,10 +14,10 @@ out-of-repo via `scripts/fetch/fetch-ner-model.sh`.
 - `labels.example.json` — schema-only label map for integration tests that
   verify `labels.json` parsing. The adopter-facing label contract lives at
   `crates/gaze-recognizers/assets/ner/labels.davlan-mbert.json`. `DATE` and `O` map to `"drop"` by
-  default (the sentinel that causes `NerDetector` to silently skip those
+  default (the sentinel that causes the NER recognizer to silently skip those
   spans).
 - Production `config.json` may include `"backend": "ort"` (or another
-  supported driver name in the future). `NerDetector::load` reads that
+  supported driver name in the future). Loading reads that
   field to choose the runtime backend while keeping the pipeline API
   unchanged.
 

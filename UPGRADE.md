@@ -67,6 +67,29 @@ names stay `custom:phone`, serde stays `{"Custom":"phone"}`, and stored
 manifests restore as before. Safety-net `raw_label` audit values and the
 rulepack and class-map error messages keep the old `Custom("phone")` spelling.
 
+### Action required: add a wildcard arm to five growing enums
+
+These public enums are now `#[non_exhaustive]`, so a 1.x minor release can
+add a variant. A `match` on them outside their defining crate needs a wildcard
+arm. Make that arm fail closed:
+
+- `gaze_types::SafetyNetRefusalReason`: an unknown reason is still a refusal.
+  Record `as_str()` and keep the span refused; never treat it as allowed.
+- `gaze_types::nym::NymLabel`: an unknown label is still a detection. Protect
+  the span (tokenize or refuse); never drop it. `NymLabel::ALL` and
+  `NymLabel::parse` are unchanged.
+- `gaze::SafetyNetPolicyBackend`: an unknown backend is still a configured
+  safety net. Refuse to run without it; never treat it as `None`.
+- `gaze::RegistryBuildError`: an unknown variant is still a build failure.
+- `gaze::ManifestSweepError`: an unknown variant means the sweep refused, so
+  fail the request.
+
+Constructing and comparing these values is unchanged, as are serde, wire and
+audit spellings. Detection output does not change. `RecordMatchKind`,
+`EvidenceKind`, `JsonKind`, `FieldPiece`, `PrefixCacheWriteMode` and the
+versioned `*V1` wire enums stay exhaustive; see the
+[API stability policy](docs/reference/api-stability.md#growing-enums).
+
 ### Action required: expect refusals where the safety net used to redact
 
 The default safety-net fallback changed from `redact` to `refuse`. Output is
@@ -137,6 +160,25 @@ keep the last published `gaze-model-setup` 0.17 release pinned. The bundle
 pins and verification (`gaze_recognizers::verify_davlan_ner_bundle`,
 `gaze_recognizers::verify_gliner_dob_bundle` and
 `gaze_recognizers::safety_net::nym::verify_nym_bundle`) are unchanged.
+
+### Action required: detect NER through `NerRecognizer`
+
+`gaze_recognizers::NerDetector` no longer implements `gaze_types::Detector`.
+Its `detect` panicked on a backend failure, and both `detect` and `try_detect`
+ignored the configured score threshold and returned spans without a score or
+recognizer version. `NerDetector::load`, `load_with_options`, `locale`,
+`backend_kind` and `recognizer_version_id` are no longer public, and the
+detector holds no threshold or locale. Each NER candidate still carries the
+recognizer version id.
+
+Load NER with `NerRecognizer::load_with_options` (or
+`NerRecognizer::load_pinned_davlan` for the pinned Davlan bundle) and register
+it with `Pipeline::builder().recognizer(..)`. It applies `NerOptions::threshold`,
+records the score and recognizer version on each candidate, and returns a
+backend failure as `DetectError::Backend` instead of panicking. Policy
+`[ner].locale` is still accepted and logged; NER detection never depended on
+it. `NerDetector::verify_artifacts`, `merge_bio_spans` and
+`merge_bio_span_results` are unchanged.
 
 ### Action required: expect strict restore to refuse malformed token spellings
 

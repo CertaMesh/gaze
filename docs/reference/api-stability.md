@@ -47,6 +47,33 @@ wildcard arm. An exhaustive public enum gains a variant only in a major
 release. Versioned wire enums (`*V1`) stay closed: a new variant ships in a
 new version type.
 
+`#[non_exhaustive]` changes Rust matching only. Serde still rejects unknown
+wire values. A wildcard arm must fail closed: an unknown variant never
+releases a span or skips protection.
+
+These enums may grow in 1.x, with the fail-closed meaning of an unknown
+variant:
+
+| Enum | An unknown variant means |
+| --- | --- |
+| `gaze_types::SafetyNetRefusalReason` | still a refusal; keep the span refused |
+| `gaze_types::nym::NymLabel` | still a detection; protect the span |
+| `gaze::SafetyNetPolicyBackend` | a configured safety net; never `None` |
+| `gaze::RegistryBuildError` | the registry was not built |
+| `gaze::ManifestSweepError` | the sweep refused; fail the request |
+
+These stay exhaustive for 1.x because a new variant would change what the
+type means:
+
+- `gaze_types::RecordMatchKind` is adopter-selected policy input, and no
+  wildcard has a safe meaning. A new kind first needs a compatibility
+  relation, and an unknown kind rejects the policy.
+- `gaze_types::EvidenceKind` decides whether a value may propagate in the
+  repeat-value sweep; only `Rule` propagates.
+- `gaze_types::JsonKind` follows the JSON grammar.
+- `gaze::FieldPiece` and `gaze::PrefixCacheWriteMode` are two-way switches.
+- `gaze_types::inspection::*V1` wire enums are versioned.
+
 ## Deprecation
 
 A stable item is removed only in a major release, and only after at least one

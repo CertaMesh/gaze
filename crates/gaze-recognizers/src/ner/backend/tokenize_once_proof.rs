@@ -1,7 +1,6 @@
 //! Model-input and pipeline parity against the frozen per-chunk encoding path.
 
 use super::*;
-use gaze_types::Detector;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
@@ -39,7 +38,7 @@ fn tokenize_once_proof_actual_encode_counts() {
             .unwrap()
             .len();
         ENCODE_CALLS.with(|calls| calls.set(0));
-        detector.try_detect(&input).unwrap();
+        detector.detect_span_results(&input).unwrap();
         let encodes = ENCODE_CALLS.with(|calls| calls.get());
         println!(
             "{name}: bytes={} windows={chunks} encodes={encodes}",
