@@ -192,7 +192,7 @@ input without a response for that frame, as before.
 | `--session-cap <N>` | Maximum live sessions before LRU eviction. Default: `1000`. |
 | `--session-idle-timeout <secs>` | Evict sessions idle for this many seconds. Default: `3600`. |
 | `--idle-timeout <secs>` | Exit the process after stdin inactivity for this many seconds. Default: `1800`. |
-| Other flags | `gaze daemon` also accepts `gaze clean`'s audit (`--audit-db`), locale, NER, rulepack and safety-net override flags. It does not accept `--context-json`, `--format`, `--max-bytes` or the `--session-*` file flags. Run `gaze daemon --help` for the full list. |
+| Other flags | `gaze daemon` also accepts `gaze clean`'s audit (`--audit-db`), locale, NER, rulepack and safety-net override flags. It does not accept `--context-json`, `--format`, `--max-bytes`, `--session-ttl`, `--session-scope`, `--session-out` or `--overwrite-session-out`. Run `gaze daemon --help` for the full list. |
 
 SIGINT and SIGTERM set a shutdown flag; the daemon finishes the current line,
 flushes stdout and audit writes, then exits. The session registry evicts by LRU

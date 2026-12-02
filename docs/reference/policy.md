@@ -1278,7 +1278,7 @@ envelope with a `detail` that names the file and this fix:
 
 Each `PolicyError` variant maps to one exit code via `gaze clean`. The
 mapping lives at [`gaze-cli/src/pipeline/build.rs::map_policy_error`](../../crates/gaze-cli/src/pipeline/build.rs)
-and is summarised here. Every `PolicyConfig` line carries a `detail` field. Variants
+and is summarised here. Every `PolicyConfig` line produced by a policy error carries a `detail` field. Variants
 without a dedicated message, including those shown without one below, report
 `"detail":"invalid policy configuration"`; the value itself is never echoed.
 
@@ -1286,7 +1286,7 @@ without a dedicated message, including those shown without one below, report
 |-----------------------------------------|----------------------------|------|------------------------------------------------------------------------------|
 | `{"error":"PolicyOpen","exit":4}`       | `Io`                       | 4    | `--policy` path does not exist or points at a directory.                     |
 | `{"error":"PolicyOpen","exit":4,"detail":…}` | `ReadPermissionDenied` | 4    | The policy exists but this account may not read it. `gaze setup` writes it mode `0600`; see [Policy file permissions](#policy-file-permissions). |
-| `{"error":"PolicyConfig","exit":2,"detail":"policy TOML parse error at line N, column M"}` | `TomlParse` | 2 | TOML syntax error, or an unknown key (`deny_unknown_fields` is on everywhere). Re-check field spelling. |
+| `{"error":"PolicyConfig","exit":2,"detail":"policy TOML parse error at line N, column M"}` | `TomlParse` | 2 | TOML syntax error (the location is omitted when unknown), or an unknown key (`deny_unknown_fields` is on everywhere). Re-check field spelling. |
 | `{"error":"PolicyConfig","exit":2}`     | `UnknownClass(s)`          | 2    | A `class` value not in `{email, name, location, organization}` and not prefixed `custom:`. Or `"custom:"` with an empty name. |
 | `{"error":"PolicyConfig","exit":2}`     | `BadRegex { name, … }`     | 2    | `pattern` failed to compile. Watch for unsupported PCRE features (lookaround, backrefs). |
 | `{"error":"PolicyConfig","exit":2}`     | `MissingTtl`               | 2    | `scope = "persistent"` but `ttl_secs` was omitted.                           |
