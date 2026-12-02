@@ -280,6 +280,34 @@ Support summary mentions Dr. Schmidt marker after triage.
     );
 }
 
+/// A failing safety net is reported as the same typed `SafetyNet` error `gaze clean` prints,
+/// not as free-text detail.
+#[test]
+#[file_serial(gaze_subprocess)]
+fn index_ingest_reports_a_safety_net_failure_as_a_typed_variant() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let corpus = temp.path().join("corpus");
+    let index_env = index_env(&temp, "print(\"not json\")\n");
+    fs::create_dir_all(&corpus).expect("corpus dir");
+    fs::write(corpus.join("note.md"), "Name: Dr. Schmidt\n").expect("write");
+
+    let ingest = gaze_index_command(&index_env)
+        .arg("ingest")
+        .arg(&corpus)
+        .args(["--domain", DOMAIN, "--index-path"])
+        .arg(temp.path().join("index"))
+        .output()
+        .expect("run index ingest");
+
+    assert_eq!(ingest.status.code(), Some(3));
+    let stderr = String::from_utf8_lossy(&ingest.stderr);
+    assert!(
+        stderr.contains(r#"{"error":"SafetyNet","exit":3,"variant":"InvalidOutput"}"#),
+        "stderr={stderr}"
+    );
+    assert!(!stderr.contains("detail"), "stderr={stderr}");
+}
+
 /// A name-class sub-word is never tokenized. Default ingest refuses it; an explicit
 /// `--on-residual redact` keeps the old behavior and ingests.
 #[test]
