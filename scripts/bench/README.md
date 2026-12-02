@@ -135,6 +135,67 @@ uv run --project scripts/bench python scripts/bench/json_structure_census.py gat
 document offset where the base had none. It is a diagnostic beside the gain
 gate, not a replacement for it.
 
+## Report-only metrics and held-out panels
+
+The gain gate scores protected bytes. `report_metrics.py` reads the same
+record and reports what byte totals hide, per layer:
+
+- Exact-span precision and recall, on raw gold and on gold whose adjacent
+  parts of one type are merged across spaces, tabs or dots.
+- Exposure: each gold span is fully hidden, partially exposed or completely
+  missed, judged on its letters and digits, with the residue characters left.
+- Type agreement: of the fully hidden spans whose label has a Gaze class, the
+  share an overlapping prediction types correctly. `TYPE_CLASSES` and
+  `UNTYPED` rule on every label; an unruled label stops the report.
+- Harmless masking: recorded decoys a prediction touches, and benign
+  documents (layer D and the hard negatives) with any masking.
+
+```bash
+uv run --project scripts/bench python scripts/bench/report_metrics.py \
+  target/bench-data/gate-candidate/full/observations-v1.jsonl.gz \
+  --dataset target/bench-data/dataiku-en-de/test.parquet --output target/gate/metrics.json
+```
+
+Without `--dataset` the metadata-only holdout documents are counted as unread.
+
+`heldout_panels.py` runs a `gaze` binary and policy over two public corpora
+the project never tunes on and scores them with the same metrics:
+
+- [PrivacyBench+](https://huggingface.co/datasets/Tracer-ML/PrivacyBench-Plus)
+  by Tracer, human-annotated English workplace text, CC BY 4.0. It is a
+  modified copy of [PrivacyBench](https://huggingface.co/datasets/TonicAI/Privacy-Bench)
+  v2.5 by TonicAI, CC BY 4.0. Only the two companies Tracer recommends for
+  evaluation are read. Spans Tracer marked unresolved and its indirect
+  identifiers are neutral.
+- [GraSCCo_PII v2](https://doi.org/10.5281/zenodo.15747389), German clinical
+  case reports, CC BY 4.0, the whole corpus. Labels Gaze does not target
+  (`GRASCCO_NEUTRAL`) are neutral.
+
+```bash
+uv run --project scripts/bench python scripts/bench/heldout_panels.py \
+  --binary target/release/gaze --policy target/gate/policy.toml --output target/gate/panels.json
+```
+
+Data is downloaded at run time from a pinned revision and SHA-256, verified
+before it is read and cached in `target/heldout-panels/`; nothing is
+committed. Each document runs in its own daemon session. The report carries
+both corpora's attribution.
+
+Each panel's label-scope map is frozen in `heldout_panels.py`: a gold label
+without a ruling stops the run. The `DISPUTED` ledger there records where a
+panel's annotation policy differs from Gaze's contract, such as GraSCCo ward
+and room codes labelled `ID`, and the standalone places and brand uses that
+PrivacyBench+ leaves unlabelled. The report lists what each entry covers beside
+the as-annotated scores, which the ledger never changes, and for GraSCCo also
+the exposure with disputed gold treated as neutral.
+
+Neither script enters the gain gate or the capture: each writes only its own
+report, and no capture or gate module imports them, so neither joins the
+capture closure or changes a layer sub-specification. Like every non-test
+module under `scripts/bench/`, they still change the full benchmark
+specification ID. Do not tune a rule against a panel; a tuned panel is no
+longer held out.
+
 ## Scored-label contracts
 
 A scored-label contract says which corpus labels count as gold PII. Without
@@ -508,6 +569,17 @@ Generator version 7 rebuilds the unlisted-name control with rare declared names
 and superstring twins, and adds `control_uncorroborated_word_name` for given
 names that are also ordinary words. It has 120 pairs; the pinned v7 corpus hash
 is `9b2534a956edccb5d761db52d5eb6324c33b466576a436131eac27db3b4ab2d0`.
+Generator version 8 adds `control_exact_unlisted_field_name` (coined declared
+names as whole `contact` field values, with superstring twins) and the `core`
+capture profile (bundled `core`, no NER or safety net). The capture writes the
+core profile's record and scorecards to `<output>/core`. It has 122 pairs; the
+pinned v8 corpus hash is
+`61a56f5ea2c7cf920500aa587c84adb2cb1c4029c6ca7bcc90d7f167f4c78dc1`.
+Generator version 9 keeps those 122 pairs byte-for-byte and appends 16
+case-varied name/peer positives with no-gold twins. The two words in
+“we will park here” are both eligible record hits, but neither is PII.
+The pinned 138-pair corpus hash is
+`b6876e99a34c116fe49f81fa460462902d15ca808a49819bc9263bda173b3dc2`.
 The model-free tests pin all pre-existing v5 pairs byte for byte, including
 their match kinds and buckets. Keep historical v5 results under their original
 specification; compare each implementation against the same v6 cells.
@@ -778,7 +850,7 @@ The [generator v31 specification](../../docs/reference/benchmarks/specifications
 adds generator v31's prose credential cells.
 The [JSON structure census specification](../../docs/reference/benchmarks/specifications/009210b045af6d35139d7f8a5961316d852c136335641ddd5dae6ed55ffc9f10.json)
 differs from it only by adding `json_structure_census.py` to the measuring closure.
-The [known-record specification](../../docs/reference/benchmarks/specifications/50cbff0d4b72e27443a0821d24f3e52abfe10f76e1461120e06c84df3460b71f.json)
+The [known-record v7 specification](../../docs/reference/benchmarks/specifications/50cbff0d4b72e27443a0821d24f3e52abfe10f76e1461120e06c84df3460b71f.json)
 differs from the JSON structure census one only in the `known_record_cells.py` and
 `known_record_arm.py` digests: known-record cell generator v7, which reads
 the generated English name-word dictionary. That dictionary is a crate asset,
@@ -787,8 +859,20 @@ any change to it.
 The [capture-closure specification](../../docs/reference/benchmarks/specifications/0ab3d4fd1c56b40e6248fd718aa4838327dc551c50351cacb80a1b116855cbf0.json)
 adds `capture_closure`, which makes per-layer sub-specifications possible (see below).
 The [comma-address specification](../../docs/reference/benchmarks/specifications/bf210cfc9d84d50a740b0536992466edd593237ab61b548d9207ce03892aa609.json) adds comma-separated address and benign table cells.
-The [prose-ID specification](../../docs/reference/benchmarks/specifications/b75c0525a54b518f896f859c850f5ef075fa7455002529e4cc93e0911e2c1a12.json) adds generator v33's prose ID cells and pins their rule IDs. Identical values appear as personal logins, release tags and software counters.
-The [current specification](../../docs/reference/benchmarks/specifications/81aa1126747b47a87aabcc2ccfb6393cae539e50d913343ac62797a77c5bf2b2.json) adds [generator v34's card security code cells](../../docs/reference/benchmarks/README.md#card-security-codes-generator-v34) and the `card.security_code` source ID to the validation vocabulary.
+The [prose record-ID specification](../../docs/reference/benchmarks/specifications/b75c0525a54b518f896f859c850f5ef075fa7455002529e4cc93e0911e2c1a12.json) adds generator v33's prose ID cells and pins their rule IDs. Identical values appear as personal logins, release tags and software counters.
+The [core-profile specification](../../docs/reference/benchmarks/specifications/6f19bc591b57cc328a818d609eb8e250002cf8627cde2f2d2fcd951f929438bb.json)
+differs from it only in the `known_record_cells.py` digest: cell
+generator v8, which defines the `core` capture profile policy. The per-profile
+capture loop lives in `scripts/ci/known_record_normalization_capture.py`,
+which the specification does not cover; each K `capture.json` pins it in
+`arm.harness`.
+The [panel specification](../../docs/reference/benchmarks/specifications/84c078c16b5fe64ec8cd6f3a2357bdb29bb049302d3dad1737a5a421fd79ee9e.json) adds the report-only `report_metrics.py` and `heldout_panels.py` digests. Neither script changes a capture or layer sub-specification.
+The [identity-checker specification](../../docs/reference/benchmarks/specifications/6f2f8158ea957b4a6c7c6eec45abd0f0b9a02747e2e9b1afb8e4b6b944aaf2a6.json) changes only the identity checker relative to the panel specification. A missing clean timing excludes the pair from latency, not from identity comparisons.
+The [K v9 specification](../../docs/reference/benchmarks/specifications/e0a171dc1281049687dd0c12ce9c9cacc76500b9671dfde98ce67da6a10f2dfd.json) changes only `known_record_cells.py` for K v9. C/A/D/R capture inputs and layer IDs are unchanged.
+The [Linux reuse specification](../../docs/reference/benchmarks/specifications/10370312be79e9cac1520f1dd6df77023f18b0e0de45a878d383d703d6930cc0.json) updates Linux cache resolution and cache diagnostics. The changed capture code gives C/A/D/R new layer IDs without changing their populations.
+The [built-in rule certification specification](../../docs/reference/benchmarks/specifications/f18c03a980243ab1a107d3c772c29c14a03157ce9c224f72028f99b717f91e53.json) adds certification for isolated built-in rule changes measured against the exact main predecessor. Only the certifier digest changes; all four layer IDs bind it.
+The [v35 specification](../../docs/reference/benchmarks/specifications/531d32da294d111ccf38e192d3c8bfce8027559051acde546cf848c192a24911.json) measures the [chat and prose-ID populations](../../docs/reference/benchmarks/specifications/f2680df580d999cb7363c3f4f245bf7acbc5a4a4a0e92517a8cb51c69ba75bd2.json) with the updated harness. See the [chat benchmark history](../../docs/reference/benchmarks/README.md#names-in-chat-chat-branch-v32).
+The [current specification](../../docs/reference/benchmarks/specifications/c32efce5471b62bcfa062c9c01f7ab00079ec60cab2d34596eeed3cf571d7829.json) adds v36 card security code disclosures and their public-reference counterweights.
 Previous manifests retain their original identities.
 Preserve old manifests when the specification changes. Binary, policy, models, host,
 and measured Git revision remain subject provenance. Changing those subject

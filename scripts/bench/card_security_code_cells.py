@@ -1,4 +1,4 @@
-"""CC0 synthetic payment cards and separately owned short numbers (generator v34)."""
+"""CC0 synthetic payment cards and separately owned short numbers (generator v36)."""
 
 SURFACE_PREFIX = "card_security_code_"
 BOUNDARY_PREFIX = SURFACE_PREFIX + "boundary_"
@@ -56,7 +56,7 @@ BOUNDARY_COPY = {
 
 
 def records(api, partition):
-    # The stream names predate registration in v34; keep the card fixtures stable.
+    # The stream names predate registration in v36; keep the card fixtures stable.
     rng = api.Rng(api.PARTITION_SEEDS[partition], "card-security-code-v32")
     result = []
 

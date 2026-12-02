@@ -30,8 +30,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # generator_version and these hashes together: a silent corpus change would
 # make base and candidate scorecards measure different documents.
 PINNED_CORPUS_SHA256 = {
-    "dev": "436b4cc14cc18e2af28c6057b7b730f6588eb8651d79c71d992e1e3f34d77f9c",
-    "test": "67ddb4efec09d366e720ff7cba1a0c8bcc7aeb25c4116a9221022c391bb08d49",
+    "dev": "a4c9781fad516383c59ccb0d7673bba3b3e368fed7840b1ec694891448571790",
+    "test": "3fdd0323c5620648f07642a0b3cfca97077d6b5a069dc5bb979f5b3b1bd86c65",
 }
 # v9: everything before the URL cells.
 V9_CORPUS_SHA256 = {
@@ -322,6 +322,10 @@ class GeneratorTests(unittest.TestCase):
             for gold in record.gold:
                 encoded[gold.start : gold.end] = b" " * (gold.end - gold.start)
             rest = encoded.decode("utf-8", errors="replace")
+            if (record.surface.startswith(("chat_names_en_after_handle_", "chat_names_de_after_handle_"))
+                    or record.surface in {"chat_boundaries_en_handle_verb", "chat_boundaries_de_handle_verb"}):
+                # These two automated addressees are source text, not personal handles.
+                rest = re.sub(r"(?<!\S)@(?:rosterbot|planungsbot)(?=[: ])", "", rest, count=1)
             self.assertNotIn("@", rest, record.uid)
             for name in agentic.GIVEN_NAMES["test"] + agentic.SURNAMES["test"]:
                 self.assertNotRegex(rest, rf"\b{name}\b", record.uid)

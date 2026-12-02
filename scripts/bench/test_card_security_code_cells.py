@@ -1,4 +1,4 @@
-"""Generator v34 ownership, UTF-8 source boundaries and historical corpus pins."""
+"""Generator v36 ownership, UTF-8 source boundaries and historical corpus pins."""
 import hashlib
 from itertools import product
 from pathlib import Path
@@ -72,7 +72,7 @@ def test_gold_and_public_twins(partition):
     assert positive == set(product(("en", "de"), layouts, (3, 4), (api.VALID, api.INVALID), forms))
     assert public == set(product(("en", "de"), layouts, (3, 4)))
     assert other == set(product(("en", "de"), ("reference", "loose", "metadata", "amount")))
-    assert cells.REFERENCE_TWIN in api.guard_families(34) and cells.REFERENCE_TWIN not in api.guard_families(33)
+    assert cells.REFERENCE_TWIN in api.guard_families(36) and cells.REFERENCE_TWIN not in api.guard_families(35)
 
 
 @pytest.mark.parametrize("partition", api.PARTITIONS)
@@ -161,3 +161,14 @@ def test_v33_rebuilds_byte_for_byte(partition, expected):
     assert hashlib.sha256(api.corpus_bytes(old)).hexdigest() == expected
     assert api.load_contract(Path(__file__).resolve().parents[2], version=33).sha256 == (
         "1f181417b92b4ecdc3b9e7730d086a7e9a3b322cd34e76a2dbdd867256f70182")
+
+
+@pytest.mark.parametrize("partition,expected", [
+    ("dev", "dac621a1653051a6d5bc1f4119be8c067af9e497864fbe2263801b80e900bb4e"),
+    ("test", "e445df218b207b06da9b677c0bf2da0a30327f0b6b3127576881fb43c9a62ea6"),
+])
+def test_v35_rebuilds_byte_for_byte(partition, expected):
+    old = api.records_as_of(35, api.generate(partition))
+    assert hashlib.sha256(api.corpus_bytes(old)).hexdigest() == expected
+    assert api.load_contract(Path(__file__).resolve().parents[2], version=35).sha256 == (
+        "3adf1c5e1ddb14cc1dce6d255c0970b98a7fd3c785b1a568808e549f23b3286b")

@@ -1,0 +1,1 @@
+- The release fresh-install check no longer tolerates the Anthropic proxy refusing a message that holds both a name and an IBAN (#977, fixed in #982). That request must now be tokenized upstream and restored exactly on every release target.

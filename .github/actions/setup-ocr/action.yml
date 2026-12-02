@@ -36,12 +36,26 @@ runs:
         # Update by resolving the latest tag, downloading pdfium-linux-x64.tgz, and refreshing PDFIUM_SHA256.
         PDFIUM_RELEASE="chromium/7920"
         PDFIUM_SHA256="49ab3afbd4e6c1e284b5f2898129c8bb8a10fd785c1c5392c8c1fc70242f9ced"
-        curl -sSL -o /tmp/pdfium.tgz \
-          "https://github.com/bblanchon/pdfium-binaries/releases/download/${PDFIUM_RELEASE}/pdfium-linux-x64.tgz"
-        echo "${PDFIUM_SHA256}  /tmp/pdfium.tgz" | sha256sum -c -
-        mkdir -p /tmp/pdfium-extract
-        tar -xzf /tmp/pdfium.tgz -C /tmp/pdfium-extract
-        sudo install -m 0755 /tmp/pdfium-extract/lib/libpdfium.so /usr/local/lib/libpdfium.so
+        url="https://github.com/bblanchon/pdfium-binaries/releases/download/${PDFIUM_RELEASE}/pdfium-linux-x64.tgz"
+        tmp=$(mktemp -d)
+        trap 'rm -rf "$tmp"' EXIT
+        cd "$tmp"
+        for attempt in 1 2 3; do
+          : > pdfium.tgz
+          if response=$(curl --fail --location --silent --show-error --max-time 120 \
+            --write-out '%{http_code} %{url_effective}' --output pdfium.tgz "$url") &&
+            echo "${PDFIUM_SHA256}  pdfium.tgz" | sha256sum -c -; then
+            break
+          fi
+          # GitHub release redirects carry signed query parameters. Log only the final URL path.
+          printf 'PDFium attempt %d/3 failed: HTTP %s, %s bytes; first 32 bytes (hex):\n' \
+            "$attempt" "${response%%[?#]*}" "$(wc -c < pdfium.tgz)" >&2
+          od -An -tx1 -N32 pdfium.tgz >&2
+          if (( attempt == 3 )); then exit 1; fi
+          sleep "$((2 ** attempt))"
+        done
+        tar -xzf pdfium.tgz
+        sudo install -m 0755 lib/libpdfium.so /usr/local/lib/libpdfium.so
         sudo ldconfig
     - name: Start disk space sampling
       shell: bash

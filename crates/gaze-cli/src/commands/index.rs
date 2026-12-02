@@ -95,7 +95,7 @@ pub(crate) fn parse_index_class(value: &str) -> Result<PiiClass, String> {
         other => PiiClass::from_canonical_str(other)
             .or_else(|| PiiClass::from_policy_name(other))
             .ok_or_else(|| {
-                "class must be one of name, email, org, organization, or custom:<name>".to_string()
+                "class must be one of name, email, location, org, organization, or custom:<name> (for example custom:phone)".to_string()
             }),
     }
 }
@@ -388,6 +388,7 @@ fn local_principal(domain: &gaze_token_bridge::model::IndexDomain) -> Principal 
 fn map_bridge_error(err: BridgeError) -> CliError {
     match err {
         BridgeError::Policy(message) => CliError::PolicyConfigDetail(message),
+        BridgeError::SafetyNetFallback(reason) => CliError::SafetyNetFallback { reason },
         BridgeError::Session(message)
             if message.contains("safety net") || message.contains("SafetyNet") =>
         {
