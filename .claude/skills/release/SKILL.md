@@ -58,7 +58,8 @@ aggregate inventory. See the comparison README for optional scheduled checks.
 8. Verify benchmark claims in the changelog or release PR body link to the
    script and hardware specification that produced them.
 9. Pair version X with verified benchmark evidence for its actual source,
-   policy, models and inputs. Follow the evidence rules below. Store scorecards,
+   policy, models and inputs. Measure it with [Run all benchmarks](#run-all-benchmarks)
+   and follow the evidence rules below. Store scorecards,
    portable observation archives and receipts under `docs/reference/benchmarks`.
    Before tagging, use the history renderer's `--provisional` option. Charts
    admit only real tagged releases; plan their promotion after the tag exists.
@@ -83,6 +84,53 @@ aggregate inventory. See the comparison README for optional scheduled checks.
 
 If any step fails, stop and fix the release branch. Do not tag around a red
 checklist.
+
+## Run all benchmarks
+
+Measure every release benchmark with one runner, `scripts/release/release_all.py`,
+on the exact release candidate against the previous release. Copy
+`scripts/release/release-all.example.json`, fill in the pinned inputs with their
+SHA-256s, and keep the inputs and the run directory under ignored `target/`:
+
+```sh
+python3 scripts/release/release_all.py plan --candidate "$(git rev-parse HEAD)" \
+  --previous v0.17.0 --inputs target/release-inputs.json \
+  --output target/release-all/vX.Y.Z --check
+python3 scripts/release/release_all.py run --plan target/release-all/vX.Y.Z/plan.json
+python3 scripts/release/release_all.py gate --plan target/release-all/vX.Y.Z/plan.json
+```
+
+`--check` refuses a dirty tree, a `HEAD` other than the candidate, and any
+missing or changed pinned input. `run` executes the steps in order, writes a
+receipt per step and stops at the first failed step. A rerun skips only steps
+whose receipt and output hashes still verify; everything from the first
+unverified step reruns.
+
+The runner calls these benchmarks, in this order:
+
+- Competitor source freshness (`compare/freshness.py`): report only.
+- The candidate's own `gaze setup` policy.
+- The own corpus, C/A/D/R: one fresh `--no-cache` capture, then `rescore.py`
+  on that record for contracts v1 to v4. Release readiness gates.
+- The previous release under the same specification (`benchmark_history.py
+  --execute`). It is admitted by verified full-key reuse or measured; a miss
+  recomputes and never falls back.
+- External aggregate receipts for sealed OpenPII/Gretel, PIIBench-commercial
+  and PII-TRACE (`external_quality_receipt.py`).
+- The Presidio Research reproduction: report only.
+- The new-exposure report (`leak_diff.py`): report only.
+- The rule gate under contracts v1 and v2 (`agentic_layers.py gate`) and the
+  external gate for each of the three sets (`external_release_gate.py`).
+
+The runner does not run `benchmark_certification.py`; main-merge certification
+stays a per-PR step.
+
+Gate rule: `gate` writes `gate.json` and `gate.md` with one row per benchmark.
+It exits 0 only when every gating row passes. A fail, a `not_comparable`
+verdict, or a missing, failed or unreadable step prints `decision required:`
+with the rows and exits non-zero. Unavailable is never a pass. Report-only rows
+never block. Do not tag on a non-zero gate without an explicit, recorded user
+decision for each listed row.
 
 ## Benchmark evidence and reuse
 

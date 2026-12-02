@@ -1,0 +1,557 @@
+#!/usr/bin/env python3
+"""Run every release benchmark on the exact candidate and gate it against the previous release.
+
+  python3 scripts/release/release_all.py plan --candidate <sha> --previous v0.17.0 \\
+      --inputs <inputs.json> --output target/release-all/<version> --check
+  python3 scripts/release/release_all.py run --plan target/release-all/<version>/plan.json
+  python3 scripts/release/release_all.py gate --plan target/release-all/<version>/plan.json
+
+`plan` writes an ordered list of argv steps. Every step calls an existing
+benchmark, receipt or gate script; this runner never computes a benchmark
+result itself. `run` executes the steps serially, stops at the first failure
+and resumes only steps whose receipt and output hashes still verify. `gate`
+reads the gate scripts' own verdict fields and exits 0 only when every gating
+row passes. A missing, failed or unreadable gating row is unavailable, never a
+pass.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+SCHEMA_VERSION = 1
+SEED = '20260710'
+BENCH = ['uv', 'run', '--project', 'scripts/bench', '--locked', 'python']
+# Contracts v1 and v2 are the release gates; v3 and v4 (the headline) are
+# rescored from the same record for publication only.
+GATED_CONTRACTS = (1, 2)
+RESCORED_CONTRACTS = (1, 2, 3, 4)
+EXTERNAL_SETS = ('sealed', 'piibench-commercial', 'pii-trace')
+HEX40 = re.compile(r'[0-9a-f]{40}')
+HEX64 = re.compile(r'[0-9a-f]{64}')
+TAG = re.compile(r'v\d+\.\d+\.\d+')
+SPEC_ID = re.compile(r'gaze-benchmark-v1:[0-9a-f]{64}')
+
+
+class RefusedError(ValueError):
+    """A plan, preflight or gate input that the runner refuses."""
+
+
+def sha256(path):
+    digest = hashlib.sha256()
+    with Path(path).open('rb') as source:
+        for block in iter(lambda: source.read(1 << 20), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def write_json(path, value):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + '.tmp')
+    temporary.write_text(json.dumps(value, indent=2) + '\n', encoding='utf-8')
+    temporary.replace(path)
+
+
+# --- plan -------------------------------------------------------------------
+
+def _field(value, *keys):
+    for key in keys:
+        if not isinstance(value, dict) or key not in value:
+            raise RefusedError(f'inputs: missing {".".join(keys)}')
+        value = value[key]
+    return value
+
+
+def _string(value, *keys):
+    result = _field(value, *keys)
+    if not isinstance(result, str) or not result:
+        raise RefusedError(f'inputs: {".".join(keys)} must be a nonempty string')
+    return result
+
+
+def _pin(root, value, *keys):
+    pin = _field(value, *keys)
+    if (not isinstance(pin, dict) or set(pin) != {'path', 'sha256'} or not isinstance(pin['path'], str)
+            or not isinstance(pin['sha256'], str) or not HEX64.fullmatch(pin['sha256'])):
+        raise RefusedError(f'inputs: {".".join(keys)} must be {{"path", "sha256"}} with a SHA-256')
+    return {'path': str(root / pin['path']), 'sha256': pin['sha256']}
+
+
+def step(step_id, role, benchmark, argv, cwd, outputs, *, completed=(0,)):
+    """One executable step; `role` is gate, report or prerequisite.
+
+    `completed` lists the exit codes after which the step's declared outputs
+    hold its result. A gate script exits non-zero after writing a fail or
+    not-comparable verdict; that is a recorded verdict, not a stopped run.
+    """
+    return {'id': step_id, 'role': role, 'benchmark': benchmark, 'argv': [str(arg) for arg in argv],
+            'cwd': str(cwd), 'outputs': [str(path) for path in outputs],
+            'completed_exit_codes': list(completed)}
+
+
+def build_plan(candidate, previous, inputs_path, output, root=ROOT):
+    """Resolve the inputs into an ordered, argv-only plan. No command runs here."""
+    if not HEX40.fullmatch(candidate):
+        raise RefusedError('--candidate must be a full 40-hex commit')
+    if not TAG.fullmatch(previous):
+        raise RefusedError('--previous must be a release tag such as v0.17.0')
+    root, output, inputs_path = Path(root).resolve(), Path(output).resolve(), Path(inputs_path).resolve()
+    try:
+        inputs = json.loads(inputs_path.read_text(encoding='utf-8'))
+    except (OSError, ValueError) as error:
+        raise RefusedError(f'inputs: cannot read {inputs_path.name}') from error
+    if _field(inputs, 'schema_version') != 1:
+        raise RefusedError('inputs: schema_version must be 1')
+    pins = []
+
+    def path(*keys):
+        return root / _string(inputs, *keys)
+
+    def interpreter(value, *keys):
+        name = _string(value, *keys)  # a bare name resolves on PATH, a path against the checkout
+        return str(root / name) if '/' in name else name
+
+    def pinned(*keys):
+        pin = _pin(root, inputs, *keys)
+        pins.append(pin)
+        return pin['path']
+
+    dataset = inputs.get('dataset')
+    dataset_args = ['--dataset', root / dataset] if dataset else []
+    models = {}
+    for name in ('ner', 'nym'):
+        models[name] = path('models', name + '_dir')
+        digest = _string(inputs, 'models', name + '_manifest_sha256')
+        if not HEX64.fullmatch(digest):
+            raise RefusedError(f'inputs: models.{name}_manifest_sha256 must be a SHA-256')
+        pins.append({'path': str(models[name] / 'SHA256SUMS'), 'sha256': digest})
+    history_plan = pinned('history', 'plan')
+    history = path('history', 'output')
+
+    policy = output / 'policy.toml'
+    capture = output / 'capture/full'
+    record = capture / 'observations-v1.jsonl.gz'
+    base = history / previous
+    base_record = base / 'observations-v1.jsonl.gz'
+    reports, gates, external = output / 'reports', output / 'gates', output / 'external'
+    binary = root / 'target/release/examples/clean_for_bench'
+    steps = [
+        step('freshness', 'report', 'Competitor source freshness',
+             [*BENCH, 'scripts/bench/compare/freshness.py',
+              '--report', 'docs/reference/benchmarks/comparison.json',
+              '--output', reports / 'competitor-freshness.json'],
+             root, [reports / 'competitor-freshness.json']),
+        step('setup-policy', 'prerequisite', None,
+             ['cargo', 'run', '--locked', '-p', 'gaze-cli', '--', 'setup', '--non-interactive', '--force',
+              '--policy-out', policy],
+             root, [policy]),
+        # The candidate is captured fresh, once; every contract is a replay of this record.
+        step('capture', 'gate', 'Own corpus C/A/D/R release readiness',
+             [*BENCH, 'scripts/bench/run_no_opf_benchmark.py', 'full', '--seed', SEED, '--no-download',
+              '--no-cache', '--release', '--policy', policy, '--output-dir', output / 'capture',
+              *dataset_args],
+             root, [record, capture / 'scorecard-v4.json', capture / 'release-readiness-status.json']),
+    ]
+    for number in RESCORED_CONTRACTS:
+        contract = [] if number == 1 else [
+            '--scored-labels', f'docs/reference/benchmarks/scored-labels-v{number}.json']
+        if number >= 3:
+            contract += ['--agentic-scored-labels', 'docs/reference/benchmarks/scored-labels-agentic.json']
+        steps.append(step(f'rescore-v{number}', 'prerequisite', None,
+                          [*BENCH, 'scripts/bench/rescore.py', record, *contract,
+                           '--output', capture / f'scorecard-v{number}-rescore.json'],
+                          root, [capture / f'scorecard-v{number}-rescore.json']))
+    # Previous release under the same specification; verified reuse or a fresh measurement.
+    steps.append(step('history', 'gate', f'Previous release {previous} under the same specification',
+                      [*BENCH, 'scripts/bench/benchmark_history.py', history_plan, '--output', history,
+                       '--execute', *dataset_args],
+                      root, [history / 'history.json', base_record,
+                             *(base / f'scorecard-v{number}.json' for number in GATED_CONTRACTS)]))
+    sets = {}
+    for name in EXTERNAL_SETS:
+        options = _field(inputs, 'external', name)
+        python = interpreter(options, 'python')
+        driver = _pin(root, options, 'driver')
+        pins.append(driver)
+        sets[name] = {'python': python, 'scores': pinned('external', name, 'previous_scores'),
+                      'quality': pinned('external', name, 'previous_quality')}
+        data = root / _string(options, 'data')
+        files = _field(options, 'data_files')
+        if not isinstance(files, dict) or not files:
+            raise RefusedError(f'inputs: external.{name}.data_files must pin every driver input')
+        for relative, digest in files.items():
+            if not isinstance(digest, str) or not HEX64.fullmatch(digest):
+                raise RefusedError(f'inputs: external.{name}.data_files values must be SHA-256s')
+            pins.append({'path': str(data / relative), 'sha256': digest})
+        predictions = options.get('predictions_dir')
+        if name != 'sealed' and not predictions:
+            raise RefusedError(f'inputs: external.{name}.predictions_dir is required')
+        scores, quality = external / f'{name}-scores.json', external / f'{name}-quality.json'
+        steps.append(step(f'external-receipt-{name}', 'prerequisite', None,
+                          [python, 'scripts/bench/external_quality_receipt.py', '--benchmark', name,
+                           '--driver', driver['path'], '--driver-sha256', driver['sha256'],
+                           '--harness-root', root, '--runtime-root', root, '--binary', binary,
+                           '--policy', policy, '--model-dir', models['ner'],
+                           '--nym-model-dir', models['nym'], '--data', data,
+                           '--driver-output', scores, '--quality-output', quality,
+                           *(['--predictions-dir', root / predictions] if predictions else [])],
+                          root, [scores, quality]))
+    presidio = _field(inputs, 'presidio_research')
+    steps.append(step('presidio-research', 'report', 'Presidio Research reproduction',
+                      [interpreter(presidio, 'python'), 'scripts/bench/compare/theirbench/presidio_research_repro.py',
+                       '--checkout', root / _string(presidio, 'checkout'),
+                       '--openmed-model', root / _string(presidio, 'openmed_model'),
+                       '--output', reports / 'presidio-research-repro.json'],
+                      root, [reports / 'presidio-research-repro.json']))
+    steps.append(step('new-exposure', 'report', f'New exposure against {previous}',
+                      [*BENCH, 'scripts/bench/leak_diff.py', '--base-record', base_record,
+                       '--candidate-record', record, '--config', 'policy-file',
+                       '--output', reports / 'new-exposure.json'],
+                      root, [reports / 'new-exposure.json']))
+    # Verdict steps run after every measurement, so one failed gate cannot hide another benchmark.
+    for number in GATED_CONTRACTS:
+        steps.append(step(f'agentic-gate-v{number}', 'gate', f'Rule gate, contract v{number}, against {previous}',
+                          [*BENCH, 'scripts/bench/agentic_layers.py', 'gate',
+                           '--base', base / f'scorecard-v{number}.json',
+                           '--candidate', capture / f'scorecard-v{number}-rescore.json',
+                           '--base-record', base_record, '--candidate-record', record,
+                           '--refusal-contract', '2', '--output', gates / f'agentic-v{number}.json'],
+                          root, [gates / f'agentic-v{number}.json'], completed=(0, 1, 2)))
+    for name in EXTERNAL_SETS:
+        steps.append(step(f'external-gate-{name}', 'gate', f'External {name} against {previous}',
+                          [sets[name]['python'], 'scripts/bench/external_release_gate.py',
+                           '--base-scores', sets[name]['scores'], '--base-quality', sets[name]['quality'],
+                           '--candidate-scores', external / f'{name}-scores.json',
+                           '--candidate-quality', external / f'{name}-quality.json',
+                           '--output', gates / f'external-{name}.json'],
+                          root, [gates / f'external-{name}.json'], completed=(0, 2)))
+    return {'schema_version': SCHEMA_VERSION, 'kind': 'gaze-release-all-plan', 'candidate': candidate,
+            'previous': previous, 'root': str(root), 'output': str(output),
+            'inputs': {'path': str(inputs_path), 'sha256': sha256(inputs_path)},
+            'history_plan': history_plan,
+            'pins': pins, 'steps': steps}
+
+
+# --- preflight --------------------------------------------------------------
+
+def _git(root, *args):
+    return subprocess.run(['git', *args], cwd=root, check=True, capture_output=True, text=True).stdout
+
+
+def preflight(plan):
+    """Model-free checks; returns (problems, pinned spec ID or None)."""
+    root = Path(plan['root'])
+    problems = []
+    if 'CARGO_TARGET_DIR' in os.environ:
+        problems.append('CARGO_TARGET_DIR is set; producer builds require the checkout target/')
+    try:
+        if _git(root, 'status', '--porcelain', '--untracked-files=normal').strip():
+            problems.append('the git tree is dirty (keep the output under an ignored path such as target/)')
+        head = _git(root, 'rev-parse', 'HEAD').strip()
+        if head != plan['candidate']:
+            problems.append(f'HEAD is {head}, not the candidate {plan["candidate"]}')
+    except (OSError, subprocess.CalledProcessError):
+        problems.append('cannot read the git state of the checkout')
+    for pin in [plan['inputs'], *plan['pins']]:
+        path = Path(pin['path'])
+        if not path.is_file():
+            problems.append(f'pinned input is missing: {path}')
+        elif sha256(path) != pin['sha256']:
+            problems.append(f'pinned input SHA-256 differs: {path}')
+    spec = None
+    try:
+        history = json.loads(Path(plan['history_plan']).read_text(encoding='utf-8'))
+        spec = history['benchmark_spec']['id']
+        if not isinstance(spec, str) or not SPEC_ID.fullmatch(spec):
+            problems.append('the history plan pins no valid benchmark specification ID')
+            spec = None
+        if plan['previous'] not in (history['current'], history['previous']):
+            problems.append(f'the history plan does not measure {plan["previous"]}')
+    except (OSError, ValueError, KeyError, TypeError):
+        problems.append('the history plan has no readable benchmark_spec, current and previous')
+    return problems, spec
+
+
+def refuse(problems):
+    for problem in problems:
+        print(f'refused: {problem}', file=sys.stderr)
+    return 2
+
+
+def plan_command(candidate, previous, inputs, output, check=False, root=ROOT):
+    try:
+        plan = build_plan(candidate, previous, inputs, output, root=root)
+    except RefusedError as error:
+        return refuse([str(error)])
+    if check:
+        problems, spec = preflight(plan)
+        if problems:
+            return refuse(problems)
+        print(f'preflight passed for {candidate}')
+        print(f'benchmark spec (pinned by the history plan): {spec}')
+    target = Path(plan['output']) / 'plan.json'
+    write_json(target, plan)
+    print(f'wrote {target} with {len(plan["steps"])} steps')
+    return 0
+
+
+# --- run --------------------------------------------------------------------
+
+def load_plan(path):
+    try:
+        plan = json.loads(Path(path).read_text(encoding='utf-8'))
+    except (OSError, ValueError) as error:
+        raise RefusedError(f'cannot read plan {path}') from error
+    if not isinstance(plan, dict) or plan.get('kind') != 'gaze-release-all-plan' \
+            or plan.get('schema_version') != SCHEMA_VERSION:
+        raise RefusedError('not a release-all plan')
+    ids = [item['id'] for item in plan['steps']]
+    if len(ids) != len(set(ids)) or not all(re.fullmatch(r'[a-z0-9-]+', i) for i in ids):
+        raise RefusedError('plan step ids must be unique lowercase names')
+    return plan
+
+
+def receipt_path(plan, item):
+    return Path(plan['output']) / 'steps' / f'{item["id"]}.json'
+
+
+def read_receipt(plan, item):
+    """The step's receipt when it matches this plan step, else None."""
+    try:
+        receipt = json.loads(receipt_path(plan, item).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    if (not isinstance(receipt, dict) or receipt.get('argv') != item['argv'] or receipt.get('cwd') != item['cwd']
+            or not isinstance(receipt.get('outputs'), dict) or set(receipt['outputs']) != set(item['outputs'])):
+        return None
+    return receipt
+
+
+def output_verified(receipt, path):
+    recorded = receipt['outputs'].get(path)
+    return recorded is not None and Path(path).is_file() and sha256(path) == recorded
+
+
+def step_verified(plan, item):
+    receipt = read_receipt(plan, item)
+    return (receipt is not None and receipt.get('exit_code') == 0
+            and all(output_verified(receipt, path) for path in item['outputs']))
+
+
+def execute(plan, item):
+    output = Path(plan['output'])
+    receipt_file = receipt_path(plan, item)
+    # A stale success receipt must never outlive the rerun that replaces it.
+    receipt_file.unlink(missing_ok=True)
+    for path in map(Path, item['outputs']):
+        # A stale output must never stand in for this run's result, and the
+        # receipt and gate scripts refuse to overwrite an existing output.
+        # Outputs outside the run directory (the resumable history ledger) stay.
+        if path.is_file() and path.resolve().is_relative_to(output):
+            path.unlink()
+        path.parent.mkdir(parents=True, exist_ok=True)
+    log = output / 'logs' / f'{item["id"]}.log'
+    log.parent.mkdir(parents=True, exist_ok=True)
+    started = time.monotonic()
+    with log.open('wb') as sink:
+        try:
+            code = subprocess.run(item['argv'], cwd=item['cwd'], stdin=subprocess.DEVNULL,
+                                  stdout=sink, stderr=sink).returncode
+        except OSError:
+            code = 127
+    duration = round(time.monotonic() - started, 3)
+    outputs = {path: (sha256(path) if Path(path).is_file() else None) for path in item['outputs']}
+    write_json(receipt_file, {'schema_version': SCHEMA_VERSION, 'id': item['id'], 'argv': item['argv'],
+                              'cwd': item['cwd'], 'exit_code': code, 'duration_seconds': duration,
+                              'log': str(log), 'outputs': outputs})
+    return code, outputs, log
+
+
+def run_command(plan_path):
+    try:
+        plan = load_plan(plan_path)
+    except RefusedError as error:
+        return refuse([str(error)])
+    problems, _ = preflight(plan)
+    if problems:
+        return refuse(problems)
+    rerun = False
+    for item in plan['steps']:
+        if not rerun and step_verified(plan, item):
+            print(f'skip {item["id"]}: receipt and outputs verified')
+            continue
+        # Anything unverified reruns, and so does every later step.
+        rerun = True
+        print(f'run {item["id"]}', flush=True)
+        code, outputs, log = execute(plan, item)
+        missing = [path for path, digest in outputs.items() if digest is None]
+        if code not in item['completed_exit_codes'] or missing:
+            reason = f'exit {code}' if missing == [] else f'exit {code}; {len(missing)} declared output(s) missing'
+            print(f'stopped: step {item["id"]} failed ({reason}); see {log}', file=sys.stderr)
+            return 1
+    print('all steps completed; run `gate` for the decision')
+    return 0
+
+
+# --- gate -------------------------------------------------------------------
+
+def _load(path):
+    return json.loads(Path(path).read_text(encoding='utf-8'))
+
+
+def _ending(item, suffix):
+    matches = [path for path in item['outputs'] if path.endswith(suffix)]
+    if len(matches) != 1:
+        raise KeyError(suffix)
+    return matches[0]
+
+
+def readiness_verdict(item, context):
+    status = _load(_ending(item, '/release-readiness-status.json'))
+    return status['passed'] is True, f'release readiness passed: {status["passed"]}'
+
+
+def history_verdict(item, context):
+    history = _load(_ending(item, '/history.json'))
+    row = history['releases'][context['previous']]
+    capture = context['steps'].get('capture')
+    card = context['verified'](capture, _ending(capture, '/scorecard-v4.json'))
+    same = history['benchmark_spec']['id'] == card['benchmark_spec']['id']
+    ok = row['status'] == 'available' and same
+    detail = f'{context["previous"]} {row["status"]}' + ('' if same else '; specification differs')
+    return ok, detail
+
+
+def agentic_verdict(item, context):
+    result = _load(item['outputs'][0])
+    verdict = str(result['verdict'])
+    return verdict == 'pass', verdict + (f': {result["reason"]}' if result.get('reason') else '')
+
+
+def external_verdict(item, context):
+    gate = _load(item['outputs'][0])['gate']
+    return gate['verdict'] == 'pass', f'{gate["verdict"]}: {gate["reason"]}'
+
+
+# The role of each row comes from this table, never from the plan alone.
+GATE_READERS = {
+    'capture': readiness_verdict,
+    'history': history_verdict,
+    **{f'agentic-gate-v{number}': agentic_verdict for number in GATED_CONTRACTS},
+    **{f'external-gate-{name}': external_verdict for name in EXTERNAL_SETS},
+}
+REPORT_STEPS = {'freshness', 'presidio-research', 'new-exposure'}
+
+
+def evaluate(plan):
+    steps = {item['id']: item for item in plan['steps']}
+
+    def verified(item, path):
+        receipt = read_receipt(plan, item) if item else None
+        if receipt is None or not output_verified(receipt, path):
+            raise ValueError('output missing or changed since its run')
+        return _load(path)
+
+    context = {'previous': plan['previous'], 'steps': steps, 'verified': verified}
+    rows = []
+    for item in plan['steps']:
+        if item['role'] not in ('gate', 'report') and item['id'] not in GATE_READERS \
+                and item['id'] not in REPORT_STEPS:
+            continue
+        name = item.get('benchmark') or item['id']
+        expected = ('gate' if item['id'] in GATE_READERS else 'report' if item['id'] in REPORT_STEPS
+                    else 'prerequisite')
+        if item['role'] != expected:
+            rows.append(dict(step=item['id'], benchmark=name, role='gate', status='unavailable',
+                             detail=f'plan labels this step {item["role"]}; expected {expected}'))
+            continue
+        receipt = read_receipt(plan, item)
+        if expected == 'report':
+            done = receipt is not None and receipt.get('exit_code') == 0 and all(
+                output_verified(receipt, path) for path in item['outputs'])
+            rows.append(dict(step=item['id'], benchmark=name, role='report', status='report',
+                             detail='completed' if done else 'not available'))
+            continue
+        if receipt is None:
+            status, detail = 'unavailable', 'no receipt for this plan step'
+        elif not all(output_verified(receipt, path) for path in item['outputs']):
+            status, detail = 'unavailable', f'exit {receipt.get("exit_code")}; output missing or changed'
+        else:
+            try:
+                passed, detail = GATE_READERS[item['id']](item, context)
+            except (OSError, ValueError, KeyError, TypeError, IndexError):
+                status, detail = 'unavailable', 'verdict unreadable'
+            else:
+                if not passed:
+                    status = 'fail'
+                elif receipt.get('exit_code') == 0:
+                    status = 'pass'
+                else:
+                    status, detail = 'unavailable', f'verdict pass but exit {receipt.get("exit_code")}'
+        rows.append(dict(step=item['id'], benchmark=name, role='gate', status=status, detail=detail))
+    for step_id in GATE_READERS:
+        if step_id not in steps:
+            rows.append(dict(step=step_id, benchmark=step_id, role='gate', status='unavailable',
+                             detail='required gating step is absent from the plan'))
+    return rows
+
+
+def markdown(rows):
+    lines = ['| Benchmark | Role | Status | Detail |', '| --- | --- | --- | --- |']
+    for row in rows:
+        cells = [row['benchmark'], row['role'], row['status'], row['detail']]
+        lines.append('| ' + ' | '.join(str(cell).replace('|', '\\|') for cell in cells) + ' |')
+    return '\n'.join(lines) + '\n'
+
+
+def gate_command(plan_path):
+    try:
+        plan = load_plan(plan_path)
+    except RefusedError as error:
+        return refuse([str(error)])
+    rows = evaluate(plan)
+    blocked = [row for row in rows if row['role'] == 'gate' and row['status'] != 'pass']
+    decision = 'pass' if not blocked else 'decision required'
+    output = Path(plan['output'])
+    write_json(output / 'gate.json', {'schema_version': SCHEMA_VERSION, 'candidate': plan['candidate'],
+                                      'previous': plan['previous'], 'decision': decision, 'rows': rows})
+    table = markdown(rows)
+    (output / 'gate.md').write_text(f'# Release gate: {plan["candidate"]} against {plan["previous"]}\n\n'
+                                    + table + f'\nDecision: {decision}\n', encoding='utf-8')
+    print(table, end='')
+    if blocked:
+        print('decision required: ' + ', '.join(f'{row["step"]} ({row["status"]})' for row in blocked))
+        return 1
+    print('all gating rows pass')
+    return 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    commands = parser.add_subparsers(dest='command', required=True)
+    plan = commands.add_parser('plan', help='write the ordered step plan')
+    plan.add_argument('--candidate', required=True, help='exact 40-hex release candidate commit')
+    plan.add_argument('--previous', required=True, help='previous release tag, such as v0.17.0')
+    plan.add_argument('--inputs', type=Path, required=True, help='pinned inputs JSON')
+    plan.add_argument('--output', type=Path, required=True, help='run directory, under an ignored path')
+    plan.add_argument('--check', action='store_true', help='model-free preflight before writing the plan')
+    for name, help_text in (('run', 'execute the plan serially'), ('gate', 'decide from the receipts')):
+        command = commands.add_parser(name, help=help_text)
+        command.add_argument('--plan', type=Path, required=True)
+    args = parser.parse_args(argv)
+    if args.command == 'plan':
+        return plan_command(args.candidate, args.previous, args.inputs, args.output, args.check)
+    if args.command == 'run':
+        return run_command(args.plan)
+    return gate_command(args.plan)
+
+
+if __name__ == '__main__':
+    sys.exit(main())
