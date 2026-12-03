@@ -194,7 +194,7 @@ impl Pipeline {
         if !hits.iter().any(|hit| bound.contains(&hit.class)) {
             return Ok(hits);
         }
-        let carriers = crate::field_context::json_carriers(text);
+        let carriers = crate::field_context::json_carriers(text)?;
         let places = carriers.iter().flat_map(|carriers| {
             let numbers = carriers.numbers.iter().map(|(range, path)| {
                 (range, path, UntransformableReason::JsonNumberNoTextOnlyPath)

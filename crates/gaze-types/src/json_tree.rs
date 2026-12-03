@@ -139,15 +139,26 @@ pub struct JsonString {
 
 /// Parse `input` as exactly one strict JSON value.
 pub fn parse(input: &[u8], limits: JsonTreeLimits) -> Result<JsonTree, JsonTreeError> {
+    parse_at(input, limits, &FieldPath::default())
+}
+
+/// Parse a JSON document carried by a field. Descendants share the carrier's path;
+/// byte spans are relative to `input`, not to the enclosing document.
+pub fn parse_at(
+    input: &[u8],
+    limits: JsonTreeLimits,
+    path: &FieldPath,
+) -> Result<JsonTree, JsonTreeError> {
     if input.len() > limits.max_body_bytes {
         return Err(JsonTreeError::BodyLimitExceeded);
     }
-    parse_validated(ValidatedInput::new(input)?, limits)
+    parse_validated(ValidatedInput::new(input)?, limits, path)
 }
 
 fn parse_validated(
     input: ValidatedInput<'_>,
     limits: JsonTreeLimits,
+    path: &FieldPath,
 ) -> Result<JsonTree, JsonTreeError> {
     let mut parser = Parser {
         input,
@@ -157,7 +168,7 @@ fn parse_validated(
         next_occurrence: 0,
     };
     parser.skip_whitespace();
-    let root = parser.parse_value(0, &FieldPath::default())?;
+    let root = parser.parse_value(0, path)?;
     parser.skip_whitespace();
     if parser.position != parser.input.len() {
         return Err(JsonTreeError::InvalidJson);
