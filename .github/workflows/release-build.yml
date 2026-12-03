@@ -57,10 +57,18 @@ jobs:
         with:
           name: ${{ inputs.artifact }}
           path: dist/*
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: ${{ inputs.artifact }}
-          path: smoke
+      # Smoke the exact files just uploaded. A same-job download of a new
+      # artifact can miss it: the download looks the artifact up in the run's
+      # artifact list, which has lagged its upload and its REST metadata. The
+      # uploaded artifact itself is downloaded and its digest checked by the
+      # fresh-install job for every target, which runs after this job.
+      - name: Stage the uploaded files for the smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The same tree the upload sends (dist/* has its root at dist/), subdirectories included.
+          mkdir smoke
+          cp -R dist/. smoke/
       - name: Smoke artifact
         shell: bash
         run: |
