@@ -419,6 +419,20 @@ fn tool_argument_refusals_preserve_inner_types() {
 }
 
 #[test]
+fn empty_arguments_remain_empty_with_or_without_a_bound_repeat() {
+    let (pipeline, active) = stock();
+    let bare = r#"{"function_call":{"arguments":""}}"#;
+    assert_eq!(protected(&pipeline, &active, bare), bare);
+
+    let repeated =
+        r#"{"function_call":{"arguments":""},"employee_id":"731284","note":"copy 731284"}"#;
+    let cleaned = protected(&pipeline, &active, repeated);
+    assert!(!cleaned.contains("731284"));
+    let body: Value = serde_json::from_str(&cleaned).unwrap();
+    assert_eq!(body["function_call"]["arguments"].as_str(), Some(""));
+}
+
+#[test]
 fn labelled_numbers_refuse_and_name_every_refused_field() {
     let (pipeline, active) = stock();
     let error = refusal(

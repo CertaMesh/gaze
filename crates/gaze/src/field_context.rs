@@ -349,7 +349,11 @@ fn collect_carriers(
             }
             JsonKind::Array(values) => pending.extend(values),
             JsonKind::Number(_) => carriers.numbers.push((node.span, node.path)),
-            JsonKind::String(_) if include_arguments && is_tool_arguments(&node.path) => {
+            JsonKind::String(string)
+                if include_arguments
+                    && !string.value.is_empty()
+                    && is_tool_arguments(&node.path) =>
+            {
                 let (tree, source, decoded) = argument_tree(
                     text,
                     &(node.span.start + 1..node.span.end - 1),
