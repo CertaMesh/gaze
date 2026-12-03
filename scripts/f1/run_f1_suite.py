@@ -22,7 +22,10 @@ ledgered only for a survey run. From v2 on, a refusal entry also records
 `upstream_dispatches: 0`, and a run matches it only with that positive
 evidence. A ledgered cell is reported as `known`, never as `pass`.
 
-The release gate (`--release-gate VERSION`) uses the current suite and requires
+The release gate (`--release-gate VERSION`) certifies a binary that reports
+exactly VERSION. `--rehearse-release VERSION` applies the same ledger and
+dispatch rules to an earlier candidate build and writes a non-certifying
+receipt (`certifying: false`, `release_gate: null`). Both use the current suite and require
 an empty ledger, with one reviewed exception: RELEASE_EXCEPTIONS lets release
 1.0.0, and no other, ship with exactly the four #994 cells refused with HTTP
 502 `InvalidToken` before dispatch. The exception expires with 1.0.0.
@@ -30,7 +33,8 @@ an empty ledger, with one reviewed exception: RELEASE_EXCEPTIONS lets release
 Usage:
   python3 -I scripts/f1/run_f1_suite.py verify [--suite v1|v2] [--release-gate VERSION]
   python3 -I scripts/f1/run_f1_suite.py run --binary PATH --receipts DIR [--suite v1|v2]
-      [--survey] [--cell ID] [--release-gate VERSION] [--public-output]
+      [--survey] [--cell ID] [--release-gate VERSION | --rehearse-release VERSION]
+      [--public-output]
 
 `run` sends every cell through a release binary (features document,mcp,proxy)
 on a fresh HOME: `gaze setup` writes the policy and fetches the pinned models,
@@ -47,6 +51,7 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import signal
@@ -183,22 +188,32 @@ def check_ledger(ledger: list[dict], cell_ids: set[str], *, suite: str, survey: 
         check_release(ledger, suite, release)
 
 
-def core_version(text: str) -> tuple[int, int, int]:
-    match = re.search(r"(\d+)\.(\d+)\.(\d+)", text)
+def binary_release(version_text: str) -> str:
+    """The release a binary reports in `gaze --version`, prerelease included."""
+    match = re.search(r"\b(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b", version_text)
     if match is None:
-        raise SuiteError(f"no version in {text!r}")
-    return tuple(int(part) for part in match.groups())
+        raise SuiteError(f"no version in {version_text!r}")
+    return match.group(1)
 
 
-def check_gate_applies(release: str, binary_version: str) -> None:
-    """A release gate applies to its candidate and earlier builds, never to a later binary.
+def core_version(release: str) -> tuple[int, int, int]:
+    return tuple(int(part) for part in release.split("-", 1)[0].split("."))
 
-    The hosted workflow pins the 1.0.0 gate for the 1.0 candidate. Once the
-    binary's version moves past 1.0.0, that pin is refused here, so it can
-    never become the policy for a later release, which needs its own gate."""
-    if core_version(release) < core_version(binary_version):
-        raise SuiteError(f"release gate {release} does not apply to {binary_version.strip()}; "
-                         f"gate the binary's own release")
+
+def check_binary(release: str, version_text: str, *, certifying: bool) -> None:
+    """Bind a gated run to the binary it tests.
+
+    Certification (`--release-gate`) accepts only the exact release: a gate for
+    1.0.0 refuses 0.17.0, 1.0.0-rc.1 and 1.0.1 alike. A rehearsal
+    (`--rehearse-release`) applies the same ledger rules to a candidate built
+    before the version bump, so it accepts that release or an earlier build,
+    never a later one, and its receipt never certifies anything."""
+    binary = binary_release(version_text)
+    if certifying and binary != release:
+        raise SuiteError(f"release gate {release} certifies only a binary reporting {release}, "
+                         f"not {binary}; rehearse a candidate with --rehearse-release")
+    if not certifying and core_version(binary) > core_version(release):
+        raise SuiteError(f"rehearsal of {release} does not apply to the later binary {binary}")
 
 
 def check_release(ledger: list[dict], suite: str, release: str) -> None:
@@ -773,26 +788,38 @@ def decide(cells: dict[str, dict], *, survey: bool) -> tuple[str, list[str]]:
 
 
 def run_suite(binary: Path, receipts: Path, *, survey: bool, only: str | None,
-              public: bool = False, suite: str = CURRENT, release: str | None = None) -> int:
-    if release is not None and (survey or only):
+              public: bool = False, suite: str = CURRENT, release: str | None = None,
+              rehearse: str | None = None) -> int:
+    if release is not None and rehearse is not None:
+        raise SuiteError("a run either certifies a release or rehearses one, not both")
+    target = release or rehearse
+    if target is not None and (survey or only):
         raise SuiteError("a release-gate run covers every cell and is never a survey")
     manifest = verify(HERE, suite)
     cell_ids = {c["id"] for c in manifest["cells"]}
     ledger_list = json.loads((HERE / SUITES[suite][1]).read_text("utf-8"))
-    check_ledger(ledger_list, cell_ids, suite=suite, survey=survey, release=release)
+    check_ledger(ledger_list, cell_ids, suite=suite, survey=survey, release=target)
     ledger = {entry["cell"]: entry for entry in ledger_list}
     receipts.mkdir(parents=True, exist_ok=True)
     binary = binary.resolve()
     summary: dict = {"suite": suite, "spec_id": manifest["spec_id"], "survey": survey,
-                     "release_gate": release,
+                     # Only a certifying run names a release gate; a rehearsal never does.
+                     "release_gate": release, "certifying": release is not None,
+                     "rehearsal": None if rehearse is None else {"release": rehearse,
+                                                                 "certifying": False},
+                     "machine": platform.machine(),
+                     "build": {key: os.environ[name] for key, name in
+                               (("commit", "GITHUB_SHA"), ("run_id", "GITHUB_RUN_ID"),
+                                ("run_attempt", "GITHUB_RUN_ATTEMPT"))
+                               if name in os.environ},
                      "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
                      "platform": sys.platform, "cells": {}}
     root = Path(tempfile.mkdtemp(prefix="gaze-f1-"))
     runner = Runner(binary, root, receipts)
     try:
         summary["version"] = runner.gaze("--version").stdout.decode().strip()
-        if release is not None:
-            check_gate_applies(release, summary["version"])
+        if target is not None:
+            check_binary(target, summary["version"], certifying=release is not None)
         runner.setup()
         for entry in manifest["cells"]:
             if only and entry["id"] != only:
@@ -832,6 +859,7 @@ def run_suite(binary: Path, receipts: Path, *, survey: bool, only: str | None,
     summary["result"], summary["problems"] = decide(summary["cells"], survey=survey)
     (receipts / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", "utf-8")
     print(json.dumps({"suite": suite, "spec_id": summary["spec_id"], "release_gate": release,
+                      "certifying": summary["certifying"], "rehearsal": summary["rehearsal"],
                       "counts": counts, "result": summary["result"],
                       "problems": summary["problems"]}, indent=2))
     return 1 if summary["result"] == "fail" else 0
@@ -845,8 +873,12 @@ def main(argv: list[str] | None = None) -> int:
     for command in (check, run):
         command.add_argument("--suite", choices=sorted(SUITES), default=CURRENT)
         command.add_argument("--release-gate", metavar="VERSION",
-                             help="the release gate for VERSION: current suite, empty ledger "
-                                  "unless RELEASE_EXCEPTIONS reviews an exception for it")
+                             help="certify VERSION: current suite, empty ledger unless "
+                                  "RELEASE_EXCEPTIONS reviews an exception for it; run accepts "
+                                  "only a binary reporting exactly VERSION")
+    run.add_argument("--rehearse-release", metavar="VERSION",
+                     help="apply VERSION's release-gate rules to an earlier candidate build; "
+                          "the receipt is non-certifying")
     run.add_argument("--binary", type=Path, required=True)
     run.add_argument("--receipts", type=Path, required=True)
     run.add_argument("--survey", action="store_true",
@@ -859,7 +891,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             return run_suite(args.binary, args.receipts, survey=args.survey, only=args.cell,
                              public=args.public_output, suite=args.suite,
-                             release=args.release_gate)
+                             release=args.release_gate, rehearse=args.rehearse_release)
         except (SuiteError, OSError, ValueError, KeyError) as error:
             print(f"f1-suite: {error}", file=sys.stderr)
             return 1

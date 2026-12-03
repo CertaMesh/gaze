@@ -159,12 +159,25 @@ missing or extra entry, another issue, refusal, status or phase, a leak, any
 upstream dispatch, any other failing cell, or a changed fixture. The exception
 never covers `proxy-gemini-phone-as-json-number` or any other cell.
 
-The non-required `F1 supported-workflow suite` workflow runs
-`run --suite v2 --release-gate 1.0.0 --public-output`, so every hosted run of
-the 1.0 candidate enforces this policy and records `release_gate` in its
-receipt. `run` refuses a release gate older than the version of the binary it
-tests, so that pin fails once the binary moves past 1.0.0 and has to be
-replaced by the next release's gate.
+Certification and rehearsal are separate:
+
+- `run ... --release-gate <version>` certifies a release. It accepts only a
+  binary whose `gaze --version` reports exactly that version, so the 1.0.0
+  gate refuses 0.17.0, 1.0.0-rc.1 and 1.0.1 builds. Its receipt records
+  `release_gate: "<version>"` and `certifying: true`.
+- `run ... --rehearse-release <version>` applies the same suite, ledger
+  exception and dispatch checks to a candidate built before the version bump.
+  It accepts that version or an earlier build, refuses a later one, and its
+  receipt records `release_gate: null`, `certifying: false` and the rehearsed
+  version. A rehearsal receipt is candidate evidence for that build, never
+  release evidence.
+
+Each receipt names the binary's SHA-256, its reported version, the platform
+and machine, and on GitHub the commit and workflow run. The non-required
+`F1 supported-workflow suite` workflow runs
+`run --suite v2 --rehearse-release 1.0.0 --public-output` on the pre-bump
+build. Certifying 1.0.0 needs a `--release-gate 1.0.0` run on the release
+binary.
 
 The exception expires with 1.0.0. Every other version, prereleases such as
 `1.0.0-rc.1` included, requires an empty ledger. A fix for #994 removes the

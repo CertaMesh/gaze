@@ -1,10 +1,13 @@
 """Integrity and ledger rules of the frozen F1 supported-workflow suite."""
 
+import contextlib
 import importlib.util
+import io
 import json
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 SUITE = Path(__file__).resolve().parents[1] / "f1"
@@ -234,21 +237,103 @@ class ReleaseGate(unittest.TestCase):
         self.assertEqual(result, "fail")
         self.assertIn("dispatch control", problems[0])
 
-    def test_a_release_gate_never_applies_to_a_later_binary(self):
-        for version in ("gaze 0.17.0", "gaze 1.0.0", "gaze 1.0.0-rc.1"):
-            f1.check_gate_applies("1.0.0", version)
-        for version in ("gaze 1.0.1", "gaze 1.1.0", "gaze 2.0.0"):
-            with self.subTest(version=version), self.assertRaisesRegex(f1.SuiteError, "does not apply"):
-                f1.check_gate_applies("1.0.0", version)
+    def test_certification_needs_the_exact_release_binary(self):
+        f1.check_binary("1.0.0", "gaze 1.0.0", certifying=True)
+        for version in ("gaze 0.17.0", "gaze 1.0.0-rc.1", "gaze 1.0.1", "gaze 2.0.0"):
+            with self.subTest(version=version), self.assertRaisesRegex(f1.SuiteError, "certifies only"):
+                f1.check_binary("1.0.0", version, certifying=True)
+        f1.check_binary("1.0.0-rc.1", "gaze 1.0.0-rc.1", certifying=True)
         with self.assertRaisesRegex(f1.SuiteError, "no version"):
-            f1.check_gate_applies("1.0.0", "gaze")
+            f1.check_binary("1.0.0", "gaze", certifying=True)
 
-    def test_hosted_run_enforces_the_1_0_gate_in_public_mode(self):
+    def test_rehearsal_takes_earlier_candidates_never_later_ones(self):
+        for version in ("gaze 0.17.0", "gaze 1.0.0-rc.1", "gaze 1.0.0"):
+            f1.check_binary("1.0.0", version, certifying=False)
+        for version in ("gaze 1.0.1", "gaze 1.1.0", "gaze 2.0.0"):
+            with self.subTest(version=version), self.assertRaisesRegex(f1.SuiteError, "later binary"):
+                f1.check_binary("1.0.0", version, certifying=False)
+
+    def run_faked(self, version, **kwargs):
+        """run_suite with the binary-driving Runner faked: the #994 cells refused
+        before dispatch and every other proxy cell dispatching once."""
+        known = {"error": "InvalidToken", "reason": None, "exit": None, "status": 502,
+                 "code": "InvalidToken", "phase": "RequestTransform"}
+
+        class Fake:
+            def __init__(self, *_args):
+                self.mock = mock.Mock(bodies=[])
+                self.log = mock.Mock()
+
+            def gaze(self, *_args, **_kwargs):
+                return mock.Mock(stdout=version.encode())
+
+            def setup(self):
+                pass
+
+            def run_cell(self, cell):
+                if cell["id"] in f1.RELEASE_EXCEPTIONS.get("1.0.0", {}).get("cells", ()) or \
+                        cell["id"] in ("proxy-anthropic-email-as-json-key",
+                                       "proxy-anthropic-phone-as-json-number",
+                                       "proxy-anthropic-tool-result-en",
+                                       "proxy-anthropic-tool-use-input-de"):
+                    raise f1.CellFailed("refusal", "refused", known)
+                if cell["surface"].startswith("proxy"):
+                    self.mock.bodies.append(("/x", b"{}"))
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(f1, "Runner", Fake), \
+                contextlib.redirect_stdout(io.StringIO()):
+            binary = Path(tmp) / "gaze"
+            binary.write_bytes(b"fake")
+            try:
+                code = f1.run_suite(binary, Path(tmp) / "r", survey=False, only=None,
+                                    public=True, **kwargs)
+            except f1.SuiteError as error:
+                return None, str(error)
+            return code, json.loads((Path(tmp) / "r/summary.json").read_text("utf-8"))
+
+    def test_only_an_exact_release_run_writes_a_certifying_receipt(self):
+        code, summary = self.run_faked("gaze 1.0.0", release="1.0.0")
+        self.assertEqual(code, 0)
+        self.assertEqual((summary["release_gate"], summary["certifying"], summary["rehearsal"]),
+                         ("1.0.0", True, None))
+        self.assertEqual(summary["result"], "known-failures-only")
+        for version in ("gaze 0.17.0", "gaze 1.0.0-rc.1", "gaze 1.0.1"):
+            with self.subTest(version=version):
+                code, error = self.run_faked(version, release="1.0.0")
+                self.assertIsNone(code)
+                self.assertIn("certifies only", error)
+
+    def test_a_rehearsal_receipt_never_certifies(self):
+        for version in ("gaze 0.17.0", "gaze 1.0.0-rc.1", "gaze 1.0.0"):
+            with self.subTest(version=version):
+                code, summary = self.run_faked(version, rehearse="1.0.0")
+                self.assertEqual(code, 0)
+                self.assertIsNone(summary["release_gate"])
+                self.assertIs(summary["certifying"], False)
+                self.assertEqual(summary["rehearsal"], {"release": "1.0.0", "certifying": False})
+                self.assertEqual(summary["counts"], {"pass": 33, "known": 4})
+                self.assertEqual(summary["spec_id"], f1.SPEC_ID_V2)
+                self.assertEqual(summary["version"], version)
+        _code, error = self.run_faked("gaze 1.0.1", rehearse="1.0.0")
+        self.assertIn("later binary", error)
+        _code, error = self.run_faked("gaze 1.0.0", release="1.0.0", rehearse="1.0.0")
+        self.assertIn("not both", error)
+
+    def test_a_rehearsal_enforces_the_same_exception(self):
+        with mock.patch.object(f1, "RELEASE_EXCEPTIONS", {}):
+            _code, error = self.run_faked("gaze 0.17.0", rehearse="1.0.0")
+        self.assertIn("empty ledger", error)
+        _code, error = self.run_faked("gaze 0.17.0", rehearse="1.0.0-rc.1")
+        self.assertIn("empty ledger", error)
+
+    def test_hosted_run_is_a_non_certifying_rehearsal_in_public_mode(self):
         workflow = (SUITE.parents[1] / ".github/workflows/f1-suite.yml").read_text("utf-8")
-        command = workflow[workflow.index("python3 -I checks/scripts/f1/run_f1_suite.py run"):].split("\n      - ", 1)[0]
-        for flag in ("--suite v2", "--release-gate 1.0.0", "--public-output"):
+        start = workflow.index("python3 -I checks/scripts/f1/run_f1_suite.py run")
+        command = workflow[start:].split("\n      - ", 1)[0]
+        for flag in ("--suite v2", "--rehearse-release 1.0.0", "--public-output"):
             self.assertIn(flag, command)
-        self.assertNotIn("--survey", command)
+        for flag in ("--release-gate", "--survey", "--cell"):
+            self.assertNotIn(flag, command)
 
     def test_release_gate_run_covers_every_cell(self):
         for kwargs in ({"survey": True, "only": None}, {"survey": False, "only": "cli-en-prose"}):
