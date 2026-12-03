@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from check_json_tool_replay import outcome
+from check_json_tool_replay import outcome, verdict
 
 
 def tool_call(arguments):
@@ -19,3 +19,18 @@ def test_openai_call_preserves_public_arguments_while_private_value_can_change(a
     raw = tool_call({"customerId": "synthetic-id", "days": 1})
     response = {"restore": {"exact": True}, "clean_text": json.dumps(tool_call(arguments))}
     assert outcome("OpenAI selector", raw, response) is expected
+
+
+def test_exact_versioned_overmask_is_known_only_while_it_is_the_workflow_failure():
+    uid = "agentic-test-D-prose-id-en-de_uncued_employee_id_compact_selector_name-0"
+    raw = '{"type":"tool_use","name":"STAFF883","input":{"verbose":false}}'
+    token = "<d5ba4e9f:Custom:license_plate_1>"
+    clean = raw.replace("STAFF883", token)
+    row = {"clean_text": clean, "restore": {"exact": True}, "manifest_spans": [
+        {"raw_start": 27, "raw_end": 35, "clean_start": 27, "clean_end": 27 + len(token),
+         "class": "custom:license_plate"}]}
+    assert verdict(uid, raw, row, "1.0.0") == "KNOWN"
+    assert verdict(uid, raw, row, None) == "FAIL"
+    assert verdict(uid, raw, dict(row, clean_text=clean.replace("false", "true")), "1.0.0") == "FAIL"
+    assert verdict(uid, raw, dict(row, restore={"exact": False}), "1.0.0") == "FAIL"
+    assert verdict(uid, raw, dict(row, clean_text=raw), "1.0.0") == "STALE"
