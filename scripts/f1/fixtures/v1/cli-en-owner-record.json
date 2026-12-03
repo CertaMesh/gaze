@@ -1,0 +1,27 @@
+{
+  "id": "cli-en-owner-record",
+  "surface": "cli",
+  "carrier": "text",
+  "language": "en",
+  "context": "owner-record",
+  "input": {
+    "text": "Please update the account of Zelmora Quentrix; confirmations go to z.quentrix@example.invalid.",
+    "context": {
+      "record": {
+        "full_name": "Zelmora Quentrix",
+        "email": "z.quentrix@example.invalid"
+      }
+    }
+  },
+  "sensitive": [
+    "Quentrix",
+    "Zelmora",
+    "example.invalid",
+    "z.quentrix@example.invalid"
+  ],
+  "expect": {
+    "kind": "protected",
+    "restore": "exact"
+  },
+  "asserts": []
+}

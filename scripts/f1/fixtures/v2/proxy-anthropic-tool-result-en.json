@@ -1,0 +1,64 @@
+{
+  "id": "proxy-anthropic-tool-result-en",
+  "surface": "proxy-serve",
+  "carrier": "anthropic-tool-result",
+  "language": "en",
+  "context": "none",
+  "input": {
+    "requests": [
+      {
+        "body": {
+          "model": "mock-model",
+          "max_tokens": 256,
+          "messages": [
+            {
+              "role": "user",
+              "content": "Who wrote in?"
+            },
+            {
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "tool_use",
+                  "id": "toolu_1",
+                  "name": "latest_message",
+                  "input": {
+                    "inbox": "support"
+                  }
+                }
+              ]
+            },
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "tool_result",
+                  "tool_use_id": "toolu_1",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Dr. Schmidt wrote to alice@example.invalid and asked for a call on +1-202-555-0142."
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "sensitive": [
+    "202-555-0142",
+    "2025550142",
+    "555-0142",
+    "Schmidt",
+    "alice@example.invalid",
+    "example.invalid"
+  ],
+  "expect": {
+    "kind": "protected",
+    "restore": "exact"
+  },
+  "asserts": []
+}
