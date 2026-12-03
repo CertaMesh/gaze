@@ -16,8 +16,14 @@
         "reclean_p95_ms": 2000,
         "restore_p95_ms": 50,
         "cold_start_max_ms": 3000,
-        "steady_rss_bytes": 1200000000,
+        "steady_rss_bytes": 1350000000,
         "peak_rss_bytes": 1500000000
+      },
+      "report_only": {
+        "reclean_p95_ms": {
+          "guard": "candidate_not_worse_than_base",
+          "known_miss": "Every measured laptop build misses it: in 2026-12 diagnostic runs the one-worker build (main behaviour) measured 3566 ms and the two-worker build 2878-2964 ms. Cutting re-clean cost is post-1.0 work."
+        }
       }
     },
     "server": {
@@ -75,6 +81,46 @@
         "single_session_server": "same binary, concurrency 1, 16 samples: turn p50 1284 ms, max 5981 ms, reclean median about 14.5 s; daemon CPU 2.37 cores averaged over 25 s"
       },
       "reinstate": "The server envelope gates the release again once the post-1.0 work that cuts per-turn CPU lands (Nym windows per turn first, then reclean), with a fresh quiet server receipt. The first amendment's condition still applies then: if the server misses only on turn p50, a further dated amendment may raise it, never above 420 ms."
+    },
+    {
+      "date": "2026-12-02",
+      "envelope": "laptop",
+      "change": {
+        "steady_rss_bytes": {
+          "from": 1200000000,
+          "to": 1350000000
+        }
+      },
+      "unchanged": "laptop peak RSS 1.5 GB and every latency, restore and cold-start budget; every server budget",
+      "reason": "Nym is about two thirds of a warm turn, and a turn's uncached Nym windows ran one at a time. Scoring them on two worker threads that share one ONNX Runtime session keeps piece scores bit-identical and is the only byte-identical change found that brings laptop p50 and p99 inside budget, but each worker holds its own activation buffers. With one worker the laptop misses p50 (291.9 ms against 250) and p99 (1260 ms against 1000) while steady RSS passes; with two it passes turn p50, p95 and p99, restore and cold start, but steady RSS lands at 1.23-1.27 GB. Re-clean p95 misses its 2000 ms budget with either count (3566 ms with one worker, 2964 ms with two); re-clean stays post-1.0 work and this amendment does not change it. Disabling the ONNX Runtime CPU arena raised two-worker steady RSS to 1.31 GB and disabling memory patterns left it at 1.25 GB, within run-to-run spread, so allocator tuning does not recover the difference. 1.35 GB covers the measured two-worker range with margin, stays under the unchanged 1.5 GB peak budget, and buys about 60 ms of p50 and about 290 ms of p99 for about 80 MB. Approved by the project owner on 2026-12-02.",
+      "measurements": {
+        "one_worker_fec93d3c": "laptop, 100 samples, --allow-noisy (about 2.1 ambient foreign cores): turn p50 291.9 ms, p95 489.6 ms, p99 1260.4 ms, reclean p95 3566 ms, cold start max 1643 ms, steady RSS 1147699200, peak RSS 1161134080; output digest c5a39f4a identical to main",
+        "two_workers_fec93d3c": "same conditions: turn p50 230.1 ms, p95 396.0 ms, p99 971.9 ms, reclean p95 2964 ms, cold start max 1619 ms, steady RSS 1227751424, peak RSS 1240793088; digest c5a39f4a",
+        "two_workers_allocator_variants": "same code plus allocator switches, same conditions (about 2.3 ambient foreign cores): default steady RSS 1269252096 (p50 227.6 ms, p99 970.4 ms); CPU arena off 1311145984 (p50 232.7 ms, p99 1026.3 ms); memory pattern off 1252900864 (p50 240.9 ms, p99 1010.4 ms); every digest c5a39f4a",
+        "per_worker_sessions_rejected": "one ORT session per worker with prepacked shared weights: steady RSS about 1.49 GB at 2 workers and 2.03 GB at 4, about 345 MB per worker"
+      },
+      "receipt": "A quiet laptop receipt of the merged two-worker default replaces these diagnostic measurements as the release evidence; this amendment does not waive the quiet rule."
+    },
+    {
+      "date": "2026-12-02",
+      "envelope": "laptop",
+      "change": {
+        "report_only": {
+          "from": {},
+          "to": {
+            "reclean_p95_ms": {
+              "guard": "candidate_not_worse_than_base",
+              "known_miss": "Every measured laptop build misses it: in 2026-12 diagnostic runs the one-worker build (main behaviour) measured 3566 ms and the two-worker build 2878-2964 ms. Cutting re-clean cost is post-1.0 work."
+            }
+          }
+        }
+      },
+      "unchanged": "the 2000 ms re-clean target itself, every other laptop budget (including the 1.35 GB steady RSS from the previous amendment), the laptop release gate, and every server budget and disposition",
+      "reason": "The decision to defer re-clean optimization past 1.0 leaves a target no build meets, so an absolute re-clean check would fail every candidate for a known, unrelated miss. For 1.0 the target stays published and every receipt reports it; the release gate instead requires a valid, matched, quiet pair in which the candidate's re-clean p95 is no higher than main's, compared unrounded with no tolerance. A base miss of any absolute budget never excuses a candidate miss. Decided by the project's coordinating thread on 2026-12-02.",
+      "measurements": {
+        "main_and_candidate_reclean": "diagnostic laptop runs, --allow-noisy: one worker (main behaviour) re-clean p95 3566 ms; two workers 2964 ms and 2878 ms; none under 2000 ms"
+      },
+      "reinstate": "Re-clean p95 gates absolutely again once the post-1.0 re-clean work lands and a quiet receipt meets 2000 ms."
     }
   ]
 }

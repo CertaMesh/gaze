@@ -371,9 +371,19 @@ pub mod test_support {
         net.backend()?.score_pieces(text)
     }
 
+    /// How many model windows a text of `piece_count` pieces is scored in.
+    pub fn window_count(piece_count: usize) -> usize {
+        decode::plan_windows(piece_count).len()
+    }
+
     /// Re-runs every reused window and compares all probability bits before decoding.
     /// Both views remain distinct. The second scan also verifies cross-scan reuse.
-    pub fn verify_window_reuse(net: &NymSafetyNet, text: &str) -> Result<usize, SafetyNetError> {
+    /// Returns `(verified windows, verified twins)`: a twin is a window repeated within
+    /// one text, whose fresh rows are compared against the rows reused from its first copy.
+    pub fn verify_window_reuse(
+        net: &NymSafetyNet,
+        text: &str,
+    ) -> Result<(usize, usize), SafetyNetError> {
         let _scope = InferenceRequest::verifying();
         let backend = net.backend()?;
         for view in [View::Stable, View::Neutral] {
@@ -385,7 +395,7 @@ pub mod test_support {
                 });
             }
         }
-        Ok(reuse::verified_windows())
+        Ok((reuse::verified_windows(), reuse::verified_twins()))
     }
 
     /// Replays captured model pieces through the production decoder and manifest correlation.
