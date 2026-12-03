@@ -1,0 +1,64 @@
+{
+  "id": "proxy-gemini-function-response-de",
+  "surface": "proxy-serve",
+  "carrier": "gemini-function-response",
+  "language": "de",
+  "context": "none",
+  "input": {
+    "requests": [
+      {
+        "body": {
+          "contents": [
+            {
+              "role": "user",
+              "parts": [
+                {
+                  "text": "Wer hat angerufen?"
+                }
+              ]
+            },
+            {
+              "role": "model",
+              "parts": [
+                {
+                  "functionCall": {
+                    "name": "lookup_caller",
+                    "args": {
+                      "ticket": "T-42"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "role": "user",
+              "parts": [
+                {
+                  "functionResponse": {
+                    "name": "lookup_caller",
+                    "response": {
+                      "caller": "Frau Dr. Schmidt bittet um Rückruf unter +49 171 3920042 oder per E-Mail an jonas.weber@example.invalid."
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "sensitive": [
+    "171 3920042",
+    "1713920042",
+    "3920042",
+    "Schmidt",
+    "example.invalid",
+    "jonas.weber@example.invalid"
+  ],
+  "expect": {
+    "kind": "protected",
+    "restore": "exact"
+  },
+  "asserts": []
+}

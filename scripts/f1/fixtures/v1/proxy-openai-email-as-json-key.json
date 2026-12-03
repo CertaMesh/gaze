@@ -1,0 +1,53 @@
+{
+  "id": "proxy-openai-email-as-json-key",
+  "surface": "proxy-serve",
+  "carrier": "openai-tool-call",
+  "language": "en",
+  "context": "none",
+  "input": {
+    "requests": [
+      {
+        "body": {
+          "model": "mock-model",
+          "messages": [
+            {
+              "role": "user",
+              "content": "Send the confirmation."
+            },
+            {
+              "role": "assistant",
+              "content": null,
+              "tool_calls": [
+                {
+                  "id": "call_1",
+                  "type": "function",
+                  "function": {
+                    "name": "send_mail",
+                    "arguments": "{\"recipients\": {\"alice@example.invalid\": \"to\"}}"
+                  }
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "tool_call_id": "call_1",
+              "content": "queued"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "sensitive": [
+    "alice@example.invalid",
+    "example.invalid"
+  ],
+  "expect": {
+    "kind": "refusal",
+    "error": "Untransformable",
+    "reason": null,
+    "status": null,
+    "exit": null
+  },
+  "asserts": []
+}

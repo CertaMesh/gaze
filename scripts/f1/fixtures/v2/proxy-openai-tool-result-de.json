@@ -1,0 +1,59 @@
+{
+  "id": "proxy-openai-tool-result-de",
+  "surface": "proxy-serve",
+  "carrier": "openai-tool-result",
+  "language": "de",
+  "context": "none",
+  "input": {
+    "requests": [
+      {
+        "body": {
+          "model": "mock-model",
+          "messages": [
+            {
+              "role": "user",
+              "content": "Wer hat angerufen?"
+            },
+            {
+              "role": "assistant",
+              "content": null,
+              "tool_calls": [
+                {
+                  "id": "call_1",
+                  "type": "function",
+                  "function": {
+                    "name": "lookup_caller",
+                    "arguments": "{\"ticket\":\"T-42\"}"
+                  }
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "tool_call_id": "call_1",
+              "content": "Frau Dr. Schmidt bittet um Rückruf unter +49 171 3920042 oder per E-Mail an jonas.weber@example.invalid. Ihre Anschrift lautet Musterstraße 12, 10115 Berlin, die Erstattung geht auf IBAN DE89 3704 0044 0532 0130 00."
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "sensitive": [
+    "10115",
+    "171 3920042",
+    "1713920042",
+    "3704 0044 0532 0130 00",
+    "3920042",
+    "DE89 3704",
+    "DE89370400440532013000",
+    "Musterstraße",
+    "Schmidt",
+    "example.invalid",
+    "jonas.weber@example.invalid"
+  ],
+  "expect": {
+    "kind": "protected",
+    "restore": "exact"
+  },
+  "asserts": []
+}
