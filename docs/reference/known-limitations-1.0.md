@@ -29,8 +29,25 @@ at a named sink; it does not exempt request bytes from detection. Do not turn
 off a class or preserve an entire namespace to work around these cases: the
 same shapes can hold private data. See the [policy reference](policy.md).
 
-The [workflow replay](../../scripts/bench/check_json_tool_replay.py) reports
-these as failures, not exceptions. The separate [critical-offset regression
+## Scoped workflow exception for 1.0.0
+
+The key in the first case belongs to a caller's `customer` object, not to a
+provider envelope. The three tool names are caller-chosen string **values**:
+one OpenAI `function.name` and two Anthropic-style `tool_use.name` values.
+Recognizing those positions does not authenticate the name or rule out a
+private identifier. No structural exemption applies during detection.
+
+By default the [workflow replay](../../scripts/bench/check_json_tool_replay.py)
+fails all broken cases. Only `check RESPONSES --exceptions-for 1.0.0` can
+report the nine listed cases as `KNOWN`. Each must have the reviewed raw byte
+range, manifest class, and exact replacement token. Replacing only that token
+with its source bytes in a diagnostic copy must satisfy the workflow check;
+the actual output still has to restore exactly. A fixed cell is `STALE` and
+fails until its exception is removed. A missing cell, changed failure, broken
+`null` literal, or failed sensitive-number refusal control still fails. This
+checks replay evidence, not the running binary's release identity.
+
+The separate [critical-offset regression
 gate](../../scripts/bench/json_structure_census.py) compares the same offsets
 on the base and candidate: pre-existing failures do not fail that gate **if
 they add no new critical bytes**. A regression-gate pass is not a zero-failure
