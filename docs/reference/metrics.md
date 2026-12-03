@@ -49,7 +49,7 @@ Source contract: [`RedactionEntry`](../../crates/gaze-types/src/lib.rs). Storage
 ### 1.1 `redaction_log` columns
 
 Every row emitted to a [`RedactionLogger`](../../crates/gaze-types/src/lib.rs)
-(canonical trait at `crates/gaze-types/src/lib.rs:2001`) maps 1:1 to a column
+(canonical trait at `crates/gaze-types/src/lib.rs`) maps 1:1 to a column
 in the `redaction_log` SQLite table when persisted via `SqliteLogger`. The
 schema is `CREATE TABLE`-on-first-use + idempotent `ALTER TABLE` migrations;
 see `crates/gaze-audit/src/sqlite.rs:133-308` for the migration block.
@@ -59,10 +59,10 @@ see `crates/gaze-audit/src/sqlite.rs:133-308` for the migration block.
 | `source` | `TEXT NOT NULL` | Detector or recognizer source identifier emitting the row. | Free string |
 | `recognizer_id` | `TEXT NULL` | Stable semantic recognizer identifier, e.g. `email.global`. Rows written before v0.7 are backfilled as `legacy_unversioned`. | Free string |
 | `recognizer_version_id` | `TEXT NULL` | Versioned recognizer artifact/rule identifier for audit lineage. | Free string |
-| `class` | `TEXT NOT NULL` | Canonical PII class string: `email`, `name`, `location`, `organization`, or `custom:<name>`. Built-in serialization: `PiiClass::to_canonical_str` (`gaze-types/src/lib.rs:177`). | Closed enum (built-ins) + free string (`custom:*`) |
-| `action` | `TEXT NOT NULL` | Policy action applied. Closed serialization at `gaze-types/src/lib.rs:1849`: `tokenize` / `redact` / `format_preserve` / `generalize` / `preserve`. | `#[non_exhaustive]` enum |
+| `class` | `TEXT NOT NULL` | Canonical PII class string: `email`, `name`, `location`, `organization`, or `custom:<name>`. Built-in serialization: `PiiClass::to_canonical_str` (`gaze-types/src/lib.rs`). | Closed enum (built-ins) + free string (`custom:*`) |
+| `action` | `TEXT NOT NULL` | Policy action applied. Closed serialization at `gaze-types/src/lib.rs`: `tokenize` / `redact` / `format_preserve` / `generalize` / `preserve`. | `#[non_exhaustive]` enum |
 | `field_name` | `TEXT NULL` | Structured-field name when the row came from a `RawDocument::Structured` document. | Free string |
-| `document_kind` | `TEXT NOT NULL` | Source document kind. Closed: `structured` / `text` (`gaze-types/src/lib.rs:1859`). | `#[non_exhaustive]` enum |
+| `document_kind` | `TEXT NOT NULL` | Source document kind. Closed: `structured` / `text` (`gaze-types/src/lib.rs`). | `#[non_exhaustive]` enum |
 | `conflict_loser` | `INTEGER NOT NULL` | `1` when the row records a candidate that *lost* conflict resolution (paired with a separate winner row); `0` otherwise. | Closed (boolean) |
 | `decided_by` | `TEXT NOT NULL DEFAULT 'none'` | Conflict tier that decided the outcome. See §2 for the full enum. | `#[non_exhaustive]` enum |
 | `created_at` | `INTEGER NULL` | Epoch-millisecond timestamp. | Numeric (i64 ms) |
@@ -70,11 +70,11 @@ see `crates/gaze-audit/src/sqlite.rs:133-308` for the migration block.
 | `snapshot_scheme` | `TEXT NOT NULL DEFAULT 'gaze.snapshot.v1.sha256-salted'` | Snapshot-reference scheme name. Constant [`DEFAULT_SNAPSHOT_SCHEME`](../../crates/gaze-audit/src/query.rs) at `gaze-audit/src/query.rs:3`. | Closed string |
 | `snapshot_alg` | `TEXT NOT NULL DEFAULT 'SHA-256'` | Hash algorithm used by the snapshot scheme. Constant `DEFAULT_SNAPSHOT_ALG` at `gaze-audit/src/query.rs:4`. | Closed string |
 | `snapshot_key_version` | `INTEGER NULL` | Key-rotation generation for the snapshot scheme. | Numeric (i64) |
-| `validator_fail_reason` | `TEXT NULL` | Closed validator-failure reason when `ConflictTier::ValidatorVeto` rejected the candidate. JSON-serialized [`ValidatorFailReason`](../../crates/gaze-types/src/lib.rs) at `gaze-types/src/lib.rs:336`. | `#[non_exhaustive]` enum (see §1.2) |
-| `ambiguity_record` | `TEXT NULL` | JSON-encoded [`AmbiguityRecord`](../../crates/gaze-types/src/lib.rs) at `gaze-types/src/lib.rs:290` for family-level fallbacks. | `#[non_exhaustive]` struct |
+| `validator_fail_reason` | `TEXT NULL` | Closed validator-failure reason when `ConflictTier::ValidatorVeto` rejected the candidate. JSON-serialized [`ValidatorFailReason`](../../crates/gaze-types/src/lib.rs) at `gaze-types/src/lib.rs`. | `#[non_exhaustive]` enum (see §1.2) |
+| `ambiguity_record` | `TEXT NULL` | JSON-encoded [`AmbiguityRecord`](../../crates/gaze-types/src/lib.rs) at `gaze-types/src/lib.rs` for family-level fallbacks. | `#[non_exhaustive]` struct |
 | `collision_family` | `TEXT NULL` | Collision-family name that influenced this decision. | Free string (bundled families reserved in [`RESERVED_BUNDLED_FAMILIES`](../../crates/gaze-types/src/lib.rs) in `gaze-types`) |
 | `collision_variant` | `TEXT NULL` | Variant name within `collision_family`. | Free string |
-| `fallback_triggered` | `TEXT NULL` | Safety-net fallback reason when fallback policy handled the row. JSON-serialized [`FallbackReason`](../../crates/gaze-types/src/lib.rs) at `gaze-types/src/lib.rs:1737`. | `#[non_exhaustive]` enum (see §1.2) |
+| `fallback_triggered` | `TEXT NULL` | Safety-net fallback reason when fallback policy handled the row. JSON-serialized [`FallbackReason`](../../crates/gaze-types/src/lib.rs) at `gaze-types/src/lib.rs`. | `#[non_exhaustive]` enum (see §1.2) |
 
 The full list is also exported as the constant
 [`AUDIT_RESTRICTED_COLUMNS`](../../crates/gaze-audit/src/query.rs), which `audit export` selects from. New
@@ -145,7 +145,7 @@ restricted-columns allowlist
 | `safety_net_id` | `TEXT NOT NULL` | Backend identifier (`opf`, `nym-small-int8`, ...). | Free string (registered by adopter) |
 | `raw_label` | `TEXT NOT NULL` | Raw backend label after validation/mapping. Never source text. | Free string (backend-defined) |
 | `mapped_class` | `TEXT NOT NULL` | Mapped Gaze `PiiClass` canonical string. | Closed enum + `custom:*` |
-| `leak_kind` | `TEXT NOT NULL` | One of `uncovered` / `partial_bleed` / `class_mismatch`. See [`LeakKind`](../../crates/gaze-types/src/lib.rs) at `gaze-types/src/lib.rs:1170`. | `#[non_exhaustive]` enum |
+| `leak_kind` | `TEXT NOT NULL` | One of `uncovered` / `partial_bleed` / `class_mismatch`. See [`LeakKind`](../../crates/gaze-types/src/lib.rs) at `gaze-types/src/lib.rs`. | `#[non_exhaustive]` enum |
 | `span_len` | `INTEGER NOT NULL` | Length of the suspect span in bytes. | Numeric (i64) |
 | `document_kind` | `TEXT NOT NULL` | `structured` / `text`. | `#[non_exhaustive]` enum |
 | `field_path` | `TEXT NULL` | Optional structured-document field path (e.g. `$.user.email`). | Free string |
@@ -157,7 +157,7 @@ restricted-columns allowlist
 | `backend_id` | `TEXT NULL` | Backend-supplied identifier; redundant with `safety_net_id` but distinct field. | Free string |
 | `backend_version` | `TEXT NULL` | Backend version string (e.g. ONNX model SHA prefix). | Free string |
 | `decoding_params_hash` | `TEXT NULL` | Hash of canonical decoding parameters for replay determinism. | Hex string |
-| `telemetry_kind` | `TEXT NULL` | Set for non-suspect telemetry rows (`locale_skipped`). See [`LeakReportTelemetry`](../../crates/gaze-types/src/lib.rs) at `gaze-types/src/lib.rs:1190`. | `#[non_exhaustive]` enum |
+| `telemetry_kind` | `TEXT NULL` | Set for non-suspect telemetry rows (`locale_skipped`). See [`LeakReportTelemetry`](../../crates/gaze-types/src/lib.rs) at `gaze-types/src/lib.rs`. | `#[non_exhaustive]` enum |
 
 ### 1.4 `AuditFilter` query dimensions
 
@@ -259,7 +259,7 @@ fallback row for `fallback_triggered`, and the winner for
 
 Source: trait [`SafetyNet`](../../crates/gaze-types/src/lib.rs); context
 [`SafetyNetContext`](../../crates/gaze-types/src/lib.rs); error [`SafetyNetError`](../../crates/gaze-types/src/lib.rs)
-at `gaze-types/src/lib.rs:1623`. Implementations under
+at `gaze-types/src/lib.rs`. Implementations under
 `crates/gaze-recognizers/src/safety_net/`. Benchmark harness:
 `crates/gaze-recognizers/benches/safety_net_matrix.rs`; pinned snapshot:
 `crates/gaze-recognizers/benches/safety_net_matrix_snapshot.json`. Deep-dives:
@@ -394,8 +394,8 @@ locale gating.
 | `id() -> &str` | Stable recognizer identifier (e.g. `email.global`, `phone.national.de`). | Free string (per-recognizer-stable) |
 | `supported_class() -> &PiiClass` | PII class emitted by this recognizer. | Closed enum + `custom:*` |
 | `token_family() -> &str` | Token-family label used for output token shape. | Free string |
-| `validator_kind() -> Option<ValidatorKind>` | Validator declared by this recognizer; pre-resolver validator-veto runs on it. Default `None`. | Closed enum ([`ValidatorKind`](../../crates/gaze-types/src/lib.rs) at `gaze-types/src/lib.rs:399`) |
-| `locales() -> &[LocaleTag]` | Locale tags where this recognizer activates. Empty / unset defaults to `[Global]`. | `#[non_exhaustive]` enum ([`LocaleTag`](../../crates/gaze-types/src/lib.rs) at `gaze-types/src/lib.rs:2067`) |
+| `validator_kind() -> Option<ValidatorKind>` | Validator declared by this recognizer; pre-resolver validator-veto runs on it. Default `None`. | `#[non_exhaustive]` enum ([`ValidatorKind`](../../crates/gaze-types/src/lib.rs) at `gaze-types/src/lib.rs`) |
+| `locales() -> &[LocaleTag]` | Locale tags where this recognizer activates. Empty / unset defaults to `[Global]`. | `#[non_exhaustive]` enum ([`LocaleTag`](../../crates/gaze-types/src/lib.rs) at `gaze-types/src/lib.rs`) |
 
 Versioned-rule lineage attaches to *candidates*, not recognizers:
 
@@ -445,7 +445,7 @@ default > system default); see
 [`docs/explanation/policy/locale-chain.md`](../explanation/policy/locale-chain.md). The
 recognizer-side gate is `Recognizer::locales()` intersected with the active
 `LocaleChain` via [`LocaleChain::intersects`](../../crates/gaze-types/src/lib.rs)
-at `crates/gaze-types/src/lib.rs:2193`. When a recognizer skips because of
+at `crates/gaze-types/src/lib.rs`. When a recognizer skips because of
 locale gating in a SafetyNet pass, a `LeakReportTelemetry::LocaleSkipped`
 event is emitted and surfaces as `safety_net_log.telemetry_kind = locale_skipped`.
 
@@ -524,7 +524,7 @@ backends separately.
 
 ### 5.5 Session-id propagation
 
-`SafetyNetContext::session_id` (`gaze-types/src/lib.rs:994`) carries the
+`SafetyNetContext::session_id` (`gaze-types/src/lib.rs`) carries the
 audit session identifier into Pass 3; the field appears on
 `redaction_log.session_id` and `safety_net_log.session_id` (§1.1, §1.3) and
 is filtered via `AuditFilter::session_id`. There is no `Pipeline`-level
@@ -685,9 +685,9 @@ error: `{"error":"<Variant>","exit":<N>, ...}`.
 | Exit code | When | `error` field | Stability |
 |---|---|---|---|
 | `0` | Success. With SafetyNet active: `leak_report.stats.suspect_count = 0` is the "no leaks" contract. | n/a | Stable |
-| `1` | Stdin parse / empty input / input-too-large / invalid-encoding. | `StdinParse` / `EmptyInput` / `InputTooLarge` / `InvalidEncoding` | Closed |
-| `2` | Config-level error: policy malformed, unsupported policy schema, ISO-8601 parse failure on `audit purge`, pinned SafetyNet artifact missing. | `PolicyConfig` / `PolicySchemaUnsupported` / `AuditPurgeIso8601` / `SafetyNetArtifactMissing` | Closed |
-| `3` | Runtime fail-closed: SafetyNet config rejected, SafetyNet runtime suspect (strict mode), safety-net fallback refusal (stderr adds the closed `reason`: `safety_net_fallback_overlap_conflict`, `_validator_veto`, `_anchor_missing` or `_residual_suspect`), pipeline error, unknown token at restore, invalid signature, invalid blob version, blob expired. The dedicated "audit-logger fatal" path also exits 3 via `std::process::exit(3)` (`crates/gaze-cli/src/logger.rs:12`). | `SafetyNetConfig` / `SafetyNet` / `SafetyNetFallback` / `Pipeline` / `UnknownToken` / `InvalidSignature` / `InvalidBlobVersion` / `BlobExpired` | Closed |
+| `1` | Stdin parse / empty input / input-too-large / invalid-encoding / `gaze eval` schema mismatch. | `StdinParse` / `EmptyInput` / `InputTooLarge` / `InvalidEncoding` / `EvalSchema` | Closed |
+| `2` | Config-level error: policy malformed, unsupported policy schema, ISO-8601 parse failure on `audit purge`, pinned SafetyNet artifact missing, `gaze setup` failure, conflicting safety-net flags, a policy-selected safety net that cannot be attached, missing `gaze index` NER model. | `PolicyConfig` / `PolicySchemaUnsupported` / `AuditPurgeIso8601` / `SafetyNetArtifactMissing` / `Setup` / `SafetyNetUsage` / `SafetyNetConfig` / `IndexNerModelMissing` | Closed |
+| `3` | Runtime fail-closed: SafetyNet backend cannot start (a policy-selected safety net that this build or bundle cannot attach is exit `2` instead, except in `gaze index`), SafetyNet runtime suspect (strict mode), safety-net fallback refusal (stderr adds the closed `reason`: `safety_net_fallback_overlap_conflict`, `_validator_veto`, `_anchor_missing` or `_residual_suspect`), pipeline error, unknown token at restore, invalid signature, invalid blob version, blob expired. The dedicated "audit-logger fatal" path also exits 3 via `std::process::exit(3)` (`crates/gaze-cli/src/logger.rs:12`). | `SafetyNetConfig` / `SafetyNet` / `SafetyNetFallback` / `Pipeline` / `UnknownToken` / `InvalidSignature` / `InvalidBlobVersion` / `BlobExpired` | Closed |
 | `4` | I/O, policy-file-open, or session-file error (`--session-out` path exists or cannot be written; `--session-file` missing, unreadable, or not a session file). | `Io` / `PolicyOpen` / `SessionFile` | Closed |
 | `5` | Document subcommand error (feature `document` only). | `Document` | Closed |
 | `6` | MCP subcommand error (feature `mcp` only). | `Mcp` | Closed |
