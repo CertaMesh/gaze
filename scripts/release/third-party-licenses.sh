@@ -2,6 +2,7 @@
 # Write the third-party licence file shipped next to each release binary.
 #
 # Usage: scripts/release/third-party-licenses.sh <output> [features]
+# [features] defaults to GAZE_RELEASE_FEATURES in .github/workflows/release-build.yml.
 #
 # Lists every Rust crate linked into `gaze` with its licence text (via
 # cargo-about and about.toml), then appends the notices of C/C++ and ported
@@ -17,11 +18,18 @@ if [ "$#" -lt 1 ]; then
   exit 2
 fi
 output="$1"
-# Keep in step with GAZE_RELEASE_FEATURES in .github/workflows/release-build.yml.
-features="${2:-document proxy}"
 
 root="$(cd "$(dirname "$0")/../.." && pwd -P)"
 cd "$root"
+
+# Default to the exact feature set release binaries are built with, so the
+# licence file covers every crate they link.
+release_features="$(sed -n 's/^ *GAZE_RELEASE_FEATURES: *//p' .github/workflows/release-build.yml)"
+if [ -z "$release_features" ] || [ "$(printf '%s\n' "$release_features" | wc -l)" -ne 1 ]; then
+  echo "third-party-licenses: expected one GAZE_RELEASE_FEATURES in .github/workflows/release-build.yml" >&2
+  exit 1
+fi
+features="${2:-${release_features//,/ }}"
 
 # The vendored notices describe one ONNX Runtime release. Refuse to ship them
 # for another: an ort-sys bump must update the notices in the same change.
@@ -80,7 +88,7 @@ with open(sys.argv[2], "a", encoding="utf-8") as out:
         out.write("=" * 80 + "\n\n" + text.rstrip("\n") + "\n")
 PYTHON
 
-for name in LICENSE ThirdPartyNotices.txt; do
+for name in LICENSE ThirdPartyNotices.txt SOURCE.txt; do
   {
     echo
     echo "================================================================================"
@@ -90,3 +98,18 @@ for name in LICENSE ThirdPartyNotices.txt; do
     cat "scripts/release/notices/onnxruntime-$ort_version-$name"
   } >> "$output"
 done
+
+# dob_judge.rs in gaze-recognizers adapts code from gline-rs, which is not a
+# crate dependency, so cargo-about does not list it. Upstream has no NOTICE file.
+{
+  echo
+  echo "================================================================================"
+  echo "gline-rs (Frédérik Bilhaut), commit f1f8923a7af972855909302a843063d958f69d95"
+  echo "================================================================================"
+  echo
+  echo "Prompt tokenization, word masks and span tensors in gaze-recognizers"
+  echo "src/dob_judge.rs are adapted from gline-rs, https://github.com/fbilhaut/gline-rs,"
+  echo "licensed under the Apache License, Version 2.0:"
+  echo
+  cat scripts/release/notices/gline-rs-f1f8923a-LICENSE.txt
+} >> "$output"
