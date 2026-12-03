@@ -56,6 +56,7 @@ import benchmark_cache
 import capture_identity
 import past_capture
 import stage_timing as stages
+from toolchain_identity import IdentityLedger, producer_tools
 import benchmark_spec  # noqa: E402
 import run_no_opf_benchmark as runner  # noqa: E402
 
@@ -130,6 +131,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--release-tag", help="exact tag required for verified reuse")
     parser.add_argument("--cache-dir", type=Path)
     parser.add_argument("--no-cache", action="store_true")
+    parser.add_argument("--identity-key-file", type=Path,
+                        help="write full-response commitments for a fresh compiler comparison")
     parser.add_argument("--configs", required=True)
     parser.add_argument("--policy", type=Path, help="policy for the policy-file config")
     parser.add_argument("--agentic-layers", action="store_true", help="measure generated layers too")
@@ -168,6 +171,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="explicit independent contract capture for replay-equivalence checks only",
     )
     args = parser.parse_args(argv)
+    if args.identity_key_file and not (
+        args.build and args.binary_profile == 'release' and args.no_cache and args.agentic_layers
+        and args.max_documents is None and args.configs == 'policy-file' and not args.cross_check
+    ):
+        parser.error('identity evidence requires a fresh full release build and all four policy-file layers')
     if (args.scored_labels is not None or args.agentic_scored_labels is not None) and not args.cross_check:
         parser.error("capture once, then use rescore.py; independent capture requires --cross-check")
     return args
@@ -211,6 +219,7 @@ def _run(args: argparse.Namespace) -> Path:
     ).stdout
     if harness_status.strip():
         raise PastReleaseError(f"harness checkout is dirty: {HARNESS_ROOT}")
+    tools = producer_tools(release_root) if args.identity_key_file else None
     if args.build:
         binary, build_receipt = subject_build.build(
             release_root, configs, release=args.binary_profile == "release", builder=subject_build.cargo_build_binary)
@@ -243,7 +252,8 @@ def _run(args: argparse.Namespace) -> Path:
     available = score.apply_scored_label_contract(available, contract)
     documents = score.apply_scored_label_contract(documents, contract)
 
-    probe = runner.build_validator_probe(HARNESS_ROOT, release=True)
+    identity = IdentityLedger(args.identity_key_file.read_bytes()) if args.identity_key_file else None
+    probe = runner.build_validator_probe(release_root if identity else HARNESS_ROOT, release=True)
     metadata, dataset_report = runner.composite_dataset_report(dataiku_report, negative_report)
     prepared = (
         agentic.prepare(HARNESS_ROOT, args.agentic_scored_labels)
@@ -276,6 +286,15 @@ def _run(args: argparse.Namespace) -> Path:
     output_record = output.with_name("observations-v1.jsonl.gz")
     cache_dir = runner.observation_cache_dir(HARNESS_ROOT, args.cache_dir)
     evidence = stages.CURRENT.get()
+
+    def identity_inputs():
+        return past_capture.effective_inputs(HARNESS_ROOT, release_root, args, binary, probe, parameters, environment)
+
+    if identity is not None:
+        registered = HARNESS_ROOT / 'docs/reference/benchmarks/specifications' / (spec['id'].split(':')[1] + '.json')
+        if json.loads(registered.read_text()) != spec:
+            raise PastReleaseError('identity capture requires a registered common specification')
+        inputs_before = identity_inputs()
 
     def read_key():
         try:
@@ -328,6 +347,7 @@ def _run(args: argparse.Namespace) -> Path:
     measurements = records.filter_measurements(complete_measurements, available)
     record_writer = records.RecordWriter(
         original_available, complete_measurements,
+        identity_ledger=identity,
         corpus_sha256=dataset_report["integrity"]["sha256"], binary=binary,
         extra_documents=(
             [record.to_document() for record in agentic.generate(agentic.PUBLISHED_PARTITION)]
@@ -423,6 +443,15 @@ def _run(args: argparse.Namespace) -> Path:
     card["observation_record"] = record_writer.write(
         output.with_name("observations-v1.jsonl.gz"), card, add_reference=True
     )
+    if identity is not None:
+        subject_build.validate(card, _sha256(binary))
+        if producer_tools(release_root) != tools or identity_inputs() != inputs_before:
+            raise PastReleaseError('subject inputs changed during identity capture')
+        runner.write_json(output.with_name('full-response-identity.json'), {
+            **identity.receipt(spec), 'source': build_receipt, 'tools': tools,
+            'inputs': inputs_before[0], 'policy_dependencies': inputs_before[1],
+            'observations_sha256': card['observation_record']['sha256'],
+        })
     runner.write_json(output, card)
     if cache_key is not None:
         runner.store_observations_if_unchanged(cache_dir, cache_key, output_record, read_key)

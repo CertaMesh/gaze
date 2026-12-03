@@ -149,8 +149,8 @@ The fresh producer proof continues to build offline in its own scratch checkout.
 To reproduce one shard after installing cargo-nextest 0.9.146:
 
 ```bash
-export RUSTC="$(rustup which --toolchain 1.96.0 rustc)"
-export RUSTDOC="$(rustup which --toolchain 1.96.0 rustdoc)"
+export RUSTC="$(rustup which --toolchain 1.100.1 rustc)"
+export RUSTDOC="$(rustup which --toolchain 1.100.1 rustdoc)"
 python3 scripts/ci/test_shards.py collect --output target/shard-evidence/cli
 cargo nextest run --workspace --all-features --profile ci --no-fail-fast \
   -E "$(python3 scripts/ci/test_shards.py filter cli)"
@@ -171,7 +171,7 @@ error, not a snapshot change; bind Cargo and both child compiler tools
 explicitly:
 
 ```bash
-GAZE_TOOLCHAIN=1.96.0
+GAZE_TOOLCHAIN=1.100.1
 GAZE_CARGO="$(rustup which --toolchain "$GAZE_TOOLCHAIN" cargo)"
 GAZE_RUSTC="$(rustup which --toolchain "$GAZE_TOOLCHAIN" rustc)"
 GAZE_RUSTDOC="$(rustup which --toolchain "$GAZE_TOOLCHAIN" rustdoc)"

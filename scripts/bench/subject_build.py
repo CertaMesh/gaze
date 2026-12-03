@@ -90,6 +90,7 @@ def validate(card, binary_sha256=None):
 
 def cargo_build_binary(repo_root: Path, configs: tuple[str, ...], *, release: bool = False) -> Path:
     command = [
+        "rustup", "run", score.pinned_toolchain(repo_root),
         "cargo",
         "build",
         "--locked",

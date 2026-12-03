@@ -2,7 +2,7 @@
 name = "gaze-pii"
 version = "0.17.0"
 edition = "2021"
-rust-version = "1.89"
+rust-version = "1.100"
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
@@ -32,7 +32,7 @@ anyhow = "1"
 base64 = "0.22"
 dashmap = "6"
 ed25519-dalek = "2"
-gaze-recognizers = { path = "../gaze-recognizers", version = "0.17.0", optional = true }
+gaze-recognizers = { workspace = true, optional = true }
 gaze-types = { workspace = true }
 hex = "0.4"
 hmac = "0.12"

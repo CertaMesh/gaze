@@ -57,4 +57,4 @@ fn label(class: &PiiClass) -> &'static str {
 
 ## MSRV
 
-`rust-version = "1.89"` (matches the workspace).
+`rust-version = "1.100"` (matches the workspace).

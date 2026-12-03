@@ -873,7 +873,7 @@ The [identity-checker specification](../../docs/reference/benchmarks/specificati
 The [K v9 specification](../../docs/reference/benchmarks/specifications/e0a171dc1281049687dd0c12ce9c9cacc76500b9671dfde98ce67da6a10f2dfd.json) changes only `known_record_cells.py` for K v9. C/A/D/R capture inputs and layer IDs are unchanged.
 The [Linux reuse specification](../../docs/reference/benchmarks/specifications/10370312be79e9cac1520f1dd6df77023f18b0e0de45a878d383d703d6930cc0.json) updates Linux cache resolution and cache diagnostics. The changed capture code gives C/A/D/R new layer IDs without changing their populations.
 The [built-in rule certification specification](../../docs/reference/benchmarks/specifications/f18c03a980243ab1a107d3c772c29c14a03157ce9c224f72028f99b717f91e53.json) adds certification for isolated built-in rule changes measured against the exact main predecessor. Only the certifier digest changes; all four layer IDs bind it.
-The [current specification](../../docs/reference/benchmarks/specifications/531d32da294d111ccf38e192d3c8bfce8027559051acde546cf848c192a24911.json) measures the [chat and prose-ID populations](../../docs/reference/benchmarks/specifications/f2680df580d999cb7363c3f4f245bf7acbc5a4a4a0e92517a8cb51c69ba75bd2.json) with the updated harness. See the [chat benchmark history](../../docs/reference/benchmarks/README.md#names-in-chat-chat-branch-v32).
+The [current specification](../../docs/reference/benchmarks/specifications/9570be9427132d5e519d03dc0a2b130aa5dd02008473f6c91f776a7e18360737.json) measures the [chat and prose-ID populations](../../docs/reference/benchmarks/specifications/f2680df580d999cb7363c3f4f245bf7acbc5a4a4a0e92517a8cb51c69ba75bd2.json) with the updated harness. See the [chat benchmark history](../../docs/reference/benchmarks/README.md#names-in-chat-chat-branch-v32).
 Previous manifests retain their original identities.
 Preserve old manifests when the specification changes. Binary, policy, models, host,
 and measured Git revision remain subject provenance. Changing those subject
@@ -1190,6 +1190,22 @@ replacement values. Replay checks manifest/trace agreement under the declared
 adapter and rejects contradictory runner options. Relabelling a legacy record
 cannot turn a response the current validator refuses into admissible evidence.
 Records with adapter declarations but without this evidence require recapture.
+
+For a compiler comparison, use one clean measuring checkout and one isolated
+subject checkout per compiler. Run `rescore_past_release.py` with `--build
+--binary-profile release --no-cache --agentic-layers --configs policy-file`
+and each subject's setup policy. Set `RUSTUP_TOOLCHAIN` to the subject pin and
+`RUSTC` and `RUSTDOC` to its absolute `rustup which` paths. Add
+`--identity-key-file <private-file>` on both sides, using the same 32 random
+bytes. Do not commit the key. This mode builds the validator from the subject,
+not the measuring checkout. It writes `full-response-identity.json` alongside
+the ordinary observations. Compare the entire `layers` objects for equality
+under the same registered specification. They commit to each full response,
+including refusals, before compaction. Only numeric `timing.clean_ms`,
+`timing.restore_ms`, `timing.post_policy_scan_ms` and `timing.total_ms` are
+normalized; arrays retain order and null remains distinct from absence. The
+receipt also binds each side's tools, executables and observation file. Replay
+each observation file under v1 and v2; equal totals alone do not prove identity.
 
 The existing committed v0.14.0, v0.15.0, v0.15.1, v0.16.0 and v0.17.0 ledger rows
 have no specification identity. Their historical metrics and provenance remain

@@ -25,9 +25,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # 1.96.0
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # 1.100.1
         with:
-          toolchain: 1.96.0
+          toolchain: 1.100.1
       - name: Install nightly toolchain for dylint
         run: rustup toolchain install nightly-2025-09-18 --component rustc-dev,rust-src,llvm-tools-preview
       - name: Cache cargo registry and git
@@ -46,7 +46,7 @@ jobs:
           path: |
             ~/.cargo/bin/cargo-dylint
             ~/.cargo/bin/dylint-link
-          key: dylint-tools-${{ runner.os }}-${{ runner.arch }}-rust-1.96.0-dylint-6.0.4
+          key: dylint-tools-${{ runner.os }}-${{ runner.arch }}-rust-1.100.1-dylint-6.0.4
       - name: Install cargo-dylint
         if: steps.dylint-tools.outputs.cache-hit != 'true'
         run: cargo install --locked --version 6.0.4 cargo-dylint dylint-link

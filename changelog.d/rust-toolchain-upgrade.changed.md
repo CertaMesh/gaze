@@ -1,0 +1,1 @@
+- **Breaking:** All Gaze crates now require Rust 1.100 or later, including the dashboard. Source consumers on older minor versions must upgrade; the repository and CI pin Rust 1.100.1. Prebuilt binaries do not require Rust.

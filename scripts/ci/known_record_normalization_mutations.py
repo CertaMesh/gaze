@@ -61,7 +61,7 @@ def main():
         if original != committed:
             raise SystemExit(f"Commit {relative} before mutation probing")
         originals[source] = original
-    environment = dict(os.environ, CARGO_BUILD_JOBS="4", RUSTUP_TOOLCHAIN="1.96.0", GAZE_DISABLE_OS_KEYSTORE="1")
+    environment = dict(os.environ, CARGO_BUILD_JOBS="4", RUSTUP_TOOLCHAIN="1.100.1", GAZE_DISABLE_OS_KEYSTORE="1")
     for name, relative, before, after, package, binary, test in PROBES:
         source = ROOT/relative
         original = originals[source]

@@ -2,7 +2,7 @@
 name = "gaze-document"
 version = "0.17.0"
 edition = "2021"
-rust-version = "1.89"
+rust-version = "1.100"
 license = "Apache-2.0 OR MIT"
 repository = "https://github.com/CertaMesh/gaze"
 homepage = "https://github.com/CertaMesh/gaze"

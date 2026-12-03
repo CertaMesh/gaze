@@ -772,7 +772,6 @@ impl Pipeline {
         reject_unprotected_suspects(text, manifest, report.report)
     }
 
-    #[allow(clippy::too_many_arguments)]
     /// Protect one stretch of a leaf between owned tokens. A whole-input field becomes a
     /// fragment when tokens split the leaf; a carried JSON document's scalars are split into
     /// pieces so a scalar cut by an owned token is a fragment and the rest stay complete.

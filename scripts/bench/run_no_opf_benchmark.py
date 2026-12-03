@@ -94,7 +94,7 @@ def build_validator_probe(repo_root: Path, *, release: bool) -> Path:
         [
             "rustup",
             "run",
-            "1.96.0",
+            score.pinned_toolchain(repo_root),
             "cargo",
             "build",
             "--locked",

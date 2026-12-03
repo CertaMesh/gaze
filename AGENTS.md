@@ -115,7 +115,7 @@ the original commit and provenance, but a review copy cannot import that pass.
 Tests and feature checks are not reusable because optional shared models can
 change outside Git. The Python suite also consults external release builds.
 
-The environment binds Cargo, trybuild, and rustdoc to Rust 1.96.0 through rustup
+The environment binds Cargo, trybuild, and rustdoc to Rust 1.100.1 through rustup
 proxies, with four build jobs. Install rustup under `~/.cargo` and the pinned
 rustfmt and clippy components. Never export `CARGO_TARGET_DIR`, including to the
 worktree's own `target/`. Nested mutation gates require cwd-relative targets.

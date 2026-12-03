@@ -2,7 +2,7 @@
 name = "feature-graph-probe"
 version = "0.0.0"
 edition = "2021"
-rust-version = "1.89"
+rust-version = "1.100"
 publish = false
 description = "CI probe that runs published library feature graphs without dev-dependency unification"
 

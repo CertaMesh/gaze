@@ -96,6 +96,7 @@ def test_descendant_absolute_toolchain_cargo_is_blocked(tmp_path, monkeypatch, d
 ])
 def test_descendant_actual_producer_is_blocked(tmp_path, monkeypatch, producer):
     _, marker = synthetic_native_tools(tmp_path, monkeypatch)
+    (tmp_path / 'rust-toolchain.toml').write_text('[toolchain]\nchannel = "synthetic"\n')
     module = producer.split('.')[0]
     code = 'from pathlib import Path;import ' + module + ';root=Path(' + repr(str(tmp_path)) + ');' + producer
     with pytest.raises(AssertionError, match='native Cargo is disabled by pytest'):

@@ -2199,13 +2199,9 @@ impl Pipeline {
                 return Ok(true);
             }
         }
-        if self.optimization_config.skip_class_gating
+        Ok(self.optimization_config.skip_class_gating
             && !manifest.spans.is_empty()
-            && !has_residual_gold_shape(clean_text)
-        {
-            return Ok(true);
-        }
-        Ok(false)
+            && !has_residual_gold_shape(clean_text))
     }
 
     fn safety_nets_len(&self) -> usize {

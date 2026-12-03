@@ -128,7 +128,8 @@ def capture(repo, binary, probe, output, seed=SEED, partition="published"):
     if (binary.name != "clean_for_bench" or binary.parent.name != "examples"
             or profile not in ("debug", "release") or not binary.is_relative_to(repo)):
         raise ValueError("producer must be a checkout-owned debug/release example")
-    command = ["rustup", "run", "1.96.0", "cargo", "build", "--locked",
+    toolchain = score.pinned_toolchain(repo)
+    command = ["rustup", "run", toolchain, "cargo", "build", "--locked",
                "-p", "gaze-recognizers", "--example", "clean_for_bench", "--all-features",
                "--target-dir", str(binary.parents[2])]
     if profile == "release":
@@ -140,8 +141,9 @@ def capture(repo, binary, probe, output, seed=SEED, partition="published"):
                 "runtime": score.git_metadata(repo),
                 "binary_sha256": score.sha256_file(binary), "records": {}}
     manifest["producer_binding"] = {
+        "checkout_toolchain": toolchain,
         "toolchain": subprocess.check_output(
-            ["rustup", "run", "1.96.0", "rustc", "--version"], text=True).strip(),
+            ["rustup", "run", toolchain, "rustc", "--version"], cwd=repo, text=True).strip(),
         "profile": profile, "fresh_locked_build": True,
         "example_source_sha256": score.sha256_file(repo /
             "crates/gaze-recognizers/examples/clean_for_bench.rs"),
