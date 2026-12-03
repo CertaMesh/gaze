@@ -1,0 +1,191 @@
+{
+  "schema_version": 1,
+  "spec_id": "gaze-f1-suite-v2:77e389ba16e619f343b9e5bc550a18a232d3a5a6b5a059ab1f6d8394987fda2f",
+  "cells": [
+    {
+      "id": "cli-de-owner-record",
+      "path": "fixtures/v2/cli-de-owner-record.json",
+      "sha256": "6fb95e545fbbe9fda49a26f07510ba77d54fe97eb3c89ef74f33dfa14fc94b93"
+    },
+    {
+      "id": "cli-de-prose",
+      "path": "fixtures/v2/cli-de-prose.json",
+      "sha256": "5785d9008a87bad3a2e910ae69f81ecde9606546a438df7db33f2fe6cfe485da"
+    },
+    {
+      "id": "cli-en-owner-record",
+      "path": "fixtures/v2/cli-en-owner-record.json",
+      "sha256": "b37d1e18cbce9210731d82681e65dbc9c313a03797841498cbee12f0e965d027"
+    },
+    {
+      "id": "cli-en-prose",
+      "path": "fixtures/v2/cli-en-prose.json",
+      "sha256": "4060442515ded197ad895b97d34be1a5c9ce50d785e7b2d58bb29bf3349790ea"
+    },
+    {
+      "id": "cli-en-uk-phone-iban",
+      "path": "fixtures/v2/cli-en-uk-phone-iban.json",
+      "sha256": "41b61e93d5b9d74ca0b2eb1fb796f30dc89cf5f5d5232a06e79d7f335db90e2a"
+    },
+    {
+      "id": "cli-forged-token-restore",
+      "path": "fixtures/v2/cli-forged-token-restore.json",
+      "sha256": "e9eec0c26b7b816688e445ad5e675bea71a2fd09c621d2c9170ddc408c08cae8"
+    },
+    {
+      "id": "cli-owner-value-too-short",
+      "path": "fixtures/v2/cli-owner-value-too-short.json",
+      "sha256": "6950effd7e960a44a4a0d9913389b70bb70380138693c72546c75cac4cd655dc"
+    },
+    {
+      "id": "daemon-cross-session-restore",
+      "path": "fixtures/v2/daemon-cross-session-restore.json",
+      "sha256": "f20245723a3e43340e683a28a3a5ffc4955709141ce000a51847fccfbbba6078"
+    },
+    {
+      "id": "daemon-de-owner-record",
+      "path": "fixtures/v2/daemon-de-owner-record.json",
+      "sha256": "0dbbba3dfc9ebdb68ae1c6ff686ece8f0e513f685d09654dac7281f21547bd2b"
+    },
+    {
+      "id": "daemon-de-session",
+      "path": "fixtures/v2/daemon-de-session.json",
+      "sha256": "5236d030ae728f2fa9039f17b1f017e09815c02985b96a582774e7aa803d5a1c"
+    },
+    {
+      "id": "daemon-en-session",
+      "path": "fixtures/v2/daemon-en-session.json",
+      "sha256": "9fdaf57ff971f5a996bb76c5d131d08818e46fc1db7c3b5891194ab4c2f66976"
+    },
+    {
+      "id": "daemon-malformed-frame",
+      "path": "fixtures/v2/daemon-malformed-frame.json",
+      "sha256": "43ecc2482b83bf8053aa9bc2e66d46f9fee99b8750651ceec29807bbce00f557"
+    },
+    {
+      "id": "daemon-multi-turn-restore",
+      "path": "fixtures/v2/daemon-multi-turn-restore.json",
+      "sha256": "751522e4ea54e89d052824f583fc1467f455079ed099b70b055e92f1c8b31cb6"
+    },
+    {
+      "id": "mcp-doctor-profile",
+      "path": "fixtures/v2/mcp-doctor-profile.json",
+      "sha256": "f002a7203af3faede73b45c86da954b93e863baa894c1d0aa8f36b8e95163ba5"
+    },
+    {
+      "id": "mcp-read-text-de",
+      "path": "fixtures/v2/mcp-read-text-de.json",
+      "sha256": "e7f87634b1f5bcbaa5c09097954f6f4a54d8d1d8d8ec6e574a345313e0d17db0"
+    },
+    {
+      "id": "mcp-read-text-en",
+      "path": "fixtures/v2/mcp-read-text-en.json",
+      "sha256": "a9ab966f75bc3afd9bc64c510a91e25253f80b660245b10224efd683b8a39e50"
+    },
+    {
+      "id": "mcp-same-connection-multi-call",
+      "path": "fixtures/v2/mcp-same-connection-multi-call.json",
+      "sha256": "bdd0325a4473a150ef4ec1a1d1e2e42ec95a70b71a58770d391362c303ef4f60"
+    },
+    {
+      "id": "mcp-separate-connections",
+      "path": "fixtures/v2/mcp-separate-connections.json",
+      "sha256": "f3904c8d5b66b8e7217698ca2c830c9afe6c542c5143aec7c9f91a92f290af7b"
+    },
+    {
+      "id": "proxy-anthropic-email-as-json-key",
+      "path": "fixtures/v2/proxy-anthropic-email-as-json-key.json",
+      "sha256": "12c9963be380b379feed0f26edd4504f479c1fbbbd1290b84377f83530742479"
+    },
+    {
+      "id": "proxy-anthropic-history-multi-turn-en",
+      "path": "fixtures/v2/proxy-anthropic-history-multi-turn-en.json",
+      "sha256": "bfbe4e80110d5010a97d9d64746afa3180e5f242aa6b0eb98b8d7829adf338c7"
+    },
+    {
+      "id": "proxy-anthropic-name-with-iban-en",
+      "path": "fixtures/v2/proxy-anthropic-name-with-iban-en.json",
+      "sha256": "03b9d7ca00ee3d3248044fc42ab403664282e4988cceada7725af8d0217582a8"
+    },
+    {
+      "id": "proxy-anthropic-phone-as-json-number",
+      "path": "fixtures/v2/proxy-anthropic-phone-as-json-number.json",
+      "sha256": "0f42746bc1390e4791554e792d098f38a914ebdb71f984058101c24b106a59a7"
+    },
+    {
+      "id": "proxy-anthropic-text-en",
+      "path": "fixtures/v2/proxy-anthropic-text-en.json",
+      "sha256": "e9eec607536b7b101349b8fdee34f9b66bc707672b80fa81d08a5c42e0afeb19"
+    },
+    {
+      "id": "proxy-anthropic-tool-result-en",
+      "path": "fixtures/v2/proxy-anthropic-tool-result-en.json",
+      "sha256": "9550a46e2ff004c6c3296711248a19577e719ce5ac19191ab0777b0edb9468db"
+    },
+    {
+      "id": "proxy-anthropic-tool-use-input-de",
+      "path": "fixtures/v2/proxy-anthropic-tool-use-input-de.json",
+      "sha256": "bbf573f985b96c8e254722432cd71c7bc0abb49f4dcd72a96fb2015402af4b43"
+    },
+    {
+      "id": "proxy-gemini-function-call-args-en",
+      "path": "fixtures/v2/proxy-gemini-function-call-args-en.json",
+      "sha256": "b82345339cb404b8c44ddb2dbb362f3d157de8606159671094a40c6d0d8bef52"
+    },
+    {
+      "id": "proxy-gemini-function-response-de",
+      "path": "fixtures/v2/proxy-gemini-function-response-de.json",
+      "sha256": "7361b505af1e7cd92bfb31a832051921ccf97c99a3d141647cde96c67b2b4427"
+    },
+    {
+      "id": "proxy-gemini-phone-as-json-number",
+      "path": "fixtures/v2/proxy-gemini-phone-as-json-number.json",
+      "sha256": "eec243ff0b6c1f20797834e4cbbca5dd2badd44f7426bb4b4b07f55d1300e461"
+    },
+    {
+      "id": "proxy-gemini-text-de",
+      "path": "fixtures/v2/proxy-gemini-text-de.json",
+      "sha256": "707480eb627a62b7bdeed121d72407a8d09789f47fb96d605f3d7444f7be0784"
+    },
+    {
+      "id": "proxy-openai-chat-de",
+      "path": "fixtures/v2/proxy-openai-chat-de.json",
+      "sha256": "3542791f5596ad312f69b98aa39f6a07b256704242699c0ad426775c483ce133"
+    },
+    {
+      "id": "proxy-openai-chat-en",
+      "path": "fixtures/v2/proxy-openai-chat-en.json",
+      "sha256": "a31daa8bd3e95744686935dab9a7a5227ba31a9426f766747967ab66f27d81ba"
+    },
+    {
+      "id": "proxy-openai-email-as-json-key",
+      "path": "fixtures/v2/proxy-openai-email-as-json-key.json",
+      "sha256": "53fb5c7bd882daf6908aafbcd438c283f990a3679b1a55d93890ba7ef748a7e0"
+    },
+    {
+      "id": "proxy-openai-session-multi-turn",
+      "path": "fixtures/v2/proxy-openai-session-multi-turn.json",
+      "sha256": "8264de32ebb3a183ffeff9e0e6e402b2e8db77079407671f5064bb66b8124abb"
+    },
+    {
+      "id": "proxy-openai-sse-en",
+      "path": "fixtures/v2/proxy-openai-sse-en.json",
+      "sha256": "f6bfae7fdaa4727e8c1142c1008cead9c61ba0242f587460a6b4284d95bd54b4"
+    },
+    {
+      "id": "proxy-openai-tool-call-args-en",
+      "path": "fixtures/v2/proxy-openai-tool-call-args-en.json",
+      "sha256": "7eba6fb5bf7f9f62fec771e7185d2acd5932ad86807e3626b8653c34bdce3362"
+    },
+    {
+      "id": "proxy-openai-tool-result-de",
+      "path": "fixtures/v2/proxy-openai-tool-result-de.json",
+      "sha256": "7a93395b40d5e5d4a581f0df64469822e2b7b72d3945e90f4b3b280aec8127a1"
+    },
+    {
+      "id": "proxy-start-replay-and-dead-daemon",
+      "path": "fixtures/v2/proxy-start-replay-and-dead-daemon.json",
+      "sha256": "2f97f92b63130522c96ce33dd81565d75f7981f25cdba6176ce30ec21220c9c2"
+    }
+  ]
+}

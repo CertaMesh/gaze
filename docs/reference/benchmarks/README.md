@@ -1328,13 +1328,21 @@ v1, v2, v3 and v4. Contract v4 is the headline; v1 and v2 remain the release gat
 Never repeat inference for a scoring contract. Independent equivalence checks
 require the runner's explicit `--cross-check` flag.
 
-Release evidence must be measured with `--no-cache`. Reusable base captures
-carry `capture_cache`, which links their exact input key to `run-evidence.json`;
+Run every release benchmark with one command,
+[`scripts/release/release_all.py`](../../../scripts/release/release_all.py).
+It plans, runs and gates the candidate against the previous release; the
+[release skill](../../../.claude/skills/release/SKILL.md) lists the benchmarks
+and the gate rule. The commands below are the steps it runs for the own corpus.
+
+The release candidate is captured fresh, with `--no-cache`. Past releases and
+competitors are admitted only by verified reuse whose full key matches; a miss
+recomputes and never falls back to a nearby entry. Reusable captures carry
+`capture_cache`, which links their exact input key to `run-evidence.json`;
 the original scorecard bytes and measurement timestamps remain unchanged.
 That sidecar identifies the current execution as a hit or miss and records stage
 wall/CPU times. The release-history renderer cannot validate this local sidecar
-and refuses reusable base scorecards, as well as legacy `cache_replay: true`
-scorecards. See [capture reuse and timing](../../../scripts/bench/README.md#capture-reuse-and-timing)
+and refuses reusable scorecards for the candidate row, as well as legacy
+`cache_replay: true` scorecards. See [capture reuse and timing](../../../scripts/bench/README.md#capture-reuse-and-timing)
 for the input key and integrity checks.
 
 ```bash

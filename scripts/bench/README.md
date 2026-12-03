@@ -328,9 +328,11 @@ unresolved native inputs bypass reuse. External safety-net execution, loader
 injection, external Python import roots and external ORT overrides also bypass it. Hashing the complete
 build/runtime environment and runtime deliberately permits conservative misses. Use
 `--no-cache` for fresh measurements or `--cache-dir` for another cache root.
-Release admission still requires `--no-cache`: its existing renderer cannot
-validate the linked local run evidence and refuses reusable base scorecards.
-This change does not expand historical or competitor cache admission.
+A release candidate is always captured fresh with `--no-cache`: the release
+renderer cannot validate the linked local run evidence and refuses a reusable
+scorecard for the candidate row. Past releases and competitors are admitted
+only by verified reuse whose full key matches; a miss recomputes and never
+falls back. `scripts/release/release_all.py` runs the release this way.
 
 Each runner execution writes `run-evidence.json`, including on failure. It
 reports build wall/CPU, native startup/model-load, detection and restore by

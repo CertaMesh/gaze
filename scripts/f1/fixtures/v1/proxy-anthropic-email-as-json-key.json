@@ -1,0 +1,60 @@
+{
+  "id": "proxy-anthropic-email-as-json-key",
+  "surface": "proxy-serve",
+  "carrier": "anthropic-tool-use",
+  "language": "en",
+  "context": "none",
+  "input": {
+    "requests": [
+      {
+        "body": {
+          "model": "mock-model",
+          "max_tokens": 256,
+          "messages": [
+            {
+              "role": "user",
+              "content": "Send the confirmation."
+            },
+            {
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "tool_use",
+                  "id": "toolu_1",
+                  "name": "send_mail",
+                  "input": {
+                    "recipients": {
+                      "alice@example.invalid": "to"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "tool_result",
+                  "tool_use_id": "toolu_1",
+                  "content": "queued"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "sensitive": [
+    "alice@example.invalid",
+    "example.invalid"
+  ],
+  "expect": {
+    "kind": "refusal",
+    "error": "Untransformable",
+    "reason": null,
+    "status": null,
+    "exit": null
+  },
+  "asserts": []
+}
