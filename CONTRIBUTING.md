@@ -78,7 +78,7 @@ The workspace has 14 published crates plus the internal `xtask` and `feature-gra
 | `crates/gaze-proxy-dashboard` | Opt-in, memory-only inspection dashboard runtime for `gaze proxy`: a killable child process owns listener/auth/store/rendering while the parent owns bounded ingress and the registration-bound activation. Among Gaze crates it depends on exactly `gaze-types` + `gaze-inspection`; shipped behind the default-off `gaze-cli` `dashboard` feature and enforced by the `dashboard-isolation` xtask gate. |
 | `crates/xtask` | Internal repository gate runner: `bundle-tokenization-drift`, `fixture-citation-lint`, `trybuild-fixture-hygiene`, `ci-feature-matrix`, `class-map-override-safety`, `symmetric-potemkin`, `no-tenant-knowledge`, `cargo-metadata-audit-isolation` (Phase C), `dylint-gate` (Phase D), `dashboard-isolation`. |
 | `crates/feature-graph-probe` | Unpublished CI probe binary. Each feature selects one published library graph (for example `gaze-pii` with `--no-default-features`) and loads the bundled `core` rulepack in it, without dev-dependency feature unification. Run by `ci-feature-matrix`. |
-| `lint/dylint/` | Dylint lint crate hosting `gaze_module_isolation`. Detached workspace pinned to `nightly-2025-09-18`. |
+| `lint/dylint/` | Dylint lint crate hosting `gaze_module_isolation`. Detached workspace pinned to `nightly-2026-08-20`. |
 
 ## Run the PR checks
 
@@ -206,8 +206,8 @@ To run the compiled gate locally when touching audit-sink boundaries, install
 the same pinned tools as CI:
 
 ```bash
-rustup toolchain install nightly-2025-09-18 --component rustc-dev,rust-src,llvm-tools-preview
-cargo install --locked --version 6.0.4 cargo-dylint dylint-link
+rustup toolchain install nightly-2026-08-20 --component rustc-dev,rust-src,llvm-tools-preview
+cargo install --locked --version 6.4.0 cargo-dylint dylint-link
 GAZE_DYLINT_REQUIRED=1 cargo run -p xtask --locked -- dylint-gate
 ```
 

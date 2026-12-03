@@ -53,7 +53,7 @@ The workspace now has 14 published crates plus `xtask`; see the canonical
   `gaze-inspection`, never proxy/provider/private transports.
   `dashboard-isolation` enforces this behaviorally.
 - `gaze_module_isolation` Dylint lives in detached `lint/dylint/`, pinned to
-  `nightly-2025-09-18`; it replaces the removed `audit-metadata-only` syn walker.
+  `nightly-2026-08-20`; it replaces the removed `audit-metadata-only` syn walker.
 
 ## Universal rules (ALL agents)
 
