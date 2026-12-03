@@ -78,7 +78,12 @@ SPEC_ID_V2 = (
 SUITES = {"v1": (SPEC_ID_V1, "known-failures.json"), "v2": (SPEC_ID_V2, "known-failures-v2.json")}
 CURRENT = "v2"
 
-RELEASE = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?")
+# A SemVer release, prerelease allowed, build metadata (+...) not supported.
+_SEMVER = (r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
+           r"(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?")
+RELEASE = re.compile(_SEMVER)
+# The whole stdout of a successful `gaze --version`: one line, nothing else.
+VERSION_LINE = re.compile(rf"gaze ({_SEMVER})\n?")
 # The only exception to the empty-ledger release gate. Reviewed for release
 # 1.0.0 under F1 v2 and nothing else; it expires with that release, and every
 # other version, prereleases included, needs an empty ledger. It never covers
@@ -188,12 +193,27 @@ def check_ledger(ledger: list[dict], cell_ids: set[str], *, suite: str, survey: 
         check_release(ledger, suite, release)
 
 
-def binary_release(version_text: str) -> str:
-    """The release a binary reports in `gaze --version`, prerelease included."""
-    match = re.search(r"\b(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b", version_text)
+def binary_release(version_line: str) -> str:
+    """The complete release in a `gaze --version` line. Anything other than
+    exactly `gaze <version>`, build metadata included, is refused, never
+    truncated to a version it happens to contain."""
+    match = VERSION_LINE.fullmatch(version_line)
     if match is None:
-        raise SuiteError(f"no version in {version_text!r}")
+        raise SuiteError(f"unsupported version output {version_line[:80]!r}; "
+                         f"expected one line `gaze <version>`")
     return match.group(1)
+
+
+def read_version(result: subprocess.CompletedProcess) -> str:
+    """The version line of a successful `gaze --version`, validated in full."""
+    if result.returncode != 0:
+        raise SuiteError(f"gaze --version exited {result.returncode}")
+    try:
+        line = result.stdout.decode("utf-8")
+    except UnicodeDecodeError:
+        raise SuiteError("gaze --version printed non-UTF-8 output") from None
+    binary_release(line)
+    return line.rstrip("\n")
 
 
 def core_version(release: str) -> tuple[int, int, int]:
@@ -817,7 +837,7 @@ def run_suite(binary: Path, receipts: Path, *, survey: bool, only: str | None,
     root = Path(tempfile.mkdtemp(prefix="gaze-f1-"))
     runner = Runner(binary, root, receipts)
     try:
-        summary["version"] = runner.gaze("--version").stdout.decode().strip()
+        summary["version"] = read_version(runner.gaze("--version"))
         if target is not None:
             check_binary(target, summary["version"], certifying=release is not None)
         runner.setup()

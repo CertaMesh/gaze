@@ -243,8 +243,49 @@ class ReleaseGate(unittest.TestCase):
             with self.subTest(version=version), self.assertRaisesRegex(f1.SuiteError, "certifies only"):
                 f1.check_binary("1.0.0", version, certifying=True)
         f1.check_binary("1.0.0-rc.1", "gaze 1.0.0-rc.1", certifying=True)
-        with self.assertRaisesRegex(f1.SuiteError, "no version"):
+        with self.assertRaisesRegex(f1.SuiteError, "unsupported version output"):
             f1.check_binary("1.0.0", "gaze", certifying=True)
+
+    def test_only_a_complete_version_line_is_read(self):
+        self.assertEqual(f1.binary_release("gaze 1.0.0\n"), "1.0.0")
+        self.assertEqual(f1.binary_release("gaze 1.0.0-rc.1"), "1.0.0-rc.1")
+        unsupported = ("gaze 1.0.0+local", "gaze 1.0.0+local\n", "gaze 1.0.0 (abc1234)",
+                       "gaze-cli 1.0.0", "warning: x\ngaze 1.0.0", "gaze 1.0.0\nextra",
+                       "gaze 1.0.0\n\n", "  gaze 1.0.0", "gaze v1.0.0", "gaze 1.0",
+                       "gaze 01.0.0", "gaze 1.0.0-", "gaze 1.0.0-rc..1", "release 1.0.0", "")
+        for line in unsupported:
+            with self.subTest(line=line), self.assertRaisesRegex(f1.SuiteError, "unsupported"):
+                f1.binary_release(line)
+            with self.subTest(line=line, gate=True), self.assertRaises(f1.SuiteError):
+                f1.check_binary("1.0.0", line, certifying=True)
+        for release in ("1.0.0+local", "1.0.0-", "01.0.0"):
+            with self.subTest(release=release), self.assertRaisesRegex(f1.SuiteError, "version"):
+                f1.check_release([], "v2", release)
+
+    def test_version_command_must_succeed(self):
+        ok = mock.Mock(returncode=0, stdout=b"gaze 1.0.0\n")
+        self.assertEqual(f1.read_version(ok), "gaze 1.0.0")
+        for result in (mock.Mock(returncode=1, stdout=b"gaze 1.0.0\n"),
+                       mock.Mock(returncode=-9, stdout=b"gaze 1.0.0\n"),
+                       mock.Mock(returncode=0, stdout=b"gaze 1.0.0+local\n"),
+                       mock.Mock(returncode=0, stdout=b"\xff gaze 1.0.0\n")):
+            with self.subTest(result=result), self.assertRaises(f1.SuiteError):
+                f1.read_version(result)
+
+    def test_runs_refuse_a_bad_version_before_writing_a_receipt(self):
+        for kwargs in ({"release": "1.0.0"}, {"rehearse": "1.0.0"}, {}):
+            with self.subTest(**kwargs, case="failed command"):
+                code, error = self.run_faked("gaze 1.0.0", exit_code=2, **kwargs)
+                self.assertIsNone(code)
+                self.assertIn("exited 2", error)
+            with self.subTest(**kwargs, case="+local"):
+                code, error = self.run_faked("gaze 1.0.0+local", **kwargs)
+                self.assertIsNone(code)
+                self.assertIn("unsupported", error)
+            with self.subTest(**kwargs, case="multiline"):
+                code, error = self.run_faked("note: built locally\ngaze 1.0.0", **kwargs)
+                self.assertIsNone(code)
+                self.assertIn("unsupported", error)
 
     def test_rehearsal_takes_earlier_candidates_never_later_ones(self):
         for version in ("gaze 0.17.0", "gaze 1.0.0-rc.1", "gaze 1.0.0"):
@@ -253,7 +294,7 @@ class ReleaseGate(unittest.TestCase):
             with self.subTest(version=version), self.assertRaisesRegex(f1.SuiteError, "later binary"):
                 f1.check_binary("1.0.0", version, certifying=False)
 
-    def run_faked(self, version, **kwargs):
+    def run_faked(self, version, exit_code=0, **kwargs):
         """run_suite with the binary-driving Runner faked: the #994 cells refused
         before dispatch and every other proxy cell dispatching once."""
         known = {"error": "InvalidToken", "reason": None, "exit": None, "status": 502,
@@ -265,7 +306,7 @@ class ReleaseGate(unittest.TestCase):
                 self.log = mock.Mock()
 
             def gaze(self, *_args, **_kwargs):
-                return mock.Mock(stdout=version.encode())
+                return mock.Mock(stdout=version.encode() + b"\n", returncode=exit_code)
 
             def setup(self):
                 pass
