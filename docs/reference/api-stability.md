@@ -70,7 +70,7 @@ type means:
   relation, and an unknown kind rejects the policy.
 - `gaze_types::EvidenceKind` decides whether a value may propagate in the
   repeat-value sweep; only `Rule` propagates.
-- `gaze_types::JsonKind` follows the JSON grammar.
+- `gaze_types::json_tree::JsonKind` follows the JSON grammar.
 - `gaze::FieldPiece` and `gaze::PrefixCacheWriteMode` are two-way switches.
 - `gaze_types::inspection::*V1` wire enums are versioned.
 

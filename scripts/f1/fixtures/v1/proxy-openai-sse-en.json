@@ -1,0 +1,39 @@
+{
+  "id": "proxy-openai-sse-en",
+  "surface": "proxy-serve",
+  "carrier": "openai-chat-sse",
+  "language": "en",
+  "context": "none",
+  "input": {
+    "requests": [
+      {
+        "body": {
+          "model": "mock-model",
+          "messages": [
+            {
+              "role": "user",
+              "content": "Dr. Schmidt wrote to alice@example.invalid and asked for a call on +1-202-555-0142. Pay the refund to IBAN DE89 3704 0044 0532 0130 00."
+            }
+          ],
+          "stream": true
+        }
+      }
+    ]
+  },
+  "sensitive": [
+    "202-555-0142",
+    "2025550142",
+    "3704 0044 0532 0130 00",
+    "555-0142",
+    "DE89 3704",
+    "DE89370400440532013000",
+    "Schmidt",
+    "alice@example.invalid",
+    "example.invalid"
+  ],
+  "expect": {
+    "kind": "protected",
+    "restore": "exact"
+  },
+  "asserts": []
+}

@@ -1,0 +1,32 @@
+{
+  "id": "daemon-de-session",
+  "surface": "daemon",
+  "carrier": "jsonl-v1",
+  "language": "de",
+  "context": "none",
+  "input": {
+    "turns": [
+      {
+        "text": "Frau Dr. Schmidt bittet um Rückruf unter +49 171 3920042 oder per E-Mail an jonas.weber@example.invalid. Ihre Anschrift lautet Musterstraße 12, 10115 Berlin, die Erstattung geht auf IBAN DE89 3704 0044 0532 0130 00."
+      }
+    ]
+  },
+  "sensitive": [
+    "10115",
+    "171 3920042",
+    "1713920042",
+    "3704 0044 0532 0130 00",
+    "3920042",
+    "DE89 3704",
+    "DE89370400440532013000",
+    "Musterstraße",
+    "Schmidt",
+    "example.invalid",
+    "jonas.weber@example.invalid"
+  ],
+  "expect": {
+    "kind": "protected",
+    "restore": "exact"
+  },
+  "asserts": []
+}

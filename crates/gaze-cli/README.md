@@ -96,7 +96,7 @@ Flags:
 | `--ner-threshold <float>` | Override policy `[ner]` threshold. Must be between `0.0` and `1.0` inclusive. |
 | `--ner-model-dir <path>` | Override `[ner].model_dir` from policy. |
 | `--ner-locale <tag>` | Override `[ner].locale` from policy. |
-| `--rulepack-bundled <name[,name...]>` | Override `[policy.rulepacks].bundled`. Comma separated. `none` disables bundled packs, matching TOML `bundled = []`. A successful run without `core` or its `core-extended` alias prints a core-floor-off notice. `core-extended` is deprecated since v0.8.0; use `core --locale=<lang>` for explicit locale-gated activation. |
+| `--rulepack-bundled <name[,name...]>` | Override `[policy.rulepacks].bundled`. Comma separated. `none` disables bundled packs, matching TOML `bundled = []`. A successful run without `core` or its `core-extended` alias prints a core-floor-off notice. `core-extended` is deprecated since v0.8.0 and kept as an alias; use `core --locale=<lang>` for explicit locale-gated activation. |
 | `--rulepack-path <path>` | Override `[policy.rulepacks].paths`. Repeatable; keeps the default `core` bundle unless `--rulepack-bundled` overrides it. |
 | `--max-bytes <bytes>` | Stdin byte cap. Defaults to `10485760`. |
 | `--context-json <path>` | Typed context envelope with dictionaries, class map, fields, and caller record values. A record value too short for safe matching refuses the call with exit 8 and reason `caller_value_too_short`. |
@@ -107,6 +107,8 @@ Flags:
 | `--safety-net-add <backend>` | Adds one backend to the registry. Repeatable. First resolved backend wins for v1. The only registry-capable backend is `openai-filter`. |
 | `--openai-filter-command <path>` | Path to the local OpenAI Privacy Filter `opf` command. Required with the `openai-filter` backend. |
 | `--openai-filter-checkpoint <path>` | Path to the OPF checkpoint or model directory. Required with the `openai-filter` backend. |
+| `--openai-filter-operating-point <high-recall\|balanced\|high-precision>` | OpenAI Privacy Filter operating point, passed through when the `opf` command supports it. |
+| `--openai-filter-device <auto\|cpu\|cuda\|mps>` | Device for the OpenAI Privacy Filter subprocess. Defaults to `auto`, which lets `opf` decide. |
 | `--opf-command <path>` / `--opf-checkpoint <path>` | Registry-example aliases for the OpenAI Privacy Filter command and checkpoint. |
 | `--opf-locales <tag[,tag...]>` | Native locales for the OpenAI Privacy Filter registry entry. Empty keeps the backend default. |
 | `--nym-model-dir <path>` | Pinned Nym-small int8 bundle (`SHA256SUMS`, `config.json`, `model_int8.onnx`, `tokenizer.json`). Takes precedence over `GAZE_NYM_MODEL_DIR`, then policy `[safety_net.nym].model_dir`; install with `gaze setup --safety-net nym`. |
@@ -125,6 +127,16 @@ $ printf '%s' '{"session_blob":"<base64>","text":"Email <token> now"}' | gaze re
 ```
 
 `--restore-mode strict` (default) rejects unknown tokens. `tolerant` preserves them and returns `restore_warning`. Output is JSON by default; `--max-bytes` defaults to `10485760`.
+
+| Flag | Purpose |
+|------|---------|
+| `--restore-mode <strict\|tolerant>` | Unknown-token handling. Defaults to `strict`. |
+| `--policy <strict\|tolerant>` | Alias for `--restore-mode`, used by restore-boundary telemetry; it is not a policy file path. When both are given, `--policy` wins. |
+| `--format <json\|text>` | Output format. `text` reads and prints plain text and requires `--session-file`. |
+| `--telemetry` | Emit restore telemetry in the JSON response. |
+| `--audit-db <path>` | Optional SQLite redaction-log database for restore telemetry rows. |
+| `--max-bytes <bytes>` | Stdin byte cap; larger input exits `1` with `InputTooLarge`. Defaults to `10485760`. |
+| `--session-file <path>` | Session file from `gaze clean --session-out`; stdin and stdout are then plain text. |
 
 Plain-text form, with a session file from `gaze clean --session-out`:
 
@@ -282,6 +294,14 @@ them can be, and otherwise fail closed or redact per `index ingest --on-residual
 $ gaze index --safety-net nym --nym-model-dir <dir> ingest ./notes --on-residual strict
 ```
 
+A refused ingest writes nothing and reports the same typed errors as
+`gaze clean`. A confirmed value with no safe reversible rendering exits `8`
+with `{"error":"Untransformable","exit":8,"reason":"<reason>"}`. A failing
+safety net exits `3` with `{"error":"SafetyNet","exit":3,"variant":"<variant>"}`,
+such as `InvalidOutput` or `Timeout`. A fallback refusal exits `3` with
+`SafetyNetFallback` and its closed `reason`. None of these carry a `detail`
+string. See [Exit codes](#exit-codes).
+
 By default the index is written under `./.gaze-index/`, or the directory from
 `GAZE_INDEX_PATH`; `--index-path <dir>` overrides both. This store is sensitive
 owner-side material: it contains raw values needed for session-token translation,
@@ -409,9 +429,9 @@ Exit codes are defined by `CliError` in [`src/error.rs`](src/error.rs).
 | Exit | Variants |
 |------|----------|
 | `0` | Success, help, version output, or tolerant-mode safety-net runs that produced only stderr warnings. |
-| `1` | `StdinParse`, `EmptyInput`, `InputTooLarge`, `InvalidEncoding`. |
-| `2` | `PolicyConfig`, including unsupported format, invalid policy, invalid locale, invalid NER threshold, unknown rulepack, unsupported CLI column rules, `SafetyNetConfig` (missing backend command/checkpoint or safety-net flags supplied without the matching feature), or `SafetyNetArtifactMissing` (Axis-1 fail-closed when a backend's pinned artifact is absent, including a missing `SHA256SUMS`). |
-| `3` | `UnknownToken`, `InvalidSignature`, `InvalidBlobVersion`, `BlobExpired`, `Pipeline`, `SafetyNetFallback` (a fallback refused a residual it could not tokenize; stderr carries only the closed `safety_net_fallback_*` `reason`), sanitized panic path, and `SafetyNetFailure` variants: `Unavailable`, `WeightsMissing`, `ModelUnavailable`, `InputTooLarge`, `Timeout`, `Runtime`, `InvalidOutput`, `SuspectedLeak` (strict mode only). |
+| `1` | `StdinParse`, `EmptyInput`, `InputTooLarge`, `InvalidEncoding`, `EvalSchema` (`gaze eval` input that does not match the schema; carries `line` and `column` when known). |
+| `2` | `PolicyConfig`, including unsupported format, invalid policy, invalid locale, invalid NER threshold, unknown rulepack, unsupported CLI column rules; `PolicySchemaUnsupported`; `AuditPurgeIso8601`; `Setup` (`gaze setup` failed); `SafetyNetUsage` (conflicting safety-net flags, such as `--safety-net none` with another `--safety-net` value or `--safety-net-backend`, or `--safety-net-registry` with `--safety-net`); `SafetyNetConfig` when the policy selects a safety net this build or bundle cannot attach (Nym feature off, no Nym model directory, a bundle that fails verification; invalid `[safety_net.nym]` labels or thresholds are `PolicyConfig`, and `gaze index` reports a failed Nym bundle with exit `3`); `IndexNerModelMissing` (`gaze index`); or `SafetyNetArtifactMissing` (Axis-1 fail-closed when a backend's pinned artifact is absent, including a missing `SHA256SUMS`). |
+| `3` | `UnknownToken`, `InvalidSignature`, `InvalidBlobVersion`, `BlobExpired`, `Pipeline`, `SafetyNetFallback` (a fallback refused a residual it could not tokenize; stderr carries only the closed `safety_net_fallback_*` `reason`), sanitized panic path, `SafetyNetConfig` when a backend cannot start (missing OpenAI-filter command or checkpoint, or a safety-net flag without the matching build feature), and `SafetyNet` with a `variant` field: `Unavailable`, `WeightsMissing`, `ModelUnavailable`, `ModelIntegrityMismatch`, `InputTooLarge`, `Timeout`, `Runtime`, `InvalidOutput`, `SuspectedLeak` (strict mode only), `TolerantModeDisabled`, `Unknown`. |
 | `4` | `Io`, `PolicyOpen`, `SessionFile` (missing, existing, unreadable, or non-session `--session-out` / `--session-file` path). |
 | `8` | `Untransformable`: a confirmed sensitive value has no safe reversible rendering, so nothing was written. Includes caller record values too short for safe matching (`caller_value_too_short`). Stderr carries only the closed `reason`. |
 
