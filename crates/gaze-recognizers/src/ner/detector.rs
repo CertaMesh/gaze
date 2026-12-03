@@ -2,22 +2,20 @@ use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
 
-use gaze_types::{Detection, Detector, PiiClass, RecognizerRuntimeError};
+use gaze_types::{Detection, PiiClass};
 
 use super::backend::{load_backend, NerBackend};
 use super::decode;
 use super::error::NerLoadError;
 use super::loader::warn_on_label_vocab_mismatch;
-use super::types::{LabelMap, NerBackendKind, NerOptions, NerSpanResult};
+use super::types::{LabelMap, NerBackendKind, NerSpanResult};
 
-/// NER detector backed by a pinned local model artifact set. Multiple
-/// `NerDetector` instances with different backends may be stacked in the
-/// same `Pipeline`; span-conflict resolution picks winners across detectors.
+/// NER inference core: a verified backend, its identity, and one fallible
+/// scored-span operation. It applies no policy; [`super::NerRecognizer`] owns
+/// the score threshold and is the only detection entry point.
 pub struct NerDetector {
     pub(crate) backend_kind: NerBackendKind,
     pub(crate) recognizer_version_id: String,
-    pub(crate) locale: Option<String>,
-    pub(crate) threshold: f32,
     pub(crate) backend: Arc<dyn NerBackend>,
 }
 
@@ -26,8 +24,6 @@ impl fmt::Debug for NerDetector {
         f.debug_struct("NerDetector")
             .field("backend_kind", &self.backend_kind)
             .field("recognizer_version_id", &self.recognizer_version_id)
-            .field("locale", &self.locale)
-            .field("threshold", &self.threshold)
             .finish_non_exhaustive()
     }
 }
@@ -35,11 +31,7 @@ impl fmt::Debug for NerDetector {
 impl NerDetector {
     /// Full load: verify artifacts, initialize the configured backend.
     /// Fails closed on any load error.
-    pub fn load(model_dir: &Path) -> Result<Self, NerLoadError> {
-        Self::load_with_options(model_dir, NerOptions::default())
-    }
-
-    pub fn load_with_options(model_dir: &Path, options: NerOptions) -> Result<Self, NerLoadError> {
+    pub(crate) fn load(model_dir: &Path) -> Result<Self, NerLoadError> {
         let _constructor = gaze_types::perf_span!("model_constructor_ns");
         let verified = Self::verify_artifacts(model_dir)?;
         let backend_kind = verified.backend_kind;
@@ -58,8 +50,6 @@ impl NerDetector {
             recognizer_version_id = %recognizer_version_id,
             labels = label_count,
             id2label_size = id2label_len,
-            locale = options.locale.as_deref().unwrap_or(""),
-            threshold = options.threshold,
             model_dir = %model_dir_path.display(),
             "ner: detector registered"
         );
@@ -67,21 +57,11 @@ impl NerDetector {
         Ok(Self {
             backend_kind,
             recognizer_version_id,
-            locale: options.locale,
-            threshold: options.threshold,
             backend,
         })
     }
 
-    pub fn locale(&self) -> Option<&str> {
-        self.locale.as_deref()
-    }
-
-    pub fn backend_kind(&self) -> NerBackendKind {
-        self.backend_kind
-    }
-
-    pub fn recognizer_version_id(&self) -> &str {
+    pub(crate) fn recognizer_version_id(&self) -> &str {
         &self.recognizer_version_id
     }
 
@@ -137,38 +117,6 @@ impl NerDetector {
             subword_scores,
             document_text,
         )
-    }
-}
-
-impl Detector for NerDetector {
-    /// A model span: recorded, never swept.
-    fn evidence(&self) -> gaze_types::EvidenceKind {
-        gaze_types::EvidenceKind::Learned
-    }
-
-    fn detect(&self, input: &str) -> Vec<Detection> {
-        self.try_detect(input)
-            .expect("ner detector backend failure is fail-closed")
-    }
-
-    fn try_detect(&self, input: &str) -> Result<Vec<Detection>, RecognizerRuntimeError> {
-        self.detect_span_results(input)
-            .map(|detections| {
-                detections
-                    .into_iter()
-                    .map(|span| {
-                        Detection::new(
-                            span.span,
-                            span.class,
-                            format!("ner/{}", self.backend_kind.as_str()),
-                        )
-                    })
-                    .collect()
-            })
-            .map_err(|err| {
-                tracing::warn!(backend = self.backend_kind.as_str(), error = %err, "ner: backend detect failed");
-                RecognizerRuntimeError::new("ner", err.to_string())
-            })
     }
 }
 
@@ -413,8 +361,6 @@ mod detect_path_tests {
         let detector = NerDetector {
             backend_kind: NerBackendKind::Ort,
             recognizer_version_id: "ner.synthetic.v1".into(),
-            locale: None,
-            threshold: 0.0,
             backend: Arc::new(MidWordBackend),
         };
         let input = "ping jorunn vasquez-ellery now";
