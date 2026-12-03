@@ -16,7 +16,9 @@ not contain the OpenAI Privacy Filter safety net, `index` or `dashboard`.
 - Every GitHub Release ships `THIRD-PARTY-LICENSES.txt`, written by
   `scripts/release/third-party-licenses.sh`. It covers every Rust crate linked
   with the release feature set, C and C++ code vendored inside those crates, and
-  the ONNX Runtime 1.24.2 `LICENSE` and `ThirdPartyNotices.txt`.
+  the ONNX Runtime 1.24.2 `LICENSE` and `ThirdPartyNotices.txt`. It also points to
+  the ONNX Runtime and Eigen sources, and carries the attribution and Apache-2.0
+  licence of gline-rs, whose code `dob_judge.rs` adapts.
 - Models are not shipped. `gaze setup` downloads them from Hugging Face and prints
   a notice for each one it installs: the repository, revision, declared model-card
   licence, and a link to this page or to the Nym licence review.
@@ -46,6 +48,9 @@ not contain the OpenAI Privacy Filter safety net, `index` or `dashboard`.
   `crates/gaze-recognizers/src/ner/pinned.rs`. Gaze renames
   `onnx/model_int8.onnx` to `model.onnx` and adds its own `labels.json`, which is
   pinned with the other files.
+- **Notice:** setup names both the mirror and the base model, and links the
+  [AFL-3.0 text](https://opensource.org/license/afl-3-0-php) that both cards
+  declare.
 - **Release asset:** `SHA256SUMS.ner`. The release workflow regenerates it from
   Hugging Face and refuses to publish unless it is byte-identical to
   `DAVLAN_NER_SHA256SUMS` (`scripts/release/check_ner_sums.py`).
@@ -123,10 +128,43 @@ or pass another directory. Installs are atomic: download to a temporary
 directory, verify, then rename. To roll back, run the older Gaze release against
 a bundle that matches its pin.
 
-## Open rights questions
+## Rights questions
 
-Each question below is open. Gaze has recorded no decision and states no legal
-conclusion on any of them.
+Questions are numbered as first recorded. This page states no legal conclusion.
+
+### Decided
+
+The project decided these on 2026-12-03.
+
+2. **AFL-3.0 attribution.** Affects: Davlan NER. AFL-3.0 §6 asks derivative
+   works to retain copyright, licensing and Attribution Notices; the upstream
+   cards carry a licence tag and no copyright line or Attribution Notice.
+   Decision: setup prints the source, revision and declared licence, and links the
+   [AFL-3.0 text](https://opensource.org/license/afl-3-0-php).
+3. **AFL-3.0 on the ONNX conversion.** Affects: Davlan NER. The onnx-community
+   mirror re-declares `afl-3.0` with no statement from Davlan. Decision: cite both
+   the mirror and the base model, whose cards both declare AFL-3.0.
+6. **OPF checkpoint revision.** Affects: OPF. The checkpoint was downloaded from
+   Hugging Face without a revision. Decision: pin the Hugging Face revision as
+   well as the checkpoint digest, and enforce the digest at runtime. Not yet
+   implemented; until it is, OPF behaves as described above.
+7. **ONNX Runtime component set and distributor terms.** Affects: every release
+   binary. Decision: keep shipping the full upstream notices and add pointers to
+   the ONNX Runtime 1.24.2 and Eigen sources in `THIRD-PARTY-LICENSES.txt`. The
+   upstream ONNX Runtime repository has returned 404 since 2026-11-17, which the
+   pointer states.
+8. **gline-rs licence copy.** Affects: every release binary. Decision:
+   `THIRD-PARTY-LICENSES.txt` carries the gline-rs attribution and its Apache-2.0
+   licence text, taken from gline-rs at the adapted commit.
+9. **Homebrew formula.** Affects: `dist/homebrew/gaze.rb`. The formula installs
+   the v0.6.4 binary and declares `Apache-2.0`, which matches that release; Gaze is
+   `Apache-2.0 OR MIT` from v0.6.5. Decision: at the next release, update the
+   formula's version, checksum and licence together. Its licence does not change
+   while it still installs v0.6.4.
+
+### Open
+
+Gaze has recorded no decision on these.
 
 1. **Davlan NER training data.** Affects: Davlan NER. The
    [Davlan card](https://huggingface.co/Davlan/bert-base-multilingual-cased-ner-hrl)
@@ -138,17 +176,6 @@ conclusion on any of them.
    research under a licence agreement. Decision needed: whether these terms affect
    use of weights trained on that data, and whether Gaze keeps Davlan NER as the
    default model.
-2. **AFL-3.0 attribution.** Affects: Davlan NER. AFL-3.0 §6 asks derivative works
-   to retain copyright, licensing and Attribution Notices
-   ([licence text](https://opensource.org/license/afl-3-0-php)). The upstream cards
-   carry a licence tag and no copyright line or Attribution Notice. Gaze installs
-   a modified bundle (renamed model file, own `labels.json`) and prints the source
-   and declared licence. Decision needed: what attribution, if any, setup and the
-   docs must show.
-3. **AFL-3.0 on the ONNX conversion.** Affects: Davlan NER. The
-   [onnx-community mirror](https://huggingface.co/onnx-community/bert-base-multilingual-cased-ner-hrl-ONNX)
-   re-declares `afl-3.0` with no statement from Davlan. Decision needed: whether
-   Gaze may rely on the mirror's declaration or must cite the base model's licence.
 4. **GLiNER conversion without a licence.** Affects: GLiNER judge. The
    [pinned mirror card](https://huggingface.co/onnx-community/gliner_multi_pii-v1)
    declares no licence; the
@@ -161,28 +188,6 @@ conclusion on any of them.
    Apache-2.0). That data is LLM-annotated Pile text, whose sources have mixed
    terms, and earlier GLiNER releases were CC-BY-NC-4.0. Decision needed: whether
    the declared Apache-2.0 lineage is sufficient for an opt-in model.
-6. **OPF checkpoint revision.** Affects: OPF. The source is pinned to a commit
-   and its [LICENSE](https://github.com/openai/privacy-filter) is Apache-2.0, but
-   the [Hugging Face checkpoint](https://huggingface.co/openai/privacy-filter) is
-   downloaded without a revision and its repository has no LICENSE file. Decision
-   needed: whether to pin the Hugging Face revision as well as the digest.
-7. **ONNX Runtime component set and distributor terms.** Affects: every release
-   binary. `THIRD-PARTY-LICENSES.txt` ships the full ONNX Runtime 1.24.2
-   `ThirdPartyNotices.txt`, which includes MPL-2.0 Eigen. Which listed components
-   the pyke static build contains is unknown, and no terms for the
-   `cdn.pyke.io` binaries were found. Decision needed: whether the full upstream
-   notices are sufficient, whether MPL-2.0 source-availability terms apply, and
-   whether to build ONNX Runtime from source instead.
-8. **gline-rs licence copy.** Affects: every release binary. `dob_judge.rs`
-   adapts code from [gline-rs](https://github.com/fbilhaut/gline-rs)
-   (Apache-2.0), noted only in a source comment. `THIRD-PARTY-LICENSES.txt` lists
-   crates, so it does not include gline-rs. Decision needed: whether Apache-2.0
-   §4(a) requires shipping the gline-rs licence with release binaries.
-9. **Homebrew formula licence.** Affects: `dist/homebrew/gaze.rb`. The formula
-   installs the v0.6.4 binary and declares `Apache-2.0`, which matches that
-   release's `Cargo.toml`. Gaze is `Apache-2.0 OR MIT` from v0.6.5. Decision
-   needed: whether to keep publishing the formula, and if so to update its
-   version, checksum and licence together at the next release.
 
 The Nym training-data question is tracked in
 [Safety nets](../explanation/safety-net/safety-nets.md#licence-review-open).

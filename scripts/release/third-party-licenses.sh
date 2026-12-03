@@ -88,7 +88,7 @@ with open(sys.argv[2], "a", encoding="utf-8") as out:
         out.write("=" * 80 + "\n\n" + text.rstrip("\n") + "\n")
 PYTHON
 
-for name in LICENSE ThirdPartyNotices.txt; do
+for name in LICENSE ThirdPartyNotices.txt SOURCE.txt; do
   {
     echo
     echo "================================================================================"
@@ -98,3 +98,18 @@ for name in LICENSE ThirdPartyNotices.txt; do
     cat "scripts/release/notices/onnxruntime-$ort_version-$name"
   } >> "$output"
 done
+
+# dob_judge.rs in gaze-recognizers adapts code from gline-rs, which is not a
+# crate dependency, so cargo-about does not list it. Upstream has no NOTICE file.
+{
+  echo
+  echo "================================================================================"
+  echo "gline-rs (Frédérik Bilhaut), commit f1f8923a7af972855909302a843063d958f69d95"
+  echo "================================================================================"
+  echo
+  echo "Prompt tokenization, word masks and span tensors in gaze-recognizers"
+  echo "src/dob_judge.rs are adapted from gline-rs, https://github.com/fbilhaut/gline-rs,"
+  echo "licensed under the Apache License, Version 2.0:"
+  echo
+  cat scripts/release/notices/gline-rs-f1f8923a-LICENSE.txt
+} >> "$output"

@@ -19,6 +19,8 @@ use crate::error::CliError;
 use crate::pipeline::build::resolve_pipeline;
 
 const DEFAULT_POLICY_FILE: &str = "gaze.toml";
+const DAVLAN_NER_BASE_REPO: &str = "Davlan/bert-base-multilingual-cased-ner-hrl";
+const AFL_3_0_URL: &str = "https://opensource.org/license/afl-3-0-php";
 const THIRD_PARTY_ARTIFACTS_URL: &str =
     "https://github.com/CertaMesh/gaze/blob/main/docs/reference/third-party-artifacts.md";
 const OPF_UNAVAILABLE: &str = "OPF requires the `safety-net-openai` feature and a pinned checkpoint bundle in this build. Reinstall with `cargo install gaze-cli --features safety-net-openai` when a pinned bundle is available, or run `gaze setup` for the default Nym safety net.";
@@ -748,11 +750,12 @@ fn print_summary(summary: &SetupSummary) {
         shell_quote_path(&summary.model_dir)
     );
     println!(
-        "NER model: {DAVLAN_NER_HF_REPO}, an ONNX conversion of Davlan/bert-base-multilingual-cased-ner-hrl (model card licence: AFL-3.0)"
+        "NER model: {DAVLAN_NER_HF_REPO}, an ONNX conversion of {DAVLAN_NER_BASE_REPO} (both model cards declare AFL-3.0: {AFL_3_0_URL})"
     );
     println!(
         "Source: https://huggingface.co/{DAVLAN_NER_HF_REPO} at revision {DAVLAN_NER_HF_COMMIT}"
     );
+    println!("Base model: https://huggingface.co/{DAVLAN_NER_BASE_REPO}");
     println!("Gaze installs it with its own labels.json. Licence questions are open: {THIRD_PARTY_ARTIFACTS_URL}");
     if summary.nym_model_dir.is_some() {
         println!("Nym model: {NYM_SMALL_HF_REPO} (model card licence: MIT)");
