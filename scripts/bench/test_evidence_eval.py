@@ -366,7 +366,7 @@ def run_rust_mutation_proof():
         ('MUT-NO-PAYLOAD', [('r.is_error != Some(true) => "COMPLETED"','(r.is_error == Some(true) || r.is_error != Some(true)) => "COMPLETED"')], 'undeclared_carrier_has_positive_no_payload_and_unobserved_leaves'),
         ('MUT-VOCAB-RUST', [('const METRIC_IDS: &[&str] = &[','const METRIC_IDS: &[&str] = &["mutation-only",')], 'vocabularies_match_committed_artifact'),
         ('MUT-RUST-WALKER', [('fn walk(node: &Value, path: &str, rules: &Value) -> bool {','fn walk(node: &Value, path: &str, rules: &Value) -> bool { if path != "$" {return true;}')], 'rust_walker_rejects_nested_paths_types_and_forbidden_counts'),
-        ('MUT-OBSERVER-RAW-GAP', [('            mode,\n            session: session.clone(),','            mode: if mode == 0 {1} else {mode},\n            session: session.clone(),')], 'protected_success_and_golden_receipt'),
+        ('MUT-OBSERVER-RAW-GAP', [('            mode,\n            session: session.clone(),','            mode: if mode == 1 {0} else {mode},\n            session: session.clone(),')], 'observer_passive_token_covered_and_raw_gap_are_distinct'),
         ('MUT-EMITTER-FORBIDDEN-COUNT', [('    assert!(receipt_allowlisted(&r), "emitter-conformance");','    r["counts"]["protection_trace_items"] = json!(0);\n    assert!(receipt_allowlisted(&r), "emitter-conformance");')], 'protected_success_and_golden_receipt'),
         ('MUT-FAILED-FINISH', [('async fn finish_call(&self, _: CallHandle, _: SnapshotRef)', 'async fn finish_call(&self, handle: CallHandle, _: SnapshotRef)'), ('if self.fail_finish {','if self.fail_finish {\n            self.fail_call(handle, FailureReason::Other { message: "synthetic".into() }).await?;')], 'response_conflict_rolls_back_but_failed_finish_retains_mappings'),
         ('MUT-ROLLBACK', [('if self.mode == 3 && !ctx.manifest.spans.is_empty() {','if self.mode == 3 && !ctx.manifest.spans.is_empty() {\n            must(self.session.tokenize(&PiiClass::Email, FRESH));')], 'response_conflict_rolls_back_but_failed_finish_retains_mappings'),
@@ -390,7 +390,7 @@ def run_rust_mutation_proof():
     env.update(RUSTUP_TOOLCHAIN='1.96.0', RUSTC=str(Path(cargo).with_name('rustc')), RUSTDOC=str(Path(cargo).with_name('rustdoc')))
     markers = {
         'MUT-NO-PAYLOAD':'positive-no-payload', 'MUT-VOCAB-RUST':'vocabulary-mirror',
-        'MUT-RUST-WALKER':'nested-path-type-refusal', 'MUT-OBSERVER-RAW-GAP':'completed-single-carrier',
+        'MUT-RUST-WALKER':'nested-path-type-refusal', 'MUT-OBSERVER-RAW-GAP':'resolved-gap',
         'MUT-EMITTER-FORBIDDEN-COUNT':'emitter-conformance', 'MUT-FAILED-FINISH':'failed-finish-retains-committed',
         'MUT-ROLLBACK':'rollback-no-losing-mappings', 'MUT-LEAK-COMPUTED':'four-exact-verdicts',
         'MUT-OCCURRENCE-ORACLE':'four-exact-verdicts', 'MUT-STRING-BYTES':'string-bytes-discriminate',
