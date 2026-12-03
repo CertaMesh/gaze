@@ -2,7 +2,7 @@ name: F1 supported-workflow suite
 
 # Not a required check. Builds the release binary (features document,mcp,proxy)
 # on a hosted runner, then runs the frozen F1 cells against it with
-# scripts/f1/run_f1_suite.py run: `gaze setup` fetches and verifies the pinned
+# scripts/f1/run_f1_suite.py run (suite v2): `gaze setup` fetches and verifies the pinned
 # models, and proxy cells go to a local recording mock provider. Receipts hold
 # outcomes and counts only, never fixture values.
 

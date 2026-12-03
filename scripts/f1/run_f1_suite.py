@@ -6,20 +6,31 @@ workflows. Each cell in fixtures/v1/ names a surface (CLI, daemon, proxy,
 MCP), a carrier, a language and the expected outcome: protected with exact
 owner restore, or a typed refusal with nothing sent upstream.
 
-The fixtures are frozen. manifest-v1.json pins every file's SHA-256, and the
-spec ID is the digest of that list, so any edit, addition or removal changes
-the ID and fails `verify`. A changed suite is a new version (fixtures/v2,
-manifest-v2.json, a new spec ID); v1 is never edited or tuned against.
+The fixtures are frozen. manifest-<suite>.json pins every file's SHA-256, and
+the spec ID is the digest of that list, so any edit, addition or removal
+changes the ID and fails `verify`. A changed suite is a new version with its own
+fixtures, manifest and spec ID; an earlier version is never edited or tuned
+against. v1 stays frozen as recorded; v2 is the current suite and the one the
+release gate uses.
 
-known-failures.json is the ledger of cells that fail today. It sits outside
+Each suite has its own ledger (known-failures.json for v1,
+known-failures-v2.json for v2). is the ledger of cells that fail today. It sits outside
 the hash: fixing a product bug removes an entry without changing the spec.
 Every entry names a public GitHub issue. Only fail-closed outcomes (a typed
 refusal, nothing upstream) may be ledgered on gating runs; a leak may be
-ledgered only for a survey run. The 1.0 release gate requires an empty ledger.
+ledgered only for a survey run. From v2 on, a refusal entry also records
+`upstream_dispatches: 0`, and a run matches it only with that positive
+evidence. A ledgered cell is reported as `known`, never as `pass`.
+
+The release gate (`--release-gate VERSION`) uses the current suite and requires
+an empty ledger, with one reviewed exception: RELEASE_EXCEPTIONS lets release
+1.0.0, and no other, ship with exactly the four #994 cells refused with HTTP
+502 `InvalidToken` before dispatch. The exception expires with 1.0.0.
 
 Usage:
-  python3 -I scripts/f1/run_f1_suite.py verify [--release-gate]
-  python3 -I scripts/f1/run_f1_suite.py run --binary PATH --receipts DIR [--survey] [--cell ID]
+  python3 -I scripts/f1/run_f1_suite.py verify [--suite v1|v2] [--release-gate VERSION]
+  python3 -I scripts/f1/run_f1_suite.py run --binary PATH --receipts DIR [--suite v1|v2]
+      [--survey] [--cell ID] [--release-gate VERSION] [--public-output]
 
 `run` sends every cell through a release binary (features document,mcp,proxy)
 on a fresh HOME: `gaze setup` writes the policy and fetches the pinned models,
@@ -52,11 +63,33 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SCHEMA_VERSION = 1
-SPEC_PREFIX = "gaze-f1-suite-v1:"
 # Pinned on purpose: a fixture edit must fail here, not silently re-pin.
 SPEC_ID_V1 = (
     "gaze-f1-suite-v1:1bc4ca6325da5a6336cd6eda9de67281ec8a8afc659a2c076cae6addcf46a8a4"
 )
+SPEC_ID_V2 = (
+    "gaze-f1-suite-v2:77e389ba16e619f343b9e5bc550a18a232d3a5a6b5a059ab1f6d8394987fda2f"
+)
+SUITES = {"v1": (SPEC_ID_V1, "known-failures.json"), "v2": (SPEC_ID_V2, "known-failures-v2.json")}
+CURRENT = "v2"
+
+RELEASE = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?")
+# The only exception to the empty-ledger release gate. Reviewed for release
+# 1.0.0 under F1 v2 and nothing else; it expires with that release, and every
+# other version, prereleases included, needs an empty ledger. It never covers
+# another cell, issue or outcome: a missing or extra entry, another refusal, a
+# leak or any upstream dispatch fails the gate.
+RELEASE_EXCEPTIONS = {
+    "1.0.0": {
+        "spec_id": SPEC_ID_V2,
+        "issue": 994,
+        "observed": {"kind": "refusal", "error": "InvalidToken", "status": 502,
+                     "code": "InvalidToken", "phase": "RequestTransform",
+                     "upstream_dispatches": 0},
+        "cells": ("proxy-anthropic-email-as-json-key", "proxy-anthropic-phone-as-json-number",
+                  "proxy-anthropic-tool-result-en", "proxy-anthropic-tool-use-input-de"),
+    },
+}
 
 SURFACES = {"cli", "daemon", "proxy-serve", "proxy-start", "mcp"}
 LANGUAGES = {"en", "de"}
@@ -74,8 +107,8 @@ def digest(value: object) -> str:
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
-def spec_id(cells: list[dict]) -> str:
-    return SPEC_PREFIX + digest({"schema_version": SCHEMA_VERSION, "cells": cells})
+def spec_id(cells: list[dict], suite: str) -> str:
+    return f"gaze-f1-suite-{suite}:" + digest({"schema_version": SCHEMA_VERSION, "cells": cells})
 
 
 def check_cell(cell: dict, expected_id: str) -> None:
@@ -96,12 +129,15 @@ def check_cell(cell: dict, expected_id: str) -> None:
         raise SuiteError(f"{where}: needs a non-empty sensitive list")
 
 
-def verify(root: Path, pinned: str = SPEC_ID_V1) -> dict:
-    manifest = json.loads((root / "manifest-v1.json").read_text("utf-8"))
+def verify(root: Path, suite: str) -> dict:
+    if suite not in SUITES:
+        raise SuiteError(f"unknown suite {suite!r}")
+    pinned = SUITES[suite][0]
+    manifest = json.loads((root / f"manifest-{suite}.json").read_text("utf-8"))
     if manifest.get("schema_version") != SCHEMA_VERSION:
         raise SuiteError("manifest schema_version is not 1")
     listed = {entry["path"] for entry in manifest["cells"]}
-    present = {f"fixtures/v1/{p.name}" for p in (root / "fixtures/v1").iterdir()}
+    present = {f"fixtures/{suite}/{p.name}" for p in (root / f"fixtures/{suite}").iterdir()}
     if present != listed:
         raise SuiteError(f"fixtures differ from the manifest: unlisted {sorted(present - listed)}, "
                          f"missing {sorted(listed - present)}")
@@ -110,7 +146,7 @@ def verify(root: Path, pinned: str = SPEC_ID_V1) -> dict:
         if hashlib.sha256(raw).hexdigest() != entry["sha256"]:
             raise SuiteError(f"{entry['path']}: SHA-256 differs from the frozen manifest")
         check_cell(json.loads(raw), entry["id"])
-    computed = spec_id(manifest["cells"])
+    computed = spec_id(manifest["cells"], suite)
     if computed != manifest["spec_id"]:
         raise SuiteError(f"manifest spec_id {manifest['spec_id']} is not its digest {computed}")
     if computed != pinned:
@@ -118,10 +154,10 @@ def verify(root: Path, pinned: str = SPEC_ID_V1) -> dict:
     return manifest
 
 
-def check_ledger(ledger: list[dict], cell_ids: set[str], *, survey: bool,
-                 release_gate: bool) -> None:
-    if release_gate and ledger:
-        raise SuiteError(f"release gate needs an empty ledger; {len(ledger)} entries remain")
+def check_ledger(ledger: list[dict], cell_ids: set[str], *, suite: str, survey: bool,
+                 release: str | None = None) -> None:
+    if not isinstance(ledger, list):
+        raise SuiteError("the ledger must be a list")
     seen = set()
     for entry in ledger:
         cell = entry.get("cell")
@@ -138,6 +174,35 @@ def check_ledger(ledger: list[dict], cell_ids: set[str], *, survey: bool,
             raise SuiteError(f"ledger entry {cell}: observed kind must be refusal or leak")
         if observed["kind"] == "leak" and not survey:
             raise SuiteError(f"ledger entry {cell} records a leak; leaks are ledgered only in survey runs")
+        # v1 is frozen as recorded; from v2 on a refusal needs positive no-dispatch evidence.
+        if suite != "v1" and observed["kind"] == "refusal" and (
+                type(observed.get("upstream_dispatches")) is not int
+                or observed["upstream_dispatches"] != 0):
+            raise SuiteError(f"ledger entry {cell}: a refusal must record upstream_dispatches 0")
+    if release is not None:
+        check_release(ledger, suite, release)
+
+
+def check_release(ledger: list[dict], suite: str, release: str) -> None:
+    """The release gate: an empty ledger, or exactly the reviewed exception for that release."""
+    if not RELEASE.fullmatch(release):
+        raise SuiteError(f"release {release!r} is not a version such as 1.0.0")
+    if suite != CURRENT:
+        raise SuiteError(f"the release gate uses suite {CURRENT}, not {suite}")
+    exception = RELEASE_EXCEPTIONS.get(release)
+    if exception is None:
+        if ledger:
+            raise SuiteError(f"release {release} needs an empty ledger; {len(ledger)} entries remain")
+        return
+    if exception["spec_id"] != SUITES[suite][0]:
+        raise SuiteError(f"the release {release} exception is reviewed for another specification")
+    allowed = [{"cell": cell, "issue": exception["issue"], "observed": exception["observed"]}
+               for cell in sorted(exception["cells"])]
+    if sorted(ledger, key=lambda entry: entry["cell"]) != allowed:
+        raise SuiteError(f"release {release} accepts only its reviewed #{exception['issue']} "
+                         f"exception: exactly {len(allowed)} cells, each refused with "
+                         f"{exception['observed']['status']} {exception['observed']['error']} "
+                         f"and no upstream dispatch")
 
 
 TOKEN = re.compile(r"<[0-9a-f]{8}:[A-Za-z:_]+_\d+>")
@@ -665,22 +730,43 @@ def classify(cell_id: str, failure: CellFailed | None, ledger: dict[str, dict]) 
     if entry is None:
         return f"fail-{failure.kind}"
     expected = entry["observed"]
+    # Every recorded field must be observed, upstream_dispatches included.
     matches = expected["kind"] == failure.kind and all(
-        expected.get(key) == failure.observed.get(key)
-        for key in ("error", "reason", "status", "exit") if key in expected)
+        failure.observed.get(key) == value for key, value in expected.items() if key != "kind")
     return "known" if matches else f"fail-{failure.kind}"
 
 
+def decide(cells: dict[str, dict], *, survey: bool) -> tuple[str, list[str]]:
+    """The run result and its gating problems. `known` never counts as a pass."""
+    problems = sorted(cell for cell, record in cells.items()
+                      if record["outcome"].startswith("fail") or record["outcome"] == "stale-ledger")
+    known = [cell for cell, record in cells.items() if record["outcome"] == "known"]
+    # Zero dispatch means something only if this run's mock provider demonstrably
+    # receives what a proxy forwards.
+    if known and not any(record["outcome"] == "pass" and record.get("upstream_dispatches", 0) > 0
+                         for record in cells.values()):
+        problems.append("dispatch control: no passing cell reached the mock provider, so zero "
+                        "dispatch for the known refusals is unproven")
+    if survey:
+        return "survey", problems
+    if problems:
+        return "fail", problems
+    return ("known-failures-only" if known else "pass"), problems
+
+
 def run_suite(binary: Path, receipts: Path, *, survey: bool, only: str | None,
-              public: bool = False) -> int:
-    manifest = verify(HERE)
+              public: bool = False, suite: str = CURRENT, release: str | None = None) -> int:
+    if release is not None and (survey or only):
+        raise SuiteError("a release-gate run covers every cell and is never a survey")
+    manifest = verify(HERE, suite)
     cell_ids = {c["id"] for c in manifest["cells"]}
-    ledger_list = json.loads((HERE / "known-failures.json").read_text("utf-8"))
-    check_ledger(ledger_list, cell_ids, survey=survey, release_gate=False)
+    ledger_list = json.loads((HERE / SUITES[suite][1]).read_text("utf-8"))
+    check_ledger(ledger_list, cell_ids, suite=suite, survey=survey, release=release)
     ledger = {entry["cell"]: entry for entry in ledger_list}
     receipts.mkdir(parents=True, exist_ok=True)
     binary = binary.resolve()
-    summary: dict = {"spec_id": manifest["spec_id"], "survey": survey,
+    summary: dict = {"suite": suite, "spec_id": manifest["spec_id"], "survey": survey,
+                     "release_gate": release,
                      "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
                      "platform": sys.platform, "cells": {}}
     root = Path(tempfile.mkdtemp(prefix="gaze-f1-"))
@@ -693,14 +779,19 @@ def run_suite(binary: Path, receipts: Path, *, survey: bool, only: str | None,
                 continue
             cell = json.loads((HERE / entry["path"]).read_text("utf-8"))
             failure = None
+            before = len(runner.mock.bodies)
             try:
                 runner.run_cell(cell)
             except CellFailed as error:
                 failure = error
             except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
                 failure = CellFailed("mismatch", f"{type(error).__name__}: {error}")
+            # Every request the mock provider received during this cell, on any route.
+            dispatched = len(runner.mock.bodies) - before
+            if failure is not None:
+                failure.observed["upstream_dispatches"] = dispatched
             outcome = classify(cell["id"], failure, ledger)
-            record = {"outcome": outcome}
+            record = {"outcome": outcome, "upstream_dispatches": dispatched}
             if public and failure is not None and failure.kind == "leak":
                 # Public output never says which cell leaked or how: leaks go to
                 # a private security advisory, not CI logs.
@@ -718,22 +809,24 @@ def run_suite(binary: Path, receipts: Path, *, survey: bool, only: str | None,
     for record in summary["cells"].values():
         counts[record["outcome"]] = counts.get(record["outcome"], 0) + 1
     summary["counts"] = counts
-    gating_failures = sum(n for outcome, n in counts.items()
-                          if outcome.startswith("fail") or outcome == "stale-ledger")
-    summary["result"] = "survey" if survey else ("pass" if not gating_failures else "fail")
+    summary["result"], summary["problems"] = decide(summary["cells"], survey=survey)
     (receipts / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", "utf-8")
-    print(json.dumps({"spec_id": summary["spec_id"], "counts": counts,
-                      "result": summary["result"]}, indent=2))
-    return 0 if survey or not gating_failures else 1
+    print(json.dumps({"suite": suite, "spec_id": summary["spec_id"], "release_gate": release,
+                      "counts": counts, "result": summary["result"],
+                      "problems": summary["problems"]}, indent=2))
+    return 1 if summary["result"] == "fail" else 0
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n", 1)[0])
     sub = parser.add_subparsers(dest="command", required=True)
     check = sub.add_parser("verify", help="check the frozen fixtures and the ledger")
-    check.add_argument("--release-gate", action="store_true",
-                       help="also require an empty known-failure ledger (the 1.0 floor)")
     run = sub.add_parser("run", help="run every cell against a release binary")
+    for command in (check, run):
+        command.add_argument("--suite", choices=sorted(SUITES), default=CURRENT)
+        command.add_argument("--release-gate", metavar="VERSION",
+                             help="the release gate for VERSION: current suite, empty ledger "
+                                  "unless RELEASE_EXCEPTIONS reviews an exception for it")
     run.add_argument("--binary", type=Path, required=True)
     run.add_argument("--receipts", type=Path, required=True)
     run.add_argument("--survey", action="store_true",
@@ -745,16 +838,17 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "run":
         try:
             return run_suite(args.binary, args.receipts, survey=args.survey, only=args.cell,
-                             public=args.public_output)
+                             public=args.public_output, suite=args.suite,
+                             release=args.release_gate)
         except (SuiteError, OSError, ValueError, KeyError) as error:
             print(f"f1-suite: {error}", file=sys.stderr)
             return 1
     try:
-        manifest = verify(HERE)
-        ledger = json.loads((HERE / "known-failures.json").read_text("utf-8"))
-        check_ledger(ledger, {c["id"] for c in manifest["cells"]}, survey=False,
-                     release_gate=args.release_gate)
-    except (SuiteError, OSError, ValueError, KeyError) as error:
+        manifest = verify(HERE, args.suite)
+        ledger = json.loads((HERE / SUITES[args.suite][1]).read_text("utf-8"))
+        check_ledger(ledger, {c["id"] for c in manifest["cells"]}, suite=args.suite,
+                     survey=False, release=args.release_gate)
+    except (SuiteError, OSError, ValueError, KeyError, TypeError) as error:
         print(f"f1-suite: {error}", file=sys.stderr)
         return 1
     print(f"f1-suite: {manifest['spec_id']} ({len(manifest['cells'])} cells, "

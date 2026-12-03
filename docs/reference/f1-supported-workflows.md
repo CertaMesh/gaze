@@ -4,13 +4,19 @@ The 1.0 readiness floor is zero leaks on a fixed suite of supported
 workflows. This page describes that suite: what it covers, how it is frozen
 and how known failures are tracked.
 
-Specification ID: `gaze-f1-suite-v1:1bc4ca6325da5a6336cd6eda9de67281ec8a8afc659a2c076cae6addcf46a8a4`
+The current suite is v2, and the release gate uses it:
 
-The fixtures live in [`scripts/f1/fixtures/v1/`](../../scripts/f1/fixtures/v1/).
-[`manifest-v1.json`](../../scripts/f1/manifest-v1.json) pins each file's
-SHA-256, and the specification ID is the SHA-256 of that list.
-[`run_f1_suite.py verify`](../../scripts/f1/run_f1_suite.py) recomputes both
-and compares the ID with the value pinned in the script. CI runs these checks
+| Suite | Specification ID | Ledger |
+| --- | --- | --- |
+| v2 (current) | `gaze-f1-suite-v2:77e389ba16e619f343b9e5bc550a18a232d3a5a6b5a059ab1f6d8394987fda2f` | [`known-failures-v2.json`](../../scripts/f1/known-failures-v2.json) |
+| v1 (frozen) | `gaze-f1-suite-v1:1bc4ca6325da5a6336cd6eda9de67281ec8a8afc659a2c076cae6addcf46a8a4` | [`known-failures.json`](../../scripts/f1/known-failures.json) |
+
+The fixtures live in [`scripts/f1/fixtures/v2/`](../../scripts/f1/fixtures/v2/)
+and [`scripts/f1/fixtures/v1/`](../../scripts/f1/fixtures/v1/). Each
+`manifest-<suite>.json` pins each file's SHA-256, and the specification ID is
+the SHA-256 of that list.
+[`run_f1_suite.py verify [--suite v1|v2]`](../../scripts/f1/run_f1_suite.py)
+recomputes both and compares the ID with the value pinned in the script. CI runs these checks
 in `scripts/ci/test_f1_suite.py`.
 
 ## Running the suite
@@ -25,8 +31,11 @@ binary and runs the suite on a hosted Linux runner whenever `scripts/f1/`
 changes. Receipts hold outcomes and counts only, never fixture values. In that
 public run, a leak outcome is reported only as `fail`, without its kind or details.
 
-A run fails on any outcome the ledger does not list, and on a ledger entry
-that no longer occurs. `--survey` records outcomes without failing.
+`run` uses v2 unless `--suite v1` is given. A run fails on any outcome the
+ledger does not list, and on a ledger entry that no longer occurs. A ledgered
+cell is reported as `known`, never as `pass`: a run whose only non-passes are
+ledgered cells ends with `known-failures-only`, not `pass`. `--survey` records
+outcomes without failing.
 
 ## Contract
 
@@ -53,6 +62,13 @@ cells use MCP's declared core-only profile, so they hold only rule-covered
 classes.
 
 ## Cells
+
+The table lists v2. v2 differs from v1 in one cell: v1 expected
+`proxy-openai-email-as-json-key` to be refused, but the proxy protects an
+email used as a JSON object key inside OpenAI tool-call arguments, and restores
+it. v2 expects that cell to be protected, with the same egress check and exact
+restore as every protected cell. The Anthropic email-key cell keeps its v1
+expectation; #994 refuses it before the key is reached.
 
 | Cell | Carrier | Language | Context | Expected |
 | --- | --- | --- | --- | --- |
@@ -87,7 +103,7 @@ classes.
 | `proxy-gemini-text-de` | gemini-generate | DE | none | protected, exact restore |
 | `proxy-openai-chat-de` | openai-chat | DE | none | protected, exact restore |
 | `proxy-openai-chat-en` | openai-chat | EN | none | protected, exact restore |
-| `proxy-openai-email-as-json-key` | openai-tool-call | EN | none | typed refusal `Untransformable` |
+| `proxy-openai-email-as-json-key` | openai-tool-call | EN | none | protected, exact restore (v1: typed refusal `Untransformable`) |
 | `proxy-openai-session-multi-turn` | openai-chat | EN | session-multi-turn | protected, exact restore |
 | `proxy-openai-sse-en` | openai-chat-sse | EN | none | protected, exact restore |
 | `proxy-openai-tool-call-args-en` | openai-tool-call | EN | none | protected, exact restore |
@@ -97,8 +113,8 @@ classes.
 ## Freezing and versions
 
 The suite is never edited and never tuned against. A change to any fixture,
-or an added or removed cell, is a new version: `fixtures/v2/`,
-`manifest-v2.json` and a new specification ID. Results under one
+or an added or removed cell, is a new version: `fixtures/v3/`,
+`manifest-v3.json` and a new specification ID, as v2 was for v1. Results under one
 specification are never compared with results under another.
 
 ## Known failures
@@ -107,5 +123,37 @@ specification are never compared with results under another.
 that fail today. It is outside the hash, so fixing a product bug removes an
 entry without changing the specification. Each entry names a public GitHub
 issue. Gating runs accept only fail-closed entries: a typed refusal with
-nothing sent upstream. A leak can be recorded only in a survey run. The 1.0
-release gate (`verify --release-gate`) requires an empty ledger.
+nothing sent upstream. A leak can be recorded only in a survey run. From v2 on,
+a refusal entry also records `upstream_dispatches: 0`. The runner counts every
+request the mock provider received while a cell ran, on any route, and a
+ledgered refusal matches only when that count is 0. Because zero means
+something only if the mock is reachable, a run with ledgered cells fails unless
+another cell in the same run passed and reached the mock provider.
+
+## Release gate
+
+`run_f1_suite.py verify --release-gate <version>` and
+`run_f1_suite.py run ... --release-gate <version>` use the current suite, v2.
+A release-gate run covers every cell and is never a survey. The ledger must be
+empty, with one reviewed exception.
+
+**Release 1.0.0 exception.** `RELEASE_EXCEPTIONS` in the script lets release
+1.0.0 under F1 v2, and no other release or specification, ship with exactly
+these four ledger entries, all for
+[#994](https://github.com/CertaMesh/gaze/issues/994):
+
+- `proxy-anthropic-email-as-json-key`
+- `proxy-anthropic-phone-as-json-number`
+- `proxy-anthropic-tool-result-en`
+- `proxy-anthropic-tool-use-input-de`
+
+Each must be observed on every gating run as a typed HTTP 502 `InvalidToken`
+refusal in the `RequestTransform` phase with zero upstream dispatches. These
+cells stay `known` in every report; they are not passes. The gate fails on a
+missing or extra entry, another issue, refusal, status or phase, a leak, any
+upstream dispatch, any other failing cell, or a changed fixture. The exception
+never covers `proxy-gemini-phone-as-json-number` or any other cell.
+
+The exception expires with 1.0.0. Every other version, prereleases such as
+`1.0.0-rc.1` included, requires an empty ledger. A fix for #994 removes the
+four entries, and the exception is then deleted from the script.
