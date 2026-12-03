@@ -294,6 +294,14 @@ them can be, and otherwise fail closed or redact per `index ingest --on-residual
 $ gaze index --safety-net nym --nym-model-dir <dir> ingest ./notes --on-residual strict
 ```
 
+A refused ingest writes nothing and reports the same typed errors as
+`gaze clean`. A confirmed value with no safe reversible rendering exits `8`
+with `{"error":"Untransformable","exit":8,"reason":"<reason>"}`. A failing
+safety net exits `3` with `{"error":"SafetyNet","exit":3,"variant":"<variant>"}`,
+such as `InvalidOutput` or `Timeout`. A fallback refusal exits `3` with
+`SafetyNetFallback` and its closed `reason`. None of these carry a `detail`
+string. See [Exit codes](#exit-codes).
+
 By default the index is written under `./.gaze-index/`, or the directory from
 `GAZE_INDEX_PATH`; `--index-path <dir>` overrides both. This store is sensitive
 owner-side material: it contains raw values needed for session-token translation,
