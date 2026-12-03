@@ -49,7 +49,9 @@ jobs:
           key: dylint-tools-${{ runner.os }}-${{ runner.arch }}-rust-1.100.1-dylint-6.4.0
       - name: Install cargo-dylint
         if: steps.dylint-tools.outputs.cache-hit != 'true'
-        run: cargo install --locked --version 6.4.0 cargo-dylint dylint-link
+        run: |
+          cargo install --locked --version 6.4.0 cargo-dylint
+          cargo install --locked --version 6.4.0 dylint-link
       - name: Cache lint, driver, and workspace targets
         id: dylint-target
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0

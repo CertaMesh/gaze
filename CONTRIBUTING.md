@@ -207,7 +207,8 @@ the same pinned tools as CI:
 
 ```bash
 rustup toolchain install nightly-2026-08-20 --component rustc-dev,rust-src,llvm-tools-preview
-cargo install --locked --version 6.4.0 cargo-dylint dylint-link
+cargo install --locked --version 6.4.0 cargo-dylint
+cargo install --locked --version 6.4.0 dylint-link
 GAZE_DYLINT_REQUIRED=1 cargo run -p xtask --locked -- dylint-gate
 ```
 
