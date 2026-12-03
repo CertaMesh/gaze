@@ -975,6 +975,7 @@
     "docs/reference/policy.md",
     "docs/reference/redaction-classes.md",
     "docs/reference/security-review.md",
+    "docs/reference/third-party-artifacts.md",
     "docs/reference/tutorial-gate.md",
     "docs/tutorials/README.md",
     "docs/tutorials/custom-order-id.md",

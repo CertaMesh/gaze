@@ -208,6 +208,10 @@ fn setup_default_attaches_nym_and_catches_the_plate() {
         String::from_utf8_lossy(&setup.stderr)
     );
     let notice = String::from_utf8_lossy(&setup.stdout);
+    assert!(notice
+        .contains("Davlan/bert-base-multilingual-cased-ner-hrl (model card licence: AFL-3.0)"));
+    assert!(notice.contains("cfe67b1c1c4c91c1b26ac192955fc0971e62d8c8"));
+    assert!(notice.contains("docs/reference/third-party-artifacts.md"));
     assert!(notice.contains("model card licence: MIT"));
     assert!(notice.contains("4348999cd3c2e20c49615e9af7c6bbb45b64cd85"));
     assert!(notice.contains("Training-data licence review is open"));
