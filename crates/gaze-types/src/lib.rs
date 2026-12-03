@@ -2680,6 +2680,8 @@ pub enum SafetyNetRefusalReason {
     /// Nym LICENSE_PLATE on a standalone run of more than eight ASCII digits, longer than
     /// any all-digit plate (v1).
     NymLicensePlateDigitRunV1,
+    /// Nym USERNAME on the exact source range of a parsed JSON null value.
+    NymJsonNullUsernameV1,
 }
 
 impl SafetyNetRefusalReason {
@@ -2688,6 +2690,7 @@ impl SafetyNetRefusalReason {
         match self {
             Self::NymPaginationKeyV1 => "nym_pagination_key_v1",
             Self::NymLicensePlateDigitRunV1 => "nym_license_plate_digit_run_v1",
+            Self::NymJsonNullUsernameV1 => "nym_json_null_username_v1",
         }
     }
 
@@ -2696,6 +2699,7 @@ impl SafetyNetRefusalReason {
         match self {
             Self::NymPaginationKeyV1 => ("BUILDING_NUMBER", "custom:building_number"),
             Self::NymLicensePlateDigitRunV1 => ("LICENSE_PLATE", "custom:license_plate"),
+            Self::NymJsonNullUsernameV1 => ("USERNAME", "custom:username"),
         }
     }
 }

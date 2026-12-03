@@ -13,6 +13,7 @@
 //! skip.
 
 use std::{
+    cell::OnceCell,
     ops::Range,
     sync::{Arc, OnceLock},
 };
@@ -194,9 +195,11 @@ impl NymSafetyNet {
         let spans = backend.infer_view(clean_text, view)?;
         let mut suspects = Vec::with_capacity(spans.len());
         let mut telemetry = Vec::new();
+        let nulls = OnceCell::new();
         for span in spans {
             let range = span.start..span.end;
-            match span_to_disposition(span, clean_text, backend.operating_point(), context)? {
+            match span_to_disposition(span, clean_text, backend.operating_point(), context, &nulls)?
+            {
                 SpanDisposition::Suspect(suspect) => suspects.push(suspect),
                 SpanDisposition::Refused(reason) => {
                     telemetry.push(LeakReportTelemetry::ModelSpanRefused {
@@ -398,9 +401,10 @@ pub mod test_support {
         context: SafetyNetContext<'_>,
     ) -> Result<Vec<LeakSuspect>, SafetyNetError> {
         let mut suspects = Vec::new();
+        let nulls = OnceCell::new();
         for span in decode::decode_pieces(text, char_offsets, scores, operating_point)? {
             if let SpanDisposition::Suspect(suspect) =
-                span_to_disposition(span, text, operating_point, context)?
+                span_to_disposition(span, text, operating_point, context, &nulls)?
             {
                 suspects.push(suspect);
             }
@@ -421,6 +425,7 @@ fn span_to_disposition(
     clean_text: &str,
     operating_point: &NymOperatingPoint,
     context: SafetyNetContext<'_>,
+    nulls: &OnceCell<Vec<usize>>,
 ) -> Result<SpanDisposition, SafetyNetError> {
     let invalid = |message: &str| SafetyNetError::InvalidOutput {
         message: message.to_string(),
@@ -447,6 +452,20 @@ fn span_to_disposition(
             .ok_or_else(|| invalid("nym returned a label that is not enabled"))?;
         labels.push(raw_label(label, threshold));
     }
+    if span.label == NymLabel::Username
+        && context.document_kind == gaze_types::DocumentKind::Text
+        && context.field_path.is_none()
+        && context.manifest.spans.is_empty()
+        && &clean_text[span.start..span.end] == "null"
+        && nulls
+            .get_or_init(|| json_null_offsets(clean_text))
+            .binary_search(&span.start)
+            .is_ok()
+    {
+        return Ok(SpanDisposition::Refused(
+            SafetyNetRefusalReason::NymJsonNullUsernameV1,
+        ));
+    }
     if is_pagination_number(clean_text, &span, context.field_path) {
         return Ok(SpanDisposition::Refused(
             SafetyNetRefusalReason::NymPaginationKeyV1,
@@ -470,6 +489,29 @@ fn span_to_disposition(
         labels.join(";"),
         context.field_path.map(str::to_string),
     )))
+}
+
+/// Only a complete, strictly parsed object or array proves a bare `null` is syntax.
+/// Offsets are visited in source order for binary search across findings in the same view.
+fn json_null_offsets(text: &str) -> Vec<usize> {
+    use gaze_types::json_tree::{parse, JsonKind, JsonTreeLimits};
+    let mut offsets = Vec::new();
+    if !matches!(text.trim_start().as_bytes().first(), Some(b'{' | b'[')) {
+        return offsets;
+    }
+    let Ok(tree) = parse(text.as_bytes(), JsonTreeLimits::default()) else {
+        return offsets;
+    };
+    let mut pending = vec![tree.root];
+    while let Some(node) = pending.pop() {
+        match node.kind {
+            JsonKind::Object(members) => pending.extend(members.into_iter().rev().map(|m| m.value)),
+            JsonKind::Array(items) => pending.extend(items.into_iter().rev()),
+            JsonKind::Null => offsets.push(node.span.start),
+            _ => {}
+        }
+    }
+    offsets
 }
 
 /// The longest all-digit registration in a standard plate scheme we know of. All-digit plates
@@ -626,6 +668,7 @@ mod tests {
             text,
             &NymOperatingPoint::op_b(),
             ctx,
+            &OnceCell::new(),
         )
         .unwrap()
     }
@@ -1066,10 +1109,14 @@ mod tests {
             additional_labels: Vec::new(),
             score: 0.97,
         };
-        let SpanDisposition::Suspect(suspect) =
-            span_to_disposition(span, text, &NymOperatingPoint::op_b(), context(&manifest))
-                .unwrap()
-        else {
+        let SpanDisposition::Suspect(suspect) = span_to_disposition(
+            span,
+            text,
+            &NymOperatingPoint::op_b(),
+            context(&manifest),
+            &OnceCell::new(),
+        )
+        .unwrap() else {
             panic!("expected a suspect");
         };
         assert_eq!(suspect.safety_net_id, "nym-small-int8");
@@ -1078,6 +1125,32 @@ mod tests {
         assert_eq!(suspect.class, PiiClass::custom("license_plate").unwrap());
         assert_eq!(suspect.kind, LeakKind::Uncovered);
         assert_eq!(raw_label(NymLabel::DateOfBirth, 0.9), "DATE_OF_BIRTH>=0.9");
+    }
+
+    #[test]
+    fn nym_username_requires_a_value_not_a_json_null_literal() {
+        let classify = |text: &str, path| disposition_for(text, "null", NymLabel::Username, path);
+        assert!(matches!(
+            classify(r#"{"é":[null,{"x":null}]}"#, None),
+            SpanDisposition::Refused(SafetyNetRefusalReason::NymJsonNullUsernameV1)
+        ));
+        for text in [
+            r#"{"x":null,"user":"null"}"#,
+            r#"{"null":3}"#,
+            "null",
+            "user: null",
+            r#"{"x":null"#,
+            r#"{"x":0,"x":null}"#,
+        ] {
+            assert!(
+                matches!(classify(text, None), SpanDisposition::Suspect(_)),
+                "{text}"
+            );
+        }
+        assert!(matches!(
+            classify(r#"{"x":null}"#, Some("$.text")),
+            SpanDisposition::Suspect(_)
+        ));
     }
 
     #[test]
@@ -1232,8 +1305,14 @@ mod tests {
             };
             assert!(
                 matches!(
-                    span_to_disposition(span, text, &NymOperatingPoint::op_b(), context(&manifest))
-                        .unwrap(),
+                    span_to_disposition(
+                        span,
+                        text,
+                        &NymOperatingPoint::op_b(),
+                        context(&manifest),
+                        &OnceCell::new()
+                    )
+                    .unwrap(),
                     SpanDisposition::Suspect(_)
                 ),
                 "{text}"
@@ -1275,7 +1354,8 @@ mod tests {
                 span,
                 "12345",
                 &NymOperatingPoint::op_b(),
-                context(&manifest)
+                context(&manifest),
+                &OnceCell::new(),
             ),
             Err(SafetyNetError::InvalidOutput { .. })
         ));
@@ -1286,9 +1366,14 @@ mod tests {
             additional_labels: Vec::new(),
             score: 0.99,
         };
-        assert!(
-            span_to_disposition(span, "ü", &NymOperatingPoint::op_b(), context(&manifest)).is_err()
-        );
+        assert!(span_to_disposition(
+            span,
+            "ü",
+            &NymOperatingPoint::op_b(),
+            context(&manifest),
+            &OnceCell::new()
+        )
+        .is_err());
     }
 
     #[test]
