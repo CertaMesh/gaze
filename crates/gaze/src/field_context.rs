@@ -93,9 +93,28 @@ impl fmt::Debug for CallerFields {
 pub(crate) fn document_field_spans(
     text: &str,
     caller: &CallerFields,
-) -> Vec<(Range<usize>, FieldProvenance)> {
+) -> Result<Vec<(Range<usize>, FieldProvenance)>, crate::ProtectionError> {
     let mut spans = Vec::new();
-    parsed_field_spans(text, &mut spans);
+    if let Some(tree) = document_tree(text, &FieldPath::default()) {
+        parsed_field_spans(tree.root, &mut spans);
+        let mut nested = Vec::new();
+        let mut remaining = MAX_ARGUMENT_OCCURRENCES;
+        for (range, field) in &spans {
+            if field.json_type != JsonScalarType::String || !is_tool_arguments(&field.path) {
+                continue;
+            }
+            let (tree, source, _) = argument_tree(text, range, &field.path, &mut remaining)?;
+            let start = nested.len();
+            parsed_field_spans(tree.root, &mut nested);
+            for (range, inner) in &mut nested[start..] {
+                if inner.json_type == JsonScalarType::String && is_tool_arguments(&inner.path) {
+                    return Err(crate::ProtectionError::Provenance);
+                }
+                *range = source.range(range);
+            }
+        }
+        spans.extend(nested);
+    }
     for field in caller.0.iter() {
         for (start, matched) in text.match_indices(field.value.as_str()) {
             let end = start + matched.len();
@@ -105,7 +124,7 @@ pub(crate) fn document_field_spans(
         }
     }
     spans.sort_by_key(|(range, _)| (range.start, range.end));
-    spans
+    Ok(spans)
 }
 
 /// Scalar leaves of a JSON document carried as text inside one field, such as an OpenAI tool
@@ -118,17 +137,77 @@ pub(crate) fn json_text_field_spans(
     carrier: &FieldPath,
 ) -> Vec<(Range<usize>, FieldProvenance)> {
     let mut spans = Vec::new();
-    parsed_field_spans(text, &mut spans);
-    let prefix = carrier.segments();
-    for (_, provenance) in &mut spans {
-        provenance.path = FieldPath::new(
-            prefix
-                .iter()
-                .chain(provenance.path.segments().iter())
-                .map(|segment| (*segment).to_owned()),
-        );
+    if let Some(tree) = document_tree(text, carrier) {
+        parsed_field_spans(tree.root, &mut spans);
     }
     spans
+}
+
+/// Bound total expansion across argument documents, counting keys as well as values.
+const MAX_ARGUMENT_OCCURRENCES: usize = 100_000;
+
+fn is_tool_arguments(path: &FieldPath) -> bool {
+    match path.segments().as_slice() {
+        [.., "tool_calls", index, "function", "arguments"] => {
+            !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit())
+        }
+        [.., "function_call", "arguments"] => true,
+        _ => false,
+    }
+}
+
+/// Source coordinates at decoded character boundaries. Only escapes change the offset.
+struct ArgumentSource {
+    start: usize,
+    escapes: Vec<(usize, usize)>,
+}
+
+impl ArgumentSource {
+    fn range(&self, range: &Range<usize>) -> Range<usize> {
+        let offset = |at| {
+            let n = self.escapes.partition_point(|(end, _)| *end <= at);
+            self.start + at + self.escapes[..n].last().map_or(0, |(_, extra)| *extra)
+        };
+        offset(range.start)..offset(range.end)
+    }
+}
+
+fn argument_tree(
+    text: &str,
+    interior: &Range<usize>,
+    path: &FieldPath,
+    remaining: &mut usize,
+) -> Result<(json_tree::JsonTree, ArgumentSource, String), crate::ProtectionError> {
+    let raw = &text[interior.clone()];
+    let decoded = crate::spelling::decode_json_string_content(raw)
+        .ok_or(crate::ProtectionError::Provenance)?;
+    let tree = document_tree(&decoded, path).ok_or(crate::ProtectionError::Provenance)?;
+    *remaining = remaining
+        .checked_sub(tree.occurrence_count)
+        .ok_or(crate::ProtectionError::Provenance)?;
+    let mut escapes = Vec::new();
+    let mut src = 0;
+    for (at, ch) in decoded.char_indices() {
+        if raw.as_bytes()[src] == b'\\' {
+            src += match raw.as_bytes()[src + 1] {
+                b'u' if ch.len_utf8() == 4 => 12, // a UTF-16 surrogate pair
+                b'u' => 6,
+                _ => 2,
+            };
+            let end = at + ch.len_utf8();
+            escapes.push((end, src - end));
+        } else {
+            src += ch.len_utf8();
+        }
+    }
+    Ok((
+        tree,
+        ArgumentSource {
+            start: interior.start,
+            escapes,
+        },
+        decoded,
+    ))
 }
 
 /// The field context of one stretch of a leaf, from [`field_pieces`].
@@ -193,18 +272,19 @@ pub fn field_pieces(
     pieces
 }
 
-/// Scalar leaves of a document that strictly parses as one JSON object or array.
-/// A string's range is its literal's interior, still in source (escaped) spelling.
-fn parsed_field_spans(text: &str, spans: &mut Vec<(Range<usize>, FieldProvenance)>) {
+/// Strict, bounded parse of a whole JSON object or array.
+fn document_tree(text: &str, path: &FieldPath) -> Option<json_tree::JsonTree> {
     if !matches!(text.trim_start().as_bytes().first(), Some(b'{' | b'[')) {
-        return;
+        return None;
     }
     gaze_types::perf_count!("document_json_parses", 1);
     // Unlike the proxy codec, keys may be non-ASCII: German and other locale keys are fields.
-    let Ok(tree) = json_tree::parse(text.as_bytes(), JsonTreeLimits::default()) else {
-        return;
-    };
-    let mut pending = vec![tree.root];
+    json_tree::parse_at(text.as_bytes(), JsonTreeLimits::default(), path).ok()
+}
+
+/// Scalar leaves in source coordinates. String ranges exclude their quotes.
+fn parsed_field_spans(root: JsonNode, spans: &mut Vec<(Range<usize>, FieldProvenance)>) {
+    let mut pending = vec![root];
     while let Some(node) = pending.pop() {
         let JsonNode {
             path, span, kind, ..
@@ -240,16 +320,23 @@ pub(crate) struct JsonCarriers {
     pub(crate) keys: Vec<(Range<usize>, FieldPath)>,
 }
 
-pub(crate) fn json_carriers(text: &str) -> Option<JsonCarriers> {
-    if !matches!(text.trim_start().as_bytes().first(), Some(b'{' | b'[')) {
-        return None;
-    }
-    let tree = json_tree::parse(text.as_bytes(), JsonTreeLimits::default()).ok()?;
+pub(crate) fn json_carriers(text: &str) -> Result<Option<JsonCarriers>, crate::ProtectionError> {
+    document_tree(text, &FieldPath::default())
+        .map(|tree| collect_carriers(text, tree.root, true))
+        .transpose()
+}
+
+fn collect_carriers(
+    text: &str,
+    root: JsonNode,
+    include_arguments: bool,
+) -> Result<JsonCarriers, crate::ProtectionError> {
     let mut carriers = JsonCarriers {
         numbers: Vec::new(),
         keys: Vec::new(),
     };
-    let mut pending = vec![tree.root];
+    let mut pending = vec![root];
+    let mut remaining = MAX_ARGUMENT_OCCURRENCES;
     while let Some(node) = pending.pop() {
         match node.kind {
             JsonKind::Object(members) => {
@@ -262,10 +349,24 @@ pub(crate) fn json_carriers(text: &str) -> Option<JsonCarriers> {
             }
             JsonKind::Array(values) => pending.extend(values),
             JsonKind::Number(_) => carriers.numbers.push((node.span, node.path)),
+            JsonKind::String(_) if include_arguments && is_tool_arguments(&node.path) => {
+                let (tree, source, decoded) = argument_tree(
+                    text,
+                    &(node.span.start + 1..node.span.end - 1),
+                    &node.path,
+                    &mut remaining,
+                )?;
+                let nested = collect_carriers(&decoded, tree.root, false)?;
+                let lift = |(range, path): (Range<usize>, FieldPath)| (source.range(&range), path);
+                carriers
+                    .numbers
+                    .extend(nested.numbers.into_iter().map(lift));
+                carriers.keys.extend(nested.keys.into_iter().map(lift));
+            }
             _ => {}
         }
     }
-    Some(carriers)
+    Ok(carriers)
 }
 
 /// The key literal's interior before a member value starting at `value_start`, walking back

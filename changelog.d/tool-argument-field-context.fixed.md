@@ -1,0 +1,1 @@
+- Whole-document text cleaning applies configured structured-field rules inside OpenAI Chat Completions tool arguments and preserves the original bytes for strict restore.
