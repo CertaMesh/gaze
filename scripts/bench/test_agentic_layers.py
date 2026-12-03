@@ -30,8 +30,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # generator_version and these hashes together: a silent corpus change would
 # make base and candidate scorecards measure different documents.
 PINNED_CORPUS_SHA256 = {
-    "dev": "4a5831200857b63b4ccf1190c49a7b4edcf237d6942956b8a50f2716dbc6db53",
-    "test": "7cc837e874bd220e2b65d911b4895745e496991707274303f53bca0df76c75bb",
+    "dev": "c1a42a51675eef4e7fb7113048187548aa7d1e80416b99cb68e6007af76f3082",
+    "test": "f8ccdce61684ffd6326a2a4dea404c150287f0abc7ed04e8137e1396c9a70acf",
 }
 V35_CORPUS_SHA256 = {
     "dev": "dac621a1653051a6d5bc1f4119be8c067af9e497864fbe2263801b80e900bb4e",
@@ -479,6 +479,12 @@ class RepeatSliceTests(unittest.TestCase):
     def test_layer_a_and_d_records_carry_no_decoy_key(self) -> None:
         # Address cells record their benign designators as decoys.
         for record in agentic.generate("test"):
+            if record.layer == "D" and record.surface.startswith(agentic.escaped_separators.SURFACE_PREFIX):
+                # This slice annotates the complete source spelling of its benign twin.
+                decoy, = record.decoys
+                self.assertFalse(record.gold)
+                self.assertEqual(record.text.encode()[decoy.start:decoy.end], decoy.value.encode())
+                continue
             if record.surface == "inventory_count_csv":
                 (count,) = record.decoys
                 self.assertEqual(record.gold, ())
