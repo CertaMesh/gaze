@@ -211,8 +211,9 @@ fn setup_default_attaches_nym_and_catches_the_plate() {
     assert!(notice.contains(
         "Davlan/bert-base-multilingual-cased-ner-hrl (both model cards declare AFL-3.0: https://opensource.org/license/afl-3-0-php)"
     ));
-    assert!(notice
-        .contains("Base model: https://huggingface.co/Davlan/bert-base-multilingual-cased-ner-hrl"));
+    assert!(notice.contains(
+        "Base model: https://huggingface.co/Davlan/bert-base-multilingual-cased-ner-hrl"
+    ));
     assert!(notice.contains("cfe67b1c1c4c91c1b26ac192955fc0971e62d8c8"));
     assert!(notice.contains("docs/reference/third-party-artifacts.md"));
     assert!(notice.contains("model card licence: MIT"));

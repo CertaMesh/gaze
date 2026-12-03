@@ -98,7 +98,7 @@ not contain the OpenAI Privacy Filter safety net, `index` or `dashboard`.
 ### ONNX Runtime
 
 `ort-sys 2.0.0-rc.12` downloads a prebuilt ONNX Runtime 1.24.2 archive from
-`https://cdn.pyke.io/0/pyke:ort-rs/ms@1.24.2/<target>.tar.lzma2` at build time,
+`cdn.pyke.io/0/pyke:ort-rs/ms@1.24.2/<target>.tar.lzma2` at build time,
 checks its pinned SHA-256, and links it statically. Nothing is downloaded at
 runtime. `ort-sys` reuses an extracted cache directory without re-hashing it, so
 the release build refuses to start when a cached extract exists in any of the
