@@ -43,8 +43,12 @@ def outcome(kind, raw, response):
             return clean["customer"].keys() == raw["customer"].keys()
         case "OpenAI selector":
             function = clean["tool_calls"][0]["function"]
-            return (function["name"] == raw["tool_calls"][0]["function"]["name"]
-                    and isinstance(json.loads(function["arguments"]), dict))
+            original = raw["tool_calls"][0]["function"]
+            args = json.loads(function["arguments"])
+            expected = json.loads(original["arguments"])
+            return (function["name"] == original["name"] and isinstance(args, dict)
+                    and args.keys() == expected.keys() and isinstance(args["customerId"], str)
+                    and type(args["days"]) is int and args["days"] == expected["days"])
         case "quantity":
             return type(clean["items"][0]["qty"]) is int and clean["items"][0]["qty"] == raw["items"][0]["qty"]
         case "nested arguments":
