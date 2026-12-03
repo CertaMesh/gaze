@@ -854,7 +854,12 @@ fn protect_json_leaves(
             } else {
                 context.with_field_spans(&embedded)
             };
-            let primary = pipeline.protect_text_transaction(transaction, text, leaf)?;
+            let primary = pipeline.protect_resolving_text_transaction(
+                transaction,
+                text,
+                leaf,
+                rule_coverage::MAX_OPERATION_EXPANDED_BYTES,
+            )?;
             let protected =
                 rule_coverage::cover_rule_repeats(pipeline, transaction, text, &primary)?;
             if rule_coverage::expand_owned_bounded(

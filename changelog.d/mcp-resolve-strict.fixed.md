@@ -1,0 +1,1 @@
+- MCP dispatch resolves actionable safety-net findings reversibly and refuses unresolved findings before releasing the affected payload.
