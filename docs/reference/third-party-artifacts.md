@@ -111,7 +111,7 @@ Copy pinned bundles from a networked machine, then point Gaze at them:
 
 | Artifact | Command on the offline machine |
 | --- | --- |
-| Davlan NER | `gaze setup --model-dir <dir>` reuses a directory whose files match the pin and installs nothing. `scripts/fetch/fetch-ner-model.sh [dest_dir]` builds such a directory on a networked machine. |
+| Davlan NER | `gaze setup --model-dir <dir>` reuses a directory whose files match the pin and skips only the Davlan download. Setup still installs the Nym safety net, its default with or without `--non-interactive`, so also pre-provision Nym (next row), or pass `--safety-net none` to deliberately set up NER without a safety net. `scripts/fetch/fetch-ner-model.sh [dest_dir]` builds a Davlan directory on a networked machine. |
 | Nym | Place the bundle in `$XDG_DATA_HOME/gaze/models/nym-small-int8` (else `~/.local/share/gaze/models/nym-small-int8`); `gaze setup` reuses it. At runtime, `--nym-model-dir`, `GAZE_NYM_MODEL_DIR` or `[safety_net.nym].model_dir` select another directory. |
 | GLiNER | `gaze setup --dob-judge --dob-model-dir <dir>` reuses a verified directory. |
 | OPF | `gaze setup --safety-net opf` reuses a checkpoint in `OPF_CHECKPOINT` or `~/.opf/privacy_filter` whose digest matches the pin. |
@@ -130,64 +130,64 @@ a bundle that matches its pin.
 
 ## Rights questions
 
-Questions are numbered as first recorded. This page states no legal conclusion.
+Questions keep the numbers they were first recorded with. This page states no legal conclusion.
 
 ### Decided
 
 The project decided these on 2026-12-03.
 
-2. **AFL-3.0 attribution.** Affects: Davlan NER. AFL-3.0 §6 asks derivative
-   works to retain copyright, licensing and Attribution Notices; the upstream
-   cards carry a licence tag and no copyright line or Attribution Notice.
-   Decision: setup prints the source, revision and declared licence, and links the
-   [AFL-3.0 text](https://opensource.org/license/afl-3-0-php).
-3. **AFL-3.0 on the ONNX conversion.** Affects: Davlan NER. The onnx-community
-   mirror re-declares `afl-3.0` with no statement from Davlan. Decision: cite both
-   the mirror and the base model, whose cards both declare AFL-3.0.
-6. **OPF checkpoint revision.** Affects: OPF. The checkpoint was downloaded from
-   Hugging Face without a revision. Decision: pin the Hugging Face revision as
-   well as the checkpoint digest, and enforce the digest at runtime. Not yet
-   implemented; until it is, OPF behaves as described above.
-7. **ONNX Runtime component set and distributor terms.** Affects: every release
-   binary. Decision: keep shipping the full upstream notices and add pointers to
-   the ONNX Runtime 1.24.2 and Eigen sources in `THIRD-PARTY-LICENSES.txt`. The
-   upstream ONNX Runtime repository has returned 404 since 2026-11-17, which the
-   pointer states.
-8. **gline-rs licence copy.** Affects: every release binary. Decision:
-   `THIRD-PARTY-LICENSES.txt` carries the gline-rs attribution and its Apache-2.0
-   licence text, taken from gline-rs at the adapted commit.
-9. **Homebrew formula.** Affects: `dist/homebrew/gaze.rb`. The formula installs
-   the v0.6.4 binary and declares `Apache-2.0`, which matches that release; Gaze is
-   `Apache-2.0 OR MIT` from v0.6.5. Decision: at the next release, update the
-   formula's version, checksum and licence together. Its licence does not change
-   while it still installs v0.6.4.
+- **Question 2: AFL-3.0 attribution.** Affects: Davlan NER. AFL-3.0 §6 asks derivative
+  works to retain copyright, licensing and Attribution Notices; the upstream
+  cards carry a licence tag and no copyright line or Attribution Notice.
+  Decision: setup prints the source, revision and declared licence, and links the
+  [AFL-3.0 text](https://opensource.org/license/afl-3-0-php).
+- **Question 3: AFL-3.0 on the ONNX conversion.** Affects: Davlan NER. The onnx-community
+  mirror re-declares `afl-3.0` with no statement from Davlan. Decision: cite both
+  the mirror and the base model, whose cards both declare AFL-3.0.
+- **Question 6: OPF checkpoint revision.** Affects: OPF. The checkpoint was downloaded from
+  Hugging Face without a revision. Decision: pin the Hugging Face revision as
+  well as the checkpoint digest, and enforce the digest at runtime. Not yet
+  implemented; until it is, OPF behaves as described above.
+- **Question 7: ONNX Runtime component set and distributor terms.** Affects: every release
+  binary. Decision: keep shipping the full upstream notices and add pointers to
+  the ONNX Runtime 1.24.2 and Eigen sources in `THIRD-PARTY-LICENSES.txt`. The
+  upstream ONNX Runtime repository has returned 404 since 2026-11-17, which the
+  pointer states.
+- **Question 8: gline-rs licence copy.** Affects: every release binary. Decision:
+  `THIRD-PARTY-LICENSES.txt` carries the gline-rs attribution and its Apache-2.0
+  licence text, taken from gline-rs at the adapted commit.
+- **Question 9: Homebrew formula.** Affects: `dist/homebrew/gaze.rb`. The formula installs
+  the v0.6.4 binary and declares `Apache-2.0`, which matches that release; Gaze is
+  `Apache-2.0 OR MIT` from v0.6.5. Decision: at the next release, update the
+  formula's version, checksum and licence together. Its licence does not change
+  while it still installs v0.6.4.
 
 ### Open
 
 Gaze has recorded no decision on these.
 
-1. **Davlan NER training data.** Affects: Davlan NER. The
-   [Davlan card](https://huggingface.co/Davlan/bert-base-multilingual-cased-ner-hrl)
-   lists CoNLL-2003, whose English text is Reuters RCV1 distributed by NIST under
-   [research agreements](https://trec.nist.gov/data/reuters/reuters.html) and
-   whose German text is from the ECI/MCI corpus,
-   [for research purposes only](https://catalog.ldc.upenn.edu/license/eci-slash-mci-user-agreement.pdf).
-   It also lists [I-CAB](https://ontotext.fbk.eu/icab.html), available for
-   research under a licence agreement. Decision needed: whether these terms affect
-   use of weights trained on that data, and whether Gaze keeps Davlan NER as the
-   default model.
-4. **GLiNER conversion without a licence.** Affects: GLiNER judge. The
-   [pinned mirror card](https://huggingface.co/onnx-community/gliner_multi_pii-v1)
-   declares no licence; the
-   [base model card](https://huggingface.co/urchade/gliner_multi_pii-v1) declares
-   Apache-2.0. Decision needed: whether Apache-2.0 covers the conversion, and who
-   the licensor is.
-5. **GLiNER training lineage.** Affects: GLiNER judge. The base model was
-   fine-tuned on `urchade/synthetic-pii-ner-mistral-v1` from
-   `urchade/gliner_multi-v2.1`, trained on `urchade/pile-mistral-v0.1` (all cards:
-   Apache-2.0). That data is LLM-annotated Pile text, whose sources have mixed
-   terms, and earlier GLiNER releases were CC-BY-NC-4.0. Decision needed: whether
-   the declared Apache-2.0 lineage is sufficient for an opt-in model.
+- **Question 1: Davlan NER training data.** Affects: Davlan NER. The
+  [Davlan card](https://huggingface.co/Davlan/bert-base-multilingual-cased-ner-hrl)
+  lists CoNLL-2003, whose English text is Reuters RCV1 distributed by NIST under
+  [research agreements](https://trec.nist.gov/data/reuters/reuters.html) and
+  whose German text is from the ECI/MCI corpus,
+  [for research purposes only](https://catalog.ldc.upenn.edu/license/eci-slash-mci-user-agreement.pdf).
+  It also lists [I-CAB](https://ontotext.fbk.eu/icab.html), available for
+  research under a licence agreement. Decision needed: whether these terms affect
+  use of weights trained on that data, and whether Gaze keeps Davlan NER as the
+  default model.
+- **Question 4: GLiNER conversion without a licence.** Affects: GLiNER judge. The
+  [pinned mirror card](https://huggingface.co/onnx-community/gliner_multi_pii-v1)
+  declares no licence; the
+  [base model card](https://huggingface.co/urchade/gliner_multi_pii-v1) declares
+  Apache-2.0. Decision needed: whether Apache-2.0 covers the conversion, and who
+  the licensor is.
+- **Question 5: GLiNER training lineage.** Affects: GLiNER judge. The base model was
+  fine-tuned on `urchade/synthetic-pii-ner-mistral-v1` from
+  `urchade/gliner_multi-v2.1`, trained on `urchade/pile-mistral-v0.1` (all cards:
+  Apache-2.0). That data is LLM-annotated Pile text, whose sources have mixed
+  terms, and earlier GLiNER releases were CC-BY-NC-4.0. Decision needed: whether
+  the declared Apache-2.0 lineage is sufficient for an opt-in model.
 
 The Nym training-data question is tracked in
 [Safety nets](../explanation/safety-net/safety-nets.md#licence-review-open).
