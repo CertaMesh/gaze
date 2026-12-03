@@ -5,7 +5,6 @@ edition = "2021"
 rust-version = "1.100"
 license = "Apache-2.0 OR MIT"
 repository = "https://github.com/CertaMesh/gaze"
-homepage = "https://github.com/CertaMesh/gaze"
 description = "Reversible PII pseudonymization for documents — Tesseract OCR + Gaze redact → SafeBundle (clean Markdown + manifest + report)."
 readme = "README.md"
 keywords = ["pii", "gaze", "document", "ocr", "bundle"]

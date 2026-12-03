@@ -5,7 +5,6 @@ edition = "2024"
 rust-version = "1.100"
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 description = "rmcp (MCP Rust SDK) transport for gaze-mcp-core. Sink crate. No SemVer guarantee on rmcp re-exports."
 readme = "README.md"
 keywords = ["pii", "mcp", "rmcp", "agent"]

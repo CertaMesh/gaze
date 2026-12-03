@@ -13,11 +13,11 @@ description = "CI probe that runs published library feature graphs without dev-d
 # (`cargo run -p xtask -- ci-feature-matrix`, library-graph stage).
 [features]
 default = []
-gaze-pii-no-default = ["dep:gaze"]
-gaze-pii-default = ["dep:gaze", "gaze/default"]
-gaze-assembly-default = ["dep:gaze-assembly", "dep:gaze"]
+gaze-pii-no-default = ["dep:gaze", "dep:gaze-types"]
+gaze-pii-default = ["dep:gaze", "gaze/default", "dep:gaze-types"]
+gaze-assembly-default = ["dep:gaze-assembly", "dep:gaze", "dep:gaze-types"]
 
 [dependencies]
 gaze = { path = "../gaze", package = "gaze-pii", default-features = false, optional = true }
 gaze-assembly = { path = "../gaze-assembly", optional = true }
-gaze-types = { workspace = true }
+gaze-types = { workspace = true, optional = true }

@@ -5,7 +5,6 @@ edition = "2021"
 rust-version = "1.100"
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 description = "Shared value contracts for Gaze"
 readme = "README.md"
 keywords = ["pii", "gaze", "types"]
