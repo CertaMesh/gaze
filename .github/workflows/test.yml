@@ -62,9 +62,9 @@ jobs:
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
-      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # 1.96.0
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # 1.100.1
         with:
-          toolchain: 1.96.0
+          toolchain: 1.100.1
       - name: Set up OCR and sample disk space
         if: ${{ needs.plan.outputs.packages != '[]' }}
         uses: ./.github/actions/setup-ocr
@@ -84,9 +84,9 @@ jobs:
         include: ${{ fromJSON(inputs.sample_paths || '[{"name":"disabled","paths":[]}]') }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
-      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # 1.96.0
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # 1.100.1
         with:
-          toolchain: 1.96.0
+          toolchain: 1.100.1
       - name: Select synthetic paths with the real PR selector
         id: sample
         env:
@@ -110,13 +110,13 @@ jobs:
   msrv:
     needs: [plan]
     if: ${{ needs.plan.outputs.msrv == 'true' }}
-    name: MSRV (Rust 1.89)
+    name: MSRV (Rust 1.100, tested on 1.100.1)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
-      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # 1.89.0
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # 1.100.1
         with:
-          toolchain: 1.89.0
+          toolchain: 1.100.1
       - name: Set up OCR and sample disk space
         uses: ./.github/actions/setup-ocr
         with:
@@ -137,7 +137,7 @@ jobs:
           echo 'ORT distribution absent after cache restore; ort-sys must download and verify its pinned archive.'
       - name: cargo check workspace (MSRV)
         env:
-          RUSTUP_TOOLCHAIN: 1.89.0
+          RUSTUP_TOOLCHAIN: 1.100.1
         # All-features MSRV is intentionally not gated.
         run: cargo check --workspace --all-targets --locked
       - name: Report disk space after build and sampled peak use
@@ -166,9 +166,9 @@ jobs:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # 1.96.0
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # 1.100.1
         with:
-          toolchain: 1.96.0
+          toolchain: 1.100.1
       - name: Set up OCR and sample disk space
         uses: ./.github/actions/setup-ocr
         with:
@@ -196,9 +196,9 @@ jobs:
       NYM_SMALL_INT8_BUNDLE_SHA256: 71f9023bcf86ead7234434f11a4881c0b0a87622ba4e2e44b74f55d3ede7c767
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
-      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # 1.96.0
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # 1.100.1
         with:
-          toolchain: 1.96.0
+          toolchain: 1.100.1
       - name: Set up OCR and sample disk space
         uses: ./.github/actions/setup-ocr
       # Keep the name and dependency-only key parsed by the producer-binding regression test.
@@ -228,9 +228,9 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: target/validator-recall-probe
-          key: ${{ runner.os }}-validator-probe-1.96-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-validator-probe-1.100.1-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-validator-probe-1.96-
+            ${{ runner.os }}-validator-probe-1.100.1-
       - name: Build canonical validator probe --locked
         run: python3 scripts/ci/validator_probe_gate.py
       - name: cargo clippy
@@ -379,9 +379,9 @@ jobs:
         shard: [cli, runtime, gates]
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
-      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # 1.96.0
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # 1.100.1
         with:
-          toolchain: 1.96.0
+          toolchain: 1.100.1
       - name: Set up OCR and sample disk space
         uses: ./.github/actions/setup-ocr
       - name: Cache cargo registry + target
@@ -506,9 +506,9 @@ jobs:
         with:
           # release tags must resolve (tagged_gaze.tag_commit); a shallow clone has none.
           fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # 1.96.0
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # 1.100.1
         with:
-          toolchain: 1.96.0
+          toolchain: 1.100.1
       - uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990 # v8.3.2
         with:
           # GLiNER identity admits the bootstrap source installed by this uv release.
@@ -569,9 +569,9 @@ jobs:
           # bundle-tokenization-drift --verify-ack diffs snapshots against
           # origin/main...HEAD; a shallow clone silently degrades it to a no-op.
           fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # 1.96.0
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # 1.100.1
         with:
-          toolchain: 1.96.0
+          toolchain: 1.100.1
       - name: Set up OCR and sample disk space
         uses: ./.github/actions/setup-ocr
       - name: Cache cargo registry + target
@@ -618,9 +618,9 @@ jobs:
           # bundle-tokenization-drift --verify-ack diffs snapshots against
           # origin/main...HEAD; a shallow clone silently degrades it to a no-op.
           fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # 1.96.0
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # 1.100.1
         with:
-          toolchain: 1.96.0
+          toolchain: 1.100.1
       - name: Set up OCR and sample disk space
         uses: ./.github/actions/setup-ocr
       - name: Cache cargo registry + target

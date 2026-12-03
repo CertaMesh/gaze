@@ -21,7 +21,6 @@ resolver = "2"
 
 [workspace.package]
 repository = "https://github.com/CertaMesh/gaze"
-homepage = "https://github.com/CertaMesh/gaze"
 license = "Apache-2.0 OR MIT"
 
 [workspace.dependencies]
@@ -31,7 +30,6 @@ gaze = { path = "crates/gaze", version = "0.17.0", package = "gaze-pii" }
 gaze-assembly = { path = "crates/gaze-assembly", version = "0.17.0" }
 gaze-mcp-bridge = { path = "crates/gaze-mcp-bridge", version = "0.17.0" }
 gaze-mcp-core = { path = "crates/gaze-mcp-core", version = "0.17.0" }
-gaze-mcp-rmcp = { path = "crates/gaze-mcp-rmcp", version = "0.17.0" }
 gaze-recognizers = { path = "crates/gaze-recognizers", version = "0.17.0" }
 gaze-proxy = { path = "crates/gaze-proxy", version = "0.17.0" }
 gaze-proxy-dashboard = { path = "crates/gaze-proxy-dashboard", version = "0.17.0" }
@@ -40,7 +38,6 @@ rusqlite = { version = "0.41", features = ["bundled"] }
 serde = { version = "1" }
 serde_json = "1"
 thiserror = "1"
-tracing = "0.1"
 
 [workspace.metadata.dylint]
 libraries = [{ path = "lint/dylint" }]

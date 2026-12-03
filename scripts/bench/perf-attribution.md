@@ -14,7 +14,7 @@ values as measurements.
 
 The default sources are v0.16.0 and v0.17.0. Supply `--binary-a` and `--binary-b`
 to use existing executables, or omit either to build that revision in an Anvil
-checkout with Rust 1.96.0, two build jobs and `nice -n 10`. Builds run sequentially
+checkout with its pinned Rust toolchain, two build jobs and `nice -n 10`. Builds run sequentially
 and refuse `CARGO_TARGET_DIR`. Supplied binaries' source revisions are declarations;
 the receipt independently hashes their bytes. Identical binary hashes are refused.
 Verify downloaded release binaries against their published `.sha256` assets first.

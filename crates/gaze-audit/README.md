@@ -122,4 +122,4 @@ This crate has no optional features. It always depends on `rusqlite`.
 
 ## MSRV
 
-`rust-version = "1.89"` (matches the workspace).
+`rust-version = "1.100"` (matches the workspace).
