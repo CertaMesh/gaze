@@ -53,12 +53,17 @@ jobs:
           (cd package && shasum -a 256 -c "$ARTIFACT.sha256")
           mkdir -p "$RUNNER_TEMP/bin"
           install -m 0755 "package/$ARTIFACT" "$RUNNER_TEMP/bin/gaze"
+      # The 1.0.0 candidate's gate: suite v2 and the reviewed 1.0.0 ledger
+      # exception. run refuses this gate once the binary's version is past
+      # 1.0.0, so after 1.0.0 this pin must move to the next release's gate,
+      # which needs an empty ledger.
       - name: Run the F1 suite
         shell: bash
         run: |
           python3 -I checks/scripts/f1/run_f1_suite.py run \
             --binary "$RUNNER_TEMP/bin/gaze" \
             --receipts "$RUNNER_TEMP/receipts" \
+            --suite v2 --release-gate 1.0.0 \
             --public-output
       - name: Upload receipts
         if: always()

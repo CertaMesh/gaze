@@ -45,8 +45,13 @@ expected outcome:
 - **Protected, exact restore.** No sensitive value of the cell reaches the
   captured egress: the bytes a recording mock provider receives, the daemon's
   stdout frames, or the CLI's stdout and stderr. Each value is checked in the
-  raw bytes and in the JSON-decoded text. The owner-side result restores to the
-  exact original bytes.
+  raw bytes and in the JSON-decoded text. On the CLI and daemon, the
+  owner-side result restores to the exact original bytes. On the proxy, the
+  mock provider echoes the request's strings and the runner compares the
+  restored reply with the original request as string leaves in sorted-key
+  order, with embedded JSON (such as tool-call arguments) canonicalized. That
+  checks exact logical key and value restoration, not byte-identical
+  serialization.
 - **Protected; no restore on this surface.** The same egress check. `gaze mcp
   serve` denies the operator restore tier, so its cells check only what the
   agent receives.
@@ -66,8 +71,8 @@ classes.
 The table lists v2. v2 differs from v1 in one cell: v1 expected
 `proxy-openai-email-as-json-key` to be refused, but the proxy protects an
 email used as a JSON object key inside OpenAI tool-call arguments, and restores
-it. v2 expects that cell to be protected, with the same egress check and exact
-restore as every protected cell. The Anthropic email-key cell keeps its v1
+it. v2 expects that cell to be protected, with the same egress check and exact logical
+restore as every protected proxy cell. The Anthropic email-key cell keeps its v1
 expectation; #994 refuses it before the key is reached.
 
 | Cell | Carrier | Language | Context | Expected |
@@ -153,6 +158,13 @@ cells stay `known` in every report; they are not passes. The gate fails on a
 missing or extra entry, another issue, refusal, status or phase, a leak, any
 upstream dispatch, any other failing cell, or a changed fixture. The exception
 never covers `proxy-gemini-phone-as-json-number` or any other cell.
+
+The non-required `F1 supported-workflow suite` workflow runs
+`run --suite v2 --release-gate 1.0.0 --public-output`, so every hosted run of
+the 1.0 candidate enforces this policy and records `release_gate` in its
+receipt. `run` refuses a release gate older than the version of the binary it
+tests, so that pin fails once the binary moves past 1.0.0 and has to be
+replaced by the next release's gate.
 
 The exception expires with 1.0.0. Every other version, prereleases such as
 `1.0.0-rc.1` included, requires an empty ledger. A fix for #994 removes the

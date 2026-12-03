@@ -183,6 +183,24 @@ def check_ledger(ledger: list[dict], cell_ids: set[str], *, suite: str, survey: 
         check_release(ledger, suite, release)
 
 
+def core_version(text: str) -> tuple[int, int, int]:
+    match = re.search(r"(\d+)\.(\d+)\.(\d+)", text)
+    if match is None:
+        raise SuiteError(f"no version in {text!r}")
+    return tuple(int(part) for part in match.groups())
+
+
+def check_gate_applies(release: str, binary_version: str) -> None:
+    """A release gate applies to its candidate and earlier builds, never to a later binary.
+
+    The hosted workflow pins the 1.0.0 gate for the 1.0 candidate. Once the
+    binary's version moves past 1.0.0, that pin is refused here, so it can
+    never become the policy for a later release, which needs its own gate."""
+    if core_version(release) < core_version(binary_version):
+        raise SuiteError(f"release gate {release} does not apply to {binary_version.strip()}; "
+                         f"gate the binary's own release")
+
+
 def check_release(ledger: list[dict], suite: str, release: str) -> None:
     """The release gate: an empty ledger, or exactly the reviewed exception for that release."""
     if not RELEASE.fullmatch(release):
@@ -773,6 +791,8 @@ def run_suite(binary: Path, receipts: Path, *, survey: bool, only: str | None,
     runner = Runner(binary, root, receipts)
     try:
         summary["version"] = runner.gaze("--version").stdout.decode().strip()
+        if release is not None:
+            check_gate_applies(release, summary["version"])
         runner.setup()
         for entry in manifest["cells"]:
             if only and entry["id"] != only:

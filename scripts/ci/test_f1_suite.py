@@ -234,6 +234,22 @@ class ReleaseGate(unittest.TestCase):
         self.assertEqual(result, "fail")
         self.assertIn("dispatch control", problems[0])
 
+    def test_a_release_gate_never_applies_to_a_later_binary(self):
+        for version in ("gaze 0.17.0", "gaze 1.0.0", "gaze 1.0.0-rc.1"):
+            f1.check_gate_applies("1.0.0", version)
+        for version in ("gaze 1.0.1", "gaze 1.1.0", "gaze 2.0.0"):
+            with self.subTest(version=version), self.assertRaisesRegex(f1.SuiteError, "does not apply"):
+                f1.check_gate_applies("1.0.0", version)
+        with self.assertRaisesRegex(f1.SuiteError, "no version"):
+            f1.check_gate_applies("1.0.0", "gaze")
+
+    def test_hosted_run_enforces_the_1_0_gate_in_public_mode(self):
+        workflow = (SUITE.parents[1] / ".github/workflows/f1-suite.yml").read_text("utf-8")
+        command = workflow[workflow.index("python3 -I checks/scripts/f1/run_f1_suite.py run"):].split("\n      - ", 1)[0]
+        for flag in ("--suite v2", "--release-gate 1.0.0", "--public-output"):
+            self.assertIn(flag, command)
+        self.assertNotIn("--survey", command)
+
     def test_release_gate_run_covers_every_cell(self):
         for kwargs in ({"survey": True, "only": None}, {"survey": False, "only": "cli-en-prose"}):
             with self.subTest(**kwargs), self.assertRaisesRegex(f1.SuiteError, "every cell"):
