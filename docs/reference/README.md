@@ -25,6 +25,8 @@ SafeBundle fields and MCP context, with stability rules.
 ## Security and accessibility
 
 - [Security review](security-review.md): tested invariants, unverified claims and limits.
+- [F1 supported-workflow suite](f1-supported-workflows.md): the frozen zero-leak
+  fixtures for 1.0, their specification ID and the known-failure ledger.
 - [Accessibility](accessibility.md): CLI, docs and UI requirements.
 - [Dashboard browser security](dashboard/browser-security.md): HTTP checks, auth and leases.
 - [Dashboard verification](dashboard/accessibility-and-visual-verification.md):

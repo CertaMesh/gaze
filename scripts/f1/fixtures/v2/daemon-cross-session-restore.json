@@ -1,0 +1,31 @@
+{
+  "id": "daemon-cross-session-restore",
+  "surface": "daemon",
+  "carrier": "jsonl-v1",
+  "language": "en",
+  "context": "session-multi-turn",
+  "input": {
+    "turns": [
+      {
+        "text": "Dr. Schmidt wrote to alice@example.invalid and asked for a call on +1-202-555-0142."
+      }
+    ],
+    "restore_in_other_session": true
+  },
+  "sensitive": [
+    "202-555-0142",
+    "2025550142",
+    "555-0142",
+    "Schmidt",
+    "alice@example.invalid",
+    "example.invalid"
+  ],
+  "expect": {
+    "kind": "refusal",
+    "error": "UnknownToken",
+    "reason": null,
+    "status": null,
+    "exit": null
+  },
+  "asserts": []
+}
