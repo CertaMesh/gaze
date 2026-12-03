@@ -1,0 +1,5 @@
+# Both arms load the candidate core without its three prose-ID recognizers.
+# Only the on arm appends their verbatim customer, employee and record blocks.
+# Policy preparer SHA-256: bd8c793ef5fda4dd69f70bc72e33c8fd606b9cc10cca09ea8cb2e963c2be5ded.
+[mechanism_delta]
+append_rulepack_paths = ["target/bench-mechanisms/prose-record-ids.toml"]
