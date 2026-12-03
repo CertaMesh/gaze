@@ -599,7 +599,7 @@ pub(crate) fn map_safety_net_pipeline_error(err: gaze::Error) -> CliError {
     }
 }
 
-fn map_safety_net_error(err: gaze::SafetyNetError) -> CliError {
+pub(crate) fn map_safety_net_error(err: gaze::SafetyNetError) -> CliError {
     match err {
         gaze::SafetyNetError::Unavailable { .. } => CliError::SafetyNetFailure {
             variant: "Unavailable",
