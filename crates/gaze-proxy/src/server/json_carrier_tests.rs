@@ -49,6 +49,7 @@ fn owned_token_in_a_labelled_argument_never_exposes_the_rest() {
         let arguments = format!(r#"{{"customer_id":"{customer}","employee_id":"{employee}"}}"#);
         let mut body = arguments_body(&arguments);
         let staged = redact_surfaces(
+            DEFAULT_MAX_REQUEST_BYTES,
             &pipeline,
             &session,
             adapter.request_pii_surfaces(&mut body),
@@ -81,6 +82,7 @@ fn labelled_numbers_in_arguments_refuse_typed_and_unlabelled_stay() {
     let adapter = crate::adapters::OpenAiAdapter::new(Url::parse("http://127.0.0.1:1").unwrap());
     let mut body = arguments_body(r#"{"customer_id":731284,"limit":20}"#);
     let refused = redact_surfaces(
+        DEFAULT_MAX_REQUEST_BYTES,
         &pipeline,
         &session,
         adapter.request_pii_surfaces(&mut body),
@@ -102,6 +104,7 @@ fn labelled_numbers_in_arguments_refuse_typed_and_unlabelled_stay() {
     let unlabelled = r#"{"count":731284,"batch_id":"O-731284"}"#;
     let mut body = arguments_body(unlabelled);
     let staged = redact_surfaces(
+        DEFAULT_MAX_REQUEST_BYTES,
         &pipeline,
         &session,
         adapter.request_pii_surfaces(&mut body),
@@ -111,4 +114,20 @@ fn labelled_numbers_in_arguments_refuse_typed_and_unlabelled_stay() {
     .unwrap();
     drop(staged);
     assert_eq!(forwarded_arguments(&body), unlabelled);
+}
+
+#[test]
+fn numeric_admission_controls_belong_to_one_route_and_position() {
+    let openai = LegacyRoute::from_endpoint("openai", "/v1/chat/completions");
+    let gemini = LegacyRoute::from_endpoint("gemini", "/v1beta/models/test:generateContent");
+    for (segments, openai_control, gemini_control) in [
+        (vec!["seed"], true, false),
+        (vec!["generation_config", "seed"], false, true),
+        (vec!["properties", "seed"], false, false),
+    ] {
+        let path = gaze_types::FieldPath::new(segments.into_iter().map(str::to_owned));
+        assert_eq!(openai.numeric_control(&path), openai_control);
+        assert_eq!(gemini.numeric_control(&path), gemini_control);
+        assert!(!LegacyRoute::Other.numeric_control(&path));
+    }
 }
