@@ -1911,19 +1911,6 @@ def validator_probe_binary(repo_root: Path) -> Path:
     )
 
 
-def pinned_toolchain(repo_root: Path) -> str:
-    with (repo_root / "rust-toolchain.toml").open("rb") as handle:
-        return tomllib.load(handle)["toolchain"]["channel"]
-
-
-def revision_toolchain(revision: str) -> str:
-    if not re.fullmatch(r"[0-9a-f]{40}", revision):
-        raise ValueError("invalid toolchain source revision")
-    pin = subprocess.check_output(["git", "show", revision + ":rust-toolchain.toml"],
-                                  cwd=Path(__file__).resolve().parents[2], text=True)
-    return tomllib.loads(pin)["toolchain"]["channel"]
-
-
 def build_validator_probe(repo_root: Path) -> Path:
     manifest = repo_root / VALIDATOR_PROBE_MANIFEST
     target_dir = repo_root / VALIDATOR_PROBE_TARGET
@@ -1931,7 +1918,7 @@ def build_validator_probe(repo_root: Path) -> Path:
         [
             "rustup",
             "run",
-            pinned_toolchain(repo_root),
+            "1.96.0",
             "cargo",
             "build",
             "--locked",

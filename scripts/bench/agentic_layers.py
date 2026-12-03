@@ -43,6 +43,7 @@ from pathlib import Path
 from typing import Callable, Iterable, Mapping, Sequence
 
 import gaze_bench_score as score
+from subject_build import revision_toolchain
 from dictionary_sequence_generators import GeneratorProvenanceError, resolve as resolve_dictionary_generator
 import government_id_cells as government_ids
 import record_id_cells as record_ids
@@ -5113,7 +5114,7 @@ def dictionary_sequence_identity(scorecard):
     # Older K/B records used a fixed 1.96.0 compiler independently of the subject.
     channel = "1.96.0"
     if isinstance(binding, dict) and "checkout_toolchain" in binding:
-        channel = score.revision_toolchain(extension["runtime"]["revision"])
+        channel = revision_toolchain(extension["runtime"]["revision"])
         if channel != binding["checkout_toolchain"]:
             raise LayerError("dictionary producer differs from the measured checkout pin")
     if (not isinstance(binding, dict) or binding.get("fresh_locked_build") is not True

@@ -15,6 +15,19 @@ import tomllib
 import gaze_bench_score as score
 
 
+def pinned_toolchain(repo_root: Path) -> str:
+    with (repo_root / "rust-toolchain.toml").open("rb") as handle:
+        return tomllib.load(handle)["toolchain"]["channel"]
+
+
+def revision_toolchain(revision: str) -> str:
+    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise ValueError("invalid toolchain source revision")
+    pin = subprocess.check_output(["git", "show", revision + ":rust-toolchain.toml"],
+                                  cwd=Path(__file__).resolve().parents[2], text=True)
+    return tomllib.loads(pin)["toolchain"]["channel"]
+
+
 # Requirements shared by the historical and current producer configurations.
 # Availability is checked against the measured checkout, never the harness root.
 CONFIG_FEATURES = {
@@ -90,7 +103,7 @@ def validate(card, binary_sha256=None):
 
 def cargo_build_binary(repo_root: Path, configs: tuple[str, ...], *, release: bool = False) -> Path:
     command = [
-        "rustup", "run", score.pinned_toolchain(repo_root),
+        "rustup", "run", pinned_toolchain(repo_root),
         "cargo",
         "build",
         "--locked",

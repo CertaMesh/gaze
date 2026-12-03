@@ -87,7 +87,7 @@ def test_descendant_absolute_toolchain_cargo_is_blocked(tmp_path, monkeypatch, d
 
 
 @pytest.mark.parametrize('producer', [
-    'gaze_bench_score.build_validator_probe(root)',
+    'run_no_opf_benchmark.build_validator_probe(root, release=False)',
     'run_no_opf_benchmark.build_validator_probe(root, release=True)',
     'dataiku_en_de_gaze_bench.build_binary(root, ())',
     'openpii_gaze_bench.build_binary(root, ())',

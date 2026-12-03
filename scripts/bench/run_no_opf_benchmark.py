@@ -86,19 +86,17 @@ def validator_probe_binary(repo_root: Path, *, release: bool) -> Path:
 
 @stages.timed("build", role="validator")
 def build_validator_probe(repo_root: Path, *, release: bool) -> Path:
-    if not release:
-        return score.build_validator_probe(repo_root)
     manifest = repo_root / score.VALIDATOR_PROBE_MANIFEST
     target_dir = repo_root / score.VALIDATOR_PROBE_TARGET
     subprocess.run(
         [
             "rustup",
             "run",
-            score.pinned_toolchain(repo_root),
+            subject_build.pinned_toolchain(repo_root),
             "cargo",
             "build",
             "--locked",
-            "--release",
+            *(["--release"] if release else []),
             "--manifest-path",
             str(manifest),
             "--target-dir",
@@ -107,7 +105,7 @@ def build_validator_probe(repo_root: Path, *, release: bool) -> Path:
         cwd=repo_root,
         check=True,
     )
-    binary = validator_probe_binary(repo_root, release=True)
+    binary = validator_probe_binary(repo_root, release=release)
     if not binary.is_file():
         raise FileNotFoundError(f"validator recall probe is missing: {binary}")
     return binary

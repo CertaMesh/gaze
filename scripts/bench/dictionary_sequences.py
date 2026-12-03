@@ -21,6 +21,7 @@ from unittest.mock import patch
 import agentic_layers as agentic
 import gaze_bench_score as score
 import scorecard_record as records
+from subject_build import pinned_toolchain
 from dictionary_sequence_generators import (
     DEFAULT_GENERATOR, GeneratorProvenanceError, resolve as resolve_generator,
 )
@@ -128,7 +129,7 @@ def capture(repo, binary, probe, output, seed=SEED, partition="published"):
     if (binary.name != "clean_for_bench" or binary.parent.name != "examples"
             or profile not in ("debug", "release") or not binary.is_relative_to(repo)):
         raise ValueError("producer must be a checkout-owned debug/release example")
-    toolchain = score.pinned_toolchain(repo)
+    toolchain = pinned_toolchain(repo)
     command = ["rustup", "run", toolchain, "cargo", "build", "--locked",
                "-p", "gaze-recognizers", "--example", "clean_for_bench", "--all-features",
                "--target-dir", str(binary.parents[2])]

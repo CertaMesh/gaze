@@ -9,7 +9,7 @@ from pathlib import Path
 import subprocess
 
 from capture_identity import digest, file_digest
-from gaze_bench_score import pinned_toolchain
+from subject_build import pinned_toolchain
 
 
 def producer_tools(root):
