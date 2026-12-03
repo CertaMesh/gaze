@@ -177,7 +177,7 @@ jobs:
         shell: bash
         run: |
           archive=cargo-semver-checks-x86_64-unknown-linux-gnu.tar.gz
-          curl -fsSL -o "$RUNNER_TEMP/$archive" "https://github.com/obi1kenobi/cargo-semver-checks/releases/download/v0.51.0/$archive"
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/$archive" "https://github.com/obi1kenobi/cargo-semver-checks/releases/download/v0.51.0/$archive"
           echo "cacadafaa5cd27ae6d05a74a103266917ebab4c5e43c898360e177d4fbf06a65  $RUNNER_TEMP/$archive" | sha256sum --check
           tar -xzf "$RUNNER_TEMP/$archive" -C "$HOME/.cargo/bin" cargo-semver-checks
       - name: Compare the public API with the commit this change lands on
