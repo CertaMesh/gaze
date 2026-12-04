@@ -31,6 +31,24 @@ This is a critical defect. Never re-tokenize stored manifests to migrate.
 
 ## v0.17.x → unreleased
 
+### Action required: install the pinned OPF checkpoint
+
+`gaze clean`, `gaze eval`, `gaze daemon` and `gaze index` now compare the OpenAI
+Privacy Filter checkpoint with the pinned bundle digest before they start `opf`,
+as `gaze setup --safety-net opf` already did. Any other checkpoint is refused
+with `{"error":"SafetyNet","exit":3,"variant":"ModelIntegrityMismatch"}`
+(`gaze daemon` answers with the same variant). Builds without the
+`safety-net-openai` feature are unaffected.
+
+- Install the pinned checkpoint with `scripts/fetch/fetch-openai-privacy-filter.sh`,
+  which now downloads Hugging Face revision
+  `7ffa9a043d54d1be65afb281eddf0ffbe629385b`, or check an existing one with
+  `gaze setup --safety-net opf`.
+- A checkpoint you fine-tuned or converted yourself no longer loads. Gaze has no
+  option to skip the check.
+
+Detection output with the pinned checkpoint does not change.
+
 ### Action required: match the first-class `PiiClass` variants
 
 Every class a shipped rulepack emits is now its own `PiiClass` variant, for

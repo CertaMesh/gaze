@@ -394,7 +394,7 @@ $ cargo build -p gaze-cli --features safety-net-openai
 $ gaze setup
 ```
 
-Setup installs Nym. For OPF, pin an upstream revision/release from [`openai/privacy-filter`](https://github.com/openai/privacy-filter), record it in the deployment manifest, and supply the binary and weights. The adapter downloads or updates neither.
+Setup installs Nym. For OPF, pin an upstream revision/release from [`openai/privacy-filter`](https://github.com/openai/privacy-filter), record it in the deployment manifest, and supply the binary and weights. The adapter downloads or updates neither. `scripts/fetch/fetch-openai-privacy-filter.sh` installs the pinned source commit and checkpoint revision. Before it starts `opf`, Gaze compares the checkpoint with the pinned bundle digest and refuses any other checkpoint with `ModelIntegrityMismatch` (exit `3`).
 
 Set `GAZE_OPENAI_FILTER_OPF=/opt/opf/bin/opf` or `--openai-filter-command`. Absolute command paths must be regular files, not symlinks. The checkpoint must be user-owned, mode `0700`, with no group/world write bits. Missing weights return `WeightsMissing` (exit `3`) before spawn; initialization failures are cached for the process lifetime.
 
