@@ -25,6 +25,7 @@ SafeBundle fields and MCP context, with stability rules.
 ## Security and accessibility
 
 - [Security review](security-review.md): tested invariants, unverified claims and limits.
+- [1.0 known limitations](known-limitations-1.0.md): JSON and tool-output over-masking.
 - [F1 supported-workflow suite](f1-supported-workflows.md): the frozen zero-leak
   fixtures for 1.0, their specification ID and the known-failure ledger.
 - [Third-party artifacts](third-party-artifacts.md): pins, sources, declared
