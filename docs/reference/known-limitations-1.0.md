@@ -37,7 +37,7 @@ one OpenAI `function.name` and two Anthropic-style `tool_use.name` values.
 Recognizing those positions does not authenticate the name or rule out a
 private identifier. No structural exemption applies during detection.
 
-By default the [workflow replay](../../scripts/bench/check_json_tool_replay.py)
+By default the [workflow replay](../../scripts/verification/check_json_tool_replay.py)
 fails all broken cases. Only `check RESPONSES --exceptions-for 1.0.0` can
 report the nine listed cases as `KNOWN`. Each must have the reviewed raw byte
 range, manifest class, and exact replacement token. Replacing only that token

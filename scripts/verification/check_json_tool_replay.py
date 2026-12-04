@@ -1,8 +1,8 @@
 """Check clean JSON usability on the pinned generated workflow cases.
 
-    python scripts/bench/check_json_tool_replay.py requests > requests.jsonl
+    python scripts/verification/check_json_tool_replay.py requests > requests.jsonl
     GAZE_BENCH_POLICY=... clean_for_bench --config policy-file < requests.jsonl > responses.jsonl
-    python scripts/bench/check_json_tool_replay.py check responses.jsonl
+    python scripts/verification/check_json_tool_replay.py check responses.jsonl
 
 Offline check of actual producer responses; exits nonzero on any missing or broken case.
 `check --exceptions-for 1.0.0` accepts only the reviewed over-masking outcomes below.
@@ -10,8 +10,10 @@ This offline workflow check does not certify a producer, release, or absence of 
 """
 import argparse
 import json
+import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bench"))
 import agentic_layers
 
 
