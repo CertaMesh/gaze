@@ -10,6 +10,12 @@ use serde_json::Value;
 use serial_test::file_serial;
 use tempfile::{tempdir, TempDir};
 
+#[path = "support/opf_checkpoint.rs"]
+mod opf_checkpoint;
+use opf_checkpoint::{
+    opf_checkpoint_digest, write_opf_checkpoint_artifacts, OPF_CHECKPOINT_DIGEST_ENV,
+};
+
 fn test_subprocess_timeout_ms() -> String {
     let seconds = std::env::var("GAZE_TEST_SUBPROCESS_TIMEOUT_SECS")
         .map(|value| {
@@ -74,6 +80,7 @@ fn checkpoint_dir() -> TempDir {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
     }
+    write_opf_checkpoint_artifacts(dir.path());
     dir
 }
 
@@ -82,6 +89,7 @@ fn clean(args: &[String], input: &str) -> std::process::Output {
         .unwrap()
         .arg("clean")
         .args(args)
+        .env(OPF_CHECKPOINT_DIGEST_ENV, opf_checkpoint_digest())
         .write_stdin(input.as_bytes().to_vec())
         .output()
         .unwrap()
@@ -93,6 +101,7 @@ fn clean_with_tolerant_env(args: &[String], input: &str) -> std::process::Output
         .arg("clean")
         .args(args)
         .env("GAZE_ALLOW_TOLERANT", "1")
+        .env(OPF_CHECKPOINT_DIGEST_ENV, opf_checkpoint_digest())
         .write_stdin(input.as_bytes().to_vec())
         .output()
         .unwrap()
@@ -154,6 +163,64 @@ fn auto_openai_filter_device_does_not_inject_opf_device_arg() {
     );
     let argv = fs::read_to_string(arg_log).unwrap();
     assert!(!argv.lines().any(|arg| arg == "--device"));
+}
+
+fn assert_integrity_refusal(out: &std::process::Output, arg_log: &Path) {
+    assert_eq!(
+        out.status.code(),
+        Some(3),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.stdout.is_empty(), "a refused clean must not answer");
+    let stderr: Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(stderr["error"], "SafetyNet");
+    assert_eq!(stderr["variant"], "ModelIntegrityMismatch");
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("Plain text"));
+    assert!(
+        !arg_log.exists(),
+        "opf must not start on an unverified checkpoint"
+    );
+}
+
+/// Without the test-only digest override the binary compares the checkpoint with the pinned
+/// upstream bundle, so any other checkpoint is refused before `opf` runs.
+#[test]
+#[file_serial(gaze_subprocess)]
+fn checkpoint_that_is_not_the_pinned_bundle_fails_closed() {
+    let arg_dir = tempdir().unwrap();
+    let arg_log = arg_dir.path().join("opf.args");
+    let (_opf_dir, opf) = write_arg_logging_mock_opf("[]", &arg_log);
+    let checkpoint = checkpoint_dir();
+
+    let out = Command::cargo_bin("gaze")
+        .unwrap()
+        .arg("clean")
+        .args(safety_args(&opf, checkpoint.path()))
+        .env_remove(OPF_CHECKPOINT_DIGEST_ENV)
+        .write_stdin(b"Plain text".to_vec())
+        .output()
+        .unwrap();
+
+    assert_integrity_refusal(&out, &arg_log);
+}
+
+#[test]
+#[file_serial(gaze_subprocess)]
+fn corrupted_checkpoint_fails_closed() {
+    let arg_dir = tempdir().unwrap();
+    let arg_log = arg_dir.path().join("opf.args");
+    let (_opf_dir, opf) = write_arg_logging_mock_opf("[]", &arg_log);
+    let checkpoint = checkpoint_dir();
+    fs::write(
+        checkpoint.path().join("model.safetensors"),
+        b"tampered weights",
+    )
+    .unwrap();
+
+    let out = clean(&safety_args(&opf, checkpoint.path()), "Plain text");
+
+    assert_integrity_refusal(&out, &arg_log);
 }
 
 #[test]

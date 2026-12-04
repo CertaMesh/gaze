@@ -83,17 +83,16 @@ not contain the OpenAI Privacy Filter safety net, `index` or `dashboard`.
 - **Source:** `https://github.com/openai/privacy-filter` at commit
   `f7f00ca7fb869683eb732c010299d901457f19c3`, installed by
   `scripts/fetch/fetch-openai-privacy-filter.sh`. The checkpoint comes from
-  `hf download openai/privacy-filter --include "original/*"` with no revision; the
-  script then checks the checkpoint bundle digest and exits `5` on a mismatch. The
-  script also runs `pip install` without pinned Python dependencies.
+  `hf download openai/privacy-filter --revision 7ffa9a043d54d1be65afb281eddf0ffbe629385b --include "original/*"`;
+  the script then checks the checkpoint bundle digest and exits `5` on a
+  mismatch. The script also runs `pip install` without pinned Python
+  dependencies.
 - **Pin:** `OPF_CHECKPOINT_BUNDLE_SHA256` in
   `crates/gaze-recognizers/src/safety_net/openai_filter/backend/subprocess.rs`.
-- **Verification today:** only source builds with the `safety-net-openai`
-  feature can use OPF. `gaze setup --safety-net opf` checks the pinned
-  checkpoint digest. At runtime, `gaze clean --safety-net openai-filter` and
-  `gaze index --safety-net openai-filter` check that the checkpoint exists and
-  has safe ownership and modes, but do not compare it with the pinned digest, so
-  a different checkpoint loads.
+- **Verification:** only source builds with the `safety-net-openai` feature can
+  use OPF. `gaze setup --safety-net opf` checks the pinned checkpoint digest, and
+  `gaze clean`, `gaze eval`, `gaze daemon` and `gaze index` check it again before
+  they start `opf`, and refuse a different checkpoint.
 
 ### ONNX Runtime
 
@@ -146,8 +145,8 @@ The project decided these on 2026-12-03.
   the mirror and the base model, whose cards both declare AFL-3.0.
 - **Question 6: OPF checkpoint revision.** Affects: OPF. The checkpoint was downloaded from
   Hugging Face without a revision. Decision: pin the Hugging Face revision as
-  well as the checkpoint digest, and enforce the digest at runtime. Not yet
-  implemented; until it is, OPF behaves as described above.
+  well as the checkpoint digest, and enforce the digest at runtime. Both are in
+  place, as described above.
 - **Question 7: ONNX Runtime component set and distributor terms.** Affects: every release
   binary. Decision: keep shipping the full upstream notices and add pointers to
   the ONNX Runtime 1.24.2 and Eigen sources in `THIRD-PARTY-LICENSES.txt`. The

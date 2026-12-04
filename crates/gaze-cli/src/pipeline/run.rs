@@ -526,6 +526,7 @@ fn openai_filter_config(
     })?;
     let mut config = SubprocessOpenAiFilterConfig::new(command)
         .with_checkpoint_path(checkpoint)
+        .with_checkpoint_bundle_sha256_verification(true)
         .with_timeout(Duration::from_millis(options.safety_net_timeout_ms))
         .with_max_input_bytes(options.safety_net_input_limit_bytes);
     let mut opf_args = vec!["--format", "json", "--output-mode", "typed"];

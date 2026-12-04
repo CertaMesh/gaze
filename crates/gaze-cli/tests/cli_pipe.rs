@@ -51,6 +51,9 @@ use gaze_audit::{
 mod token_assertions;
 use token_assertions::without_tokens;
 
+#[path = "support/opf_checkpoint.rs"]
+mod opf_checkpoint;
+
 #[cfg(target_os = "macos")]
 #[path = "support/session_acl.rs"]
 mod session_acl;
@@ -129,6 +132,10 @@ fn clean_raw_with_args(args: &[&str], input: &str) -> std::process::Output {
         .unwrap()
         .arg("clean")
         .args(args)
+        .env(
+            opf_checkpoint::OPF_CHECKPOINT_DIGEST_ENV,
+            opf_checkpoint::opf_checkpoint_digest(),
+        )
         .write_stdin(input.as_bytes().to_vec())
         .output()
         .unwrap()
@@ -5289,6 +5296,7 @@ fn t_safety_net_registry_selects_locale_backend() {
         fs::set_permissions(&opf, fs::Permissions::from_mode(0o700)).unwrap();
         fs::set_permissions(&checkpoint, fs::Permissions::from_mode(0o700)).unwrap();
     }
+    opf_checkpoint::write_opf_checkpoint_artifacts(&checkpoint);
     let registry_args = |locale: &str| {
         vec![
             format!("--locale={locale}"),

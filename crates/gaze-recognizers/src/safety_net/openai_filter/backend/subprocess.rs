@@ -713,7 +713,7 @@ fn verify_checkpoint_bundle_integrity(
         return Ok(());
     }
 
-    let Some(expected_sha256) = OPF_CHECKPOINT_BUNDLE_SHA256 else {
+    let Some(expected_sha256) = expected_checkpoint_bundle_sha256() else {
         return Ok(());
     };
 
@@ -763,12 +763,23 @@ fn verify_checkpoint_bundle_integrity(
     let actual_sha256 = hex_sha256(manifest.as_bytes());
     if actual_sha256 != expected_sha256 {
         return Err(SafetyNetError::ModelIntegrityMismatch {
-            expected: expected_sha256.to_string(),
+            expected: expected_sha256,
             actual: actual_sha256,
         });
     }
 
     Ok(())
+}
+
+/// The pinned bundle digest. Only `test-support` builds, which reach a binary solely through
+/// dev-dependencies, let integration tests substitute the digest of a stand-in checkpoint; the
+/// files are still hashed and compared.
+fn expected_checkpoint_bundle_sha256() -> Option<String> {
+    #[cfg(feature = "test-support")]
+    if let Some(digest) = std::env::var_os("GAZE_TEST_OPF_CHECKPOINT_BUNDLE_SHA256") {
+        return Some(digest.to_string_lossy().into_owned());
+    }
+    OPF_CHECKPOINT_BUNDLE_SHA256.map(str::to_string)
 }
 
 fn default_checkpoint_path() -> Option<PathBuf> {

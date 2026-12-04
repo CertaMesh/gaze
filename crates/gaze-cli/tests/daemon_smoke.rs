@@ -20,6 +20,9 @@ use token_assertions::without_tokens;
 mod proxy_health;
 use proxy_health::proxy_answers_health;
 
+#[path = "support/opf_checkpoint.rs"]
+mod opf_checkpoint;
+
 const PARITY_INPUT: &str = "id ES-TEST-123456 track Sonnenlied";
 
 fn write_cross_verb_parity_policy() -> (tempfile::TempDir, std::path::PathBuf) {
@@ -1176,6 +1179,10 @@ fn daemon_request(policy: &Path, extra_args: &[String], text: &str) -> (Value, O
         .args(["daemon", "--policy", policy.to_str().unwrap()])
         .args(extra_args)
         .args(["--idle-timeout", "30"])
+        .env(
+            opf_checkpoint::OPF_CHECKPOINT_DIGEST_ENV,
+            opf_checkpoint::opf_checkpoint_digest(),
+        )
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1230,6 +1237,7 @@ fn opf_checkpoint(dir: &Path) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
     }
+    opf_checkpoint::write_opf_checkpoint_artifacts(&path);
     path
 }
 
