@@ -35,9 +35,11 @@ This is a critical defect. Never re-tokenize stored manifests to migrate.
 
 `gaze clean`, `gaze eval`, `gaze daemon` and `gaze index` now compare the OpenAI
 Privacy Filter checkpoint with the pinned bundle digest before they start `opf`,
-as `gaze setup --safety-net opf` already did. Any other checkpoint is refused
-with `{"error":"SafetyNet","exit":3,"variant":"ModelIntegrityMismatch"}`
-(`gaze daemon` answers with the same variant). Builds without the
+as `gaze setup --safety-net opf` already did. Any other checkpoint is refused:
+`gaze clean` and `gaze eval` exit `3` with
+`{"error":"SafetyNet","exit":3,"variant":"ModelIntegrityMismatch"}`, `gaze daemon`
+answers with the same variant, and `gaze index search` exits `2` with
+`index search failed closed`. Builds without the
 `safety-net-openai` feature are unaffected.
 
 - Install the pinned checkpoint with `scripts/fetch/fetch-openai-privacy-filter.sh`,

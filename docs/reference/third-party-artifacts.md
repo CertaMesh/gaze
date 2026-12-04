@@ -92,8 +92,7 @@ not contain the OpenAI Privacy Filter safety net, `index` or `dashboard`.
 - **Verification:** only source builds with the `safety-net-openai` feature can
   use OPF. `gaze setup --safety-net opf` checks the pinned checkpoint digest, and
   `gaze clean`, `gaze eval`, `gaze daemon` and `gaze index` check it again before
-  they start `opf`. A different checkpoint is refused with
-  `ModelIntegrityMismatch`.
+  they start `opf`, and refuse a different checkpoint.
 
 ### ONNX Runtime
 

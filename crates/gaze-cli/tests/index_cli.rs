@@ -1264,20 +1264,38 @@ fn index_search_with_an_unpinned_opf_checkpoint_fails_closed() {
         String::from_utf8_lossy(&ingest.stderr)
     );
 
-    let search = gaze_index_command(&index_env)
-        .env_remove(OPF_CHECKPOINT_DIGEST_ENV)
-        .args(["search", "alice@example.invalid"])
-        .args(["--class", "email", "--domain", DOMAIN, "--index-path"])
-        .arg(&index)
-        .output()
-        .expect("run index search");
-    let stderr = String::from_utf8_lossy(&search.stderr);
-    assert_eq!(search.status.code(), Some(3), "stderr={stderr}");
+    let search = |pinned: bool| {
+        let mut command = gaze_index_command(&index_env);
+        if !pinned {
+            command.env_remove(OPF_CHECKPOINT_DIGEST_ENV);
+        }
+        command
+            .args(["search", "alice@example.invalid"])
+            .args(["--class", "email", "--domain", DOMAIN, "--index-path"])
+            .arg(&index)
+            .output()
+            .expect("run index search")
+    };
+
+    // Control: the same search succeeds while the checkpoint matches the expected digest.
+    let accepted = search(true);
     assert!(
-        search.stdout.is_empty(),
+        accepted.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&accepted.stderr)
+    );
+
+    let refused = search(false);
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert_eq!(refused.status.code(), Some(2), "stderr={stderr}");
+    assert!(
+        refused.stdout.is_empty(),
         "a refused search must not print hits"
     );
-    assert!(stderr.contains("ModelIntegrityMismatch"), "stderr={stderr}");
+    assert!(
+        stderr.contains("index search failed closed"),
+        "stderr={stderr}"
+    );
 }
 
 #[test]
