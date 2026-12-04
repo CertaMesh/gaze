@@ -194,3 +194,58 @@ Allocation release does not guarantee physical zeroization or prevent swap/core
 dumps. Resident models, pipeline work buffers, transport/wire buffers, and the
 runtime are separate resources; the v2 state budget is not a total RSS limit.
 Stdio remains a trusted-owner boundary. Session IDs are not authentication.
+
+## Owner-declared private parts
+
+Negotiate `framing_profile: "private-parts-v1"` at `open`, before sending text.
+Check the profile in the reply. Do not downgrade after refusal. Only the owner
+that builds the complete projection may supply declarations, never the model.
+The profile is bound to the session; its envelopes, sequence, commit, retry and
+owner-only restore rules are otherwise those of v2 above.
+
+For `clean_blocks` and `resync`, send **all** raw block bodies and a required
+`private_parts` array (use `[]` for no declarations). For example:
+
+```json
+{"class":"name","join":"concat","pieces":[{"block_id":"prefix","start":5,"end":11},{"block_id":"suffix","start":0,"end":2}]}
+```
+
+One array entry declares one private value in logical order. Each extent is a
+half-open byte range in the **original decoded UTF-8** of the named block. Use
+`concat`, `space` or `newline` to describe the logical join. An inserted separator
+has no source bytes. Protection does not depend on recognizing the joined value:
+every nonempty extent needs a reversible token. An existing detector token can
+cover a whole extent; ambiguous overlaps refuse. An empty extent yields no token.
+Only canonical built-in and shipped class names are accepted. No new rule source
+is inferred from a fragment, and independent blocks are never implicitly joined.
+
+The profile allows at most 16 groups, 256 pieces and 64 KiB of source text per
+group, 1 MiB of encoded declaration array and 2 MiB of decoded block text per
+inventory. Hash-only requests are not supported. A failed request releases no
+blocks, consumes no sequence, and commits no mappings. A successful response
+restores the decoded text and preserves inventory order; it does not reproduce
+JSON escape spellings. This contract does not hold back separate operations.
+
+### Release evidence for this new profile
+
+The following three checks are **all required**. They apply only to introducing
+`private-parts-v1`; changing existing-surface detection still needs the normal
+gain gate.
+
+1. On one immutable specification, compare full C/A/D/R for the exact base and
+   integrated candidate under v2 and v1 separately. Require no layer regression
+   in exposure, false positives, refusals, manifest validity or exact restore.
+   Compare individual source offsets too: no newly exposed span or critical
+   false positive. Identical existing-profile observations suffice.
+2. Before capture, register and hash the inputs, independent owner gold, source
+   offsets, session setup and release boundaries. Require 24/24 valid operations
+   (A8/D8/R8 across EN and DE), exact restore, valid manifests, public twins and
+   structure intact. Require 6/6 malformed operations to refuse without payload
+   and with no partial state on retry. Capture payloads, errors, logs and streams
+   at their untrusted boundaries. Check ownership by source position: a public
+   twin and an authorized owner restore are not disclosures.
+3. Run the same candidate binary on matched logical inventories, initial state
+   and gold with declarations on and off. Publish per-case bytes, disposition,
+   restore and manifest results, including benign controls. Exposed private bytes
+   on successful comparable operations must strictly fall. Unsupported requests
+   and refusals earn no gain credit. Base support for the new profile is N/A.
