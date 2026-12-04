@@ -30,6 +30,10 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # generator_version and these hashes together: a silent corpus change would
 # make base and candidate scorecards measure different documents.
 PINNED_CORPUS_SHA256 = {
+    "dev": "4a5831200857b63b4ccf1190c49a7b4edcf237d6942956b8a50f2716dbc6db53",
+    "test": "7cc837e874bd220e2b65d911b4895745e496991707274303f53bca0df76c75bb",
+}
+V35_CORPUS_SHA256 = {
     "dev": "dac621a1653051a6d5bc1f4119be8c067af9e497864fbe2263801b80e900bb4e",
     "test": "e445df218b207b06da9b677c0bf2da0a30327f0b6b3127576881fb43c9a62ea6",
 }
@@ -149,6 +153,8 @@ class GeneratorTests(unittest.TestCase):
 
     def test_previous_partition_documents_are_byte_identical(self) -> None:
         for partition, records in self.corpora.items():
+            v35 = agentic.records_as_of(35, records)
+            self.assertEqual(hashlib.sha256(agentic.corpus_bytes(v35)).hexdigest(), V35_CORPUS_SHA256[partition])
             v9 = agentic.records_as_of(9, records)
             self.assertEqual(hashlib.sha256(agentic.corpus_bytes(v9)).hexdigest(), V9_CORPUS_SHA256[partition])
             v8 = agentic.records_as_of(8, records)
