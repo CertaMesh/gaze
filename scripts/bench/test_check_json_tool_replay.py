@@ -1,5 +1,7 @@
 import json
+import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -37,3 +39,16 @@ def test_exact_versioned_overmask_is_known_only_while_it_is_the_workflow_failure
     assert verdict(uid, raw, dict(row, clean_text=clean.replace("false", "true")), "1.0.0") == "FAIL"
     assert verdict(uid, raw, dict(row, restore={"exact": False}), "1.0.0") == "FAIL"
     assert verdict(uid, raw, dict(row, clean_text=raw), "1.0.0") == "STALE"
+
+
+@pytest.mark.parametrize(("flags", "code", "counts"), [
+    ([], 1, {"PASS": 2, "FAIL": 9}),
+    (["--exceptions-for", "1.0.0"], 0, {"PASS": 2, "KNOWN": 9}),
+], ids=["strict-2-pass-9-fail", "1.0.0-2-pass-9-known"])
+def test_saved_producer_responses(flags, code, counts):
+    verification = Path(__file__).resolve().parents[1] / "verification"
+    result = subprocess.run([sys.executable, verification / "check_json_tool_replay.py", "check",
+                             verification / "fixtures/json-tool-replay.jsonl", *flags],
+                            text=True, capture_output=True)
+    assert result.returncode == code, result.stderr
+    assert Counter(line.split()[0] for line in result.stdout.splitlines()) == counts
