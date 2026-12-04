@@ -133,6 +133,90 @@ fn policy_nym_missing_model_fails_closed_in_rust_assembly() {
     assert!(matches!(err, BuildError::NymFeatureDisabled));
 }
 
+/// Builds a `[dob_judge]` policy against `model_dir` and returns the build error. A policy that
+/// asks for the GLiNER judge must never assemble a pipeline without it.
+#[cfg(unix)]
+fn dob_judge_build_error(model_dir: &std::path::Path) -> BuildError {
+    let mut policy = policy();
+    policy.dob_judge = Some(gaze::DobJudgePolicy {
+        model_dir: model_dir.to_path_buf(),
+        threshold: 0.5,
+    });
+    let rulepack = embedded_rulepack("core");
+    let locales = LocaleChain::merge_policy_and_cli(policy.locale.as_deref(), None);
+    match build_pipeline(&policy, &empty_context(), &[rulepack], &locales, None) {
+        Ok(_) => panic!("a [dob_judge] policy must fail without a verified GLiNER bundle"),
+        Err(err) => err,
+    }
+}
+
+#[cfg(unix)]
+fn private_dob_dir(label: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "gaze-assembly-dob-{label}-{}-{nanos}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&root).unwrap();
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+    root
+}
+
+#[cfg(unix)]
+#[test]
+fn dob_judge_missing_bundle_fails_closed_in_rust_assembly() {
+    let root = private_dob_dir("missing");
+    let err = dob_judge_build_error(&root.join("gliner-dob"));
+    std::fs::remove_dir_all(&root).unwrap();
+    assert!(
+        matches!(
+            err,
+            BuildError::DobJudgeLoad(gaze_recognizers::DobJudgeLoadError::Bundle(
+                gaze::SafetyNetError::WeightsMissing { .. }
+            ))
+        ),
+        "{err:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn dob_judge_tampered_bundle_fails_closed_in_rust_assembly() {
+    use std::os::unix::fs::PermissionsExt;
+    // The pinned SHA256SUMS passes the bundle digest, so only the artifact hashes can refuse
+    // these bytes.
+    let root = private_dob_dir("tampered");
+    let files: [(&str, &[u8]); 4] = [
+        (
+            "SHA256SUMS",
+            gaze_recognizers::GLINER_DOB_SHA256SUMS.as_bytes(),
+        ),
+        ("model.onnx", b"not the pinned model"),
+        ("tokenizer.json", b"{}"),
+        ("gliner_config.json", b"{}"),
+    ];
+    for (name, bytes) in files {
+        let path = root.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let err = dob_judge_build_error(&root);
+    std::fs::remove_dir_all(&root).unwrap();
+    assert!(
+        matches!(
+            err,
+            BuildError::DobJudgeLoad(gaze_recognizers::DobJudgeLoadError::Bundle(
+                gaze::SafetyNetError::ModelIntegrityMismatch { .. }
+            ))
+        ),
+        "{err:?}"
+    );
+}
+
 #[test]
 fn build_pipeline_all_disabled_rulepack_returns_no_recognizers() {
     let policy = empty_policy();
