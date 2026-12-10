@@ -249,3 +249,43 @@ gain gate.
    restore and manifest results, including benign controls. Exposed private bytes
    on successful comparable operations must strictly fall. Unsupported requests
    and refusals earn no gain credit. Base support for the new profile is N/A.
+
+#### Registered operation inputs (v1)
+
+The [fixture inventory](../../scripts/bench/fixtures/private-parts-v1.jsonl)
+fixes all 30 attempts. Each row has a [SHA-256 commitment](../../scripts/bench/fixtures/private-parts-v1.sha256.json).
+The [offline driver](../../scripts/bench/private_parts_fixtures.py) reproduces
+those commitments. Run it with Python only; it does not start Gaze or produce
+observations. Pin all three files and this contract at the reviewed revision.
+If an input changes after measurement, register a new suite version.
+
+Start each row and arm in a fresh owner session. Use `projection_id: fixture-v1`
+and no caller `context`. If the row has `setup`, clean that email as the whole
+`b0` block with no declarations (empty array on the new profile), then strictly
+restore its token to verify the initial mapping. Bind `$issued` to that actual
+token in its originating session. The other history rows reuse a private email
+fragment in both public and declared positions on the next turn. Setup and
+restore operations do not count as attempts.
+
+`inventory` removes the brackets in `gold` and records the marked UTF-8 byte
+positions. Unmarked positions, including identical public spellings, must stay
+unchanged. `clean_frame` builds the ordered wire inventory and declarations
+from the separate `pieces` indices; give it the session's last success envelope.
+Retain both the registered logical digest and each bound request's byte digest.
+Session-dependent token lengths and epochs need not match across arms.
+
+For each success, feed `clean_offsets` the complete ordered blocks, the observed
+owner restores in order and the separately restored token mappings. It compares
+clean-text and manifest byte ranges against source positions. It does not observe
+the transport. Inspect the full response envelope and token metadata separately;
+record projected payload, errors, stdout (including partial or extra frames),
+stderr and any configured log sink at release. Owner-only restore replies stay
+on the trusted side. A missing sink observation leaves boundary evidence open.
+
+For each `F` row, apply `fault` to its `retry` case on the new profile. Retain
+the exact encoded line: parsing the duplicate-key frame before writing it would
+erase the fault. Require the registered error with no value or partial payload.
+Retry the unmodified case with a new request ID and original sequence. Compare
+its counters, token allocation and strict restore membership with a fresh control
+that never received the bad frame, allowing for different session prefixes.
+Report the six outcomes separately from the 24 paired clean operations.
