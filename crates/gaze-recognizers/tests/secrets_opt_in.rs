@@ -62,6 +62,9 @@ fn embedded_secrets_rulepack_carries_only_the_credential_recognizers() {
             "security_token.code",
             "security_token.bare",
             "security_token.pem",
+            "password.prose",
+            "security_token.prose",
+            "security_token.pem_base64",
         ]
     );
     let core = Rulepack::load(RulepackSource::Embedded(embedded("core").expect("core")))
@@ -72,6 +75,9 @@ fn embedded_secrets_rulepack_carries_only_the_credential_recognizers() {
             | "security_token.code"
             | "security_token.bare"
             | "security_token.pem"
+            | "security_token.prose"
+            | "security_token.pem_base64"
+            | "password.prose"
             | "password.field"
             | "password.hash"
             | "password.code"
