@@ -419,6 +419,30 @@ fn tool_argument_refusals_preserve_inner_types() {
 }
 
 #[test]
+fn tool_call_array_elements_and_numeric_object_keys_have_distinct_contracts() {
+    let (pipeline, active) = stock();
+    let call = serde_json::json!({"function": {"arguments": "description"}});
+    // A separate bound value and its copy exercise the repeat-carrier walk as well.
+    let document = |calls: Value| {
+        serde_json::json!({
+            "tool_calls": calls, "employee_id": "731284", "note": "copy 731284"
+        })
+        .to_string()
+    };
+    let object = document(serde_json::json!({"0": call}));
+    let cleaned = protected(&pipeline, &active, &object);
+    assert!(!cleaned.contains("731284"));
+    let body: Value = serde_json::from_str(&cleaned).unwrap();
+    assert_eq!(body["tool_calls"]["0"], call);
+
+    let array = document(serde_json::json!([call]));
+    assert!(matches!(
+        refusal(&pipeline, &active, &array),
+        ProtectionError::Provenance
+    ));
+}
+
+#[test]
 fn empty_arguments_remain_empty_with_or_without_a_bound_repeat() {
     let (pipeline, active) = stock();
     let bare = r#"{"function_call":{"arguments":""}}"#;

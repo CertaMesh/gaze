@@ -96,24 +96,20 @@ pub(crate) fn document_field_spans(
 ) -> Result<Vec<(Range<usize>, FieldProvenance)>, crate::ProtectionError> {
     let mut spans = Vec::new();
     if let Some(tree) = document_tree(text, &FieldPath::default()) {
+        let arguments = argument_interiors(&tree.root);
         parsed_field_spans(tree.root, &mut spans);
-        let mut nested = Vec::new();
         let mut remaining = MAX_ARGUMENT_OCCURRENCES;
-        for (range, field) in &spans {
-            if field.json_type != JsonScalarType::String || !is_tool_arguments(&field.path) {
-                continue;
+        for (range, path) in arguments {
+            let (tree, source, _) = argument_tree(text, &range, &path, &mut remaining)?;
+            if !argument_interiors(&tree.root).is_empty() {
+                return Err(crate::ProtectionError::Provenance);
             }
-            let (tree, source, _) = argument_tree(text, range, &field.path, &mut remaining)?;
-            let start = nested.len();
-            parsed_field_spans(tree.root, &mut nested);
-            for (range, inner) in &mut nested[start..] {
-                if inner.json_type == JsonScalarType::String && is_tool_arguments(&inner.path) {
-                    return Err(crate::ProtectionError::Provenance);
-                }
+            let start = spans.len();
+            parsed_field_spans(tree.root, &mut spans);
+            for (range, _) in &mut spans[start..] {
                 *range = source.range(range);
             }
         }
-        spans.extend(nested);
     }
     for field in caller.0.iter() {
         for (start, matched) in text.match_indices(field.value.as_str()) {
@@ -146,14 +142,49 @@ pub(crate) fn json_text_field_spans(
 /// Bound total expansion across argument documents, counting keys as well as values.
 const MAX_ARGUMENT_OCCURRENCES: usize = 100_000;
 
-fn is_tool_arguments(path: &FieldPath) -> bool {
-    match path.segments().as_slice() {
-        [.., "tool_calls", index, "function", "arguments"] => {
-            !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit())
-        }
-        [.., "function_call", "arguments"] => true,
-        _ => false,
+/// Locate carriers on the parsed tree: JSON pointers alone cannot tell a numeric key
+/// from an array index. Empty strings have no argument bytes to inspect.
+fn argument_interiors(root: &JsonNode) -> Vec<(Range<usize>, FieldPath)> {
+    fn member<'a>(node: &'a JsonNode, key: &str) -> Option<&'a JsonNode> {
+        let JsonKind::Object(members) = &node.kind else {
+            return None;
+        };
+        members
+            .iter()
+            .find(|m| m.key.value == key)
+            .map(|m| &m.value)
     }
+    let mut arguments = Vec::new();
+    let mut visit_function = |function: &JsonNode| {
+        if let Some(arg) = member(function, "arguments") {
+            if matches!(&arg.kind, JsonKind::String(s) if !s.value.is_empty()) {
+                arguments.push((arg.span.start + 1..arg.span.end - 1, arg.path.clone()));
+            }
+        }
+    };
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        match &node.kind {
+            JsonKind::Object(members) => {
+                for m in members {
+                    match (m.key.value.as_str(), &m.value.kind) {
+                        ("tool_calls", JsonKind::Array(calls)) => {
+                            for function in calls.iter().filter_map(|call| member(call, "function"))
+                            {
+                                visit_function(function);
+                            }
+                        }
+                        ("function_call", _) => visit_function(&m.value),
+                        _ => {}
+                    }
+                    pending.push(&m.value);
+                }
+            }
+            JsonKind::Array(items) => pending.extend(items),
+            _ => {}
+        }
+    }
+    arguments
 }
 
 /// Source coordinates at decoded character boundaries. Only escapes change the offset.
@@ -335,8 +366,19 @@ fn collect_carriers(
         numbers: Vec::new(),
         keys: Vec::new(),
     };
+    if include_arguments {
+        let mut remaining = MAX_ARGUMENT_OCCURRENCES;
+        for (range, path) in argument_interiors(&root) {
+            let (tree, source, decoded) = argument_tree(text, &range, &path, &mut remaining)?;
+            let nested = collect_carriers(&decoded, tree.root, false)?;
+            let lift = |(range, path): (Range<usize>, FieldPath)| (source.range(&range), path);
+            carriers
+                .numbers
+                .extend(nested.numbers.into_iter().map(lift));
+            carriers.keys.extend(nested.keys.into_iter().map(lift));
+        }
+    }
     let mut pending = vec![root];
-    let mut remaining = MAX_ARGUMENT_OCCURRENCES;
     while let Some(node) = pending.pop() {
         match node.kind {
             JsonKind::Object(members) => {
@@ -349,24 +391,6 @@ fn collect_carriers(
             }
             JsonKind::Array(values) => pending.extend(values),
             JsonKind::Number(_) => carriers.numbers.push((node.span, node.path)),
-            JsonKind::String(string)
-                if include_arguments
-                    && !string.value.is_empty()
-                    && is_tool_arguments(&node.path) =>
-            {
-                let (tree, source, decoded) = argument_tree(
-                    text,
-                    &(node.span.start + 1..node.span.end - 1),
-                    &node.path,
-                    &mut remaining,
-                )?;
-                let nested = collect_carriers(&decoded, tree.root, false)?;
-                let lift = |(range, path): (Range<usize>, FieldPath)| (source.range(&range), path);
-                carriers
-                    .numbers
-                    .extend(nested.numbers.into_iter().map(lift));
-                carriers.keys.extend(nested.keys.into_iter().map(lift));
-            }
             _ => {}
         }
     }
