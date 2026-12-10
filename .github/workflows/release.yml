@@ -252,6 +252,22 @@ jobs:
             vocab.txt \
             labels.json \
             > "${GITHUB_WORKSPACE}/dist/SHA256SUMS.ner"
+      - name: Check NER checksums against the compiled pin
+        shell: bash
+        run: |
+          set -euo pipefail
+          sums=dist/SHA256SUMS.ner
+          # Mismatch control: a copy with one changed digest must be refused, or the check proves nothing.
+          control="$(mktemp)"
+          trap 'rm -f "$control"' EXIT
+          awk 'NR == 1 { $1 = substr($1, 1, 63) (substr($1, 64, 1) == "0" ? "1" : "0") } { print $1 "  " $2 }' "$sums" > "$control"
+          status=0
+          python3 -I scripts/release/check_ner_sums.py "$control" || status=$?
+          if [ "$status" -ne 1 ]; then
+            echo "check_ner_sums did not report the corrupted control as a mismatch (exit $status); refusing to publish" >&2
+            exit 1
+          fi
+          python3 -I scripts/release/check_ner_sums.py "$sums"
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           files: dist/*
