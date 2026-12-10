@@ -3,9 +3,9 @@
 //! The bundled `field_labelled` rules protect labelled string leaves of structured carriers
 //! and refuse labelled JSON numbers, typed, before anything is forwarded. A string whose whole
 //! text strictly parses as one JSON object or array (OpenAI `arguments`, a JSON tool result)
-//! carries its own fields and binds the same way. Prose has no field context: there only the
-//! calibrated adopter rule acts. Every route runs with the stock `core` activation alone; the
-//! calibrated runs are kept as separate legacy evidence.
+//! carries its own fields and binds the same way. In prose, stock core recognizes generic
+//! cues, while the calibrated adopter rule also accepts field-key spellings. Each route
+//! runs with stock `core` alone and with the adopter rule.
 
 #[path = "support/structured_record_ids.rs"]
 mod record_ids;
@@ -136,8 +136,12 @@ fn refuses(carrier: &str, case: &record_ids::Case) -> bool {
     case.numeric && carrier != "prose"
 }
 
+fn known_prose_leak(stock: bool, carrier: &str, case: &record_ids::Case) -> bool {
+    stock && carrier == "prose" && !matches!(case.key, "customer-id" | "Kundennummer")
+}
+
 #[test]
-fn whole_json_fields_bind_and_prose_stays_with_the_calibrated_rule() {
+fn whole_json_fields_bind_and_prose_respects_its_own_cues() {
     for (core, stock) in [
         (assembled(), false),
         (CorePipelineConfig::new().build().unwrap(), true),
@@ -169,8 +173,12 @@ fn whole_json_fields_bind_and_prose_stays_with_the_calibrated_rule() {
                             !(kind == "whole-json" && case.numeric),
                             "{surface} {case:?}"
                         );
-                        // No free-text label guessing: stock prose keeps its known leak.
-                        record_ids::check(&case, &surface, &clean, stock && kind == "prose");
+                        record_ids::check(
+                            &case,
+                            &surface,
+                            &clean,
+                            known_prose_leak(stock, kind, &case),
+                        );
                         if kind == "whole-json" {
                             let parsed: Value = serde_json::from_str(&clean).unwrap();
                             assert_eq!(
@@ -256,12 +264,11 @@ async fn captures(provider: Provider, stock: bool) {
                 .await
                 .pop()
                 .expect("request must reach capture upstream");
-            // No free-text label guessing: stock prose keeps its known leak.
             record_ids::check(
                 &case,
                 &format!("{label} {provider:?}/{carrier}"),
                 &captured.to_string(),
-                stock && carrier == "prose",
+                known_prose_leak(stock, carrier, &case),
             );
             let encoded = match (provider, carrier) {
                 (Provider::Anthropic, "result-string") => Some("/messages/1/content/0/content"),
@@ -343,4 +350,129 @@ async fn gemini_routes_with_the_calibration_rule() {
 #[tokio::test]
 async fn openai_routes_with_the_calibration_rule() {
     captures(Provider::OpenAi, false).await;
+}
+
+#[test]
+fn numeric_admission_bundled_policy_distinguishes_contact_and_quantity() {
+    let core = CorePipelineConfig::new().build().unwrap();
+    let locales = core.locale_chain().clone();
+    let pipeline = core.into_pipeline();
+    let session = Session::new(Scope::Ephemeral).unwrap();
+    let transaction = session.begin_transaction();
+    // NANPA reserves 555-0100 through 555-0199 for fictional use.
+    for (key, expected) in [("phone", true), ("quantity", false)] {
+        let member = format!(r#""{key}":12025550142"#);
+        assert_eq!(
+            pipeline
+                .control_would_mutate(
+                    &transaction,
+                    &member,
+                    locales.as_slice(),
+                    &Default::default()
+                )
+                .unwrap(),
+            expected
+        );
+    }
+}
+
+#[tokio::test]
+async fn numeric_admission_matches_the_configured_policy_across_providers() {
+    use gaze::{Action, DefaultRule, PiiClass, Pipeline};
+    use gaze_recognizers::RegexDetector;
+
+    for provider in [Provider::Gemini, Provider::Anthropic, Provider::OpenAi] {
+        let (upstream, forwarded, upstream_task) =
+            support::spawn_json_upstream(move |_| provider.response()).await;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let bind = listener.local_addr().unwrap();
+        let mut config = ProxyConfig::new(bind, vec![provider.adapter(upstream)]);
+        config.request_residual_expansion_limit_bytes = Some(256);
+        let proxy_task = support::spawn_proxy(
+            config,
+            || {
+                Arc::new(
+                    Pipeline::builder()
+                        .detector(
+                            RegexDetector::new(r#"meter"\s*:\s*8\b"#, PiiClass::Name).unwrap(),
+                        )
+                        .rule(DefaultRule::new(Action::Tokenize))
+                        .build()
+                        .unwrap(),
+                )
+            },
+            listener,
+            support::Readiness::Poll {
+                interval: Duration::from_millis(10),
+            },
+        )
+        .await;
+        let client = Client::new();
+        for carrier in [
+            "call",
+            "result-string",
+            "prose",
+            if matches!(provider, Provider::Gemini) {
+                "result-structured"
+            } else {
+                "result-blocks"
+            },
+        ] {
+            let control = provider.request(json!({"count":8,"meter":9}), carrier);
+            let response = provider
+                .post(&client, bind)
+                .json(&control)
+                .send()
+                .await
+                .unwrap();
+            assert!(response.status().is_success(), "{provider:?}/{carrier}");
+            assert_eq!(forwarded.lock().await.pop(), Some(control));
+
+            if !matches!(provider, Provider::Anthropic) {
+                // Each number fits on its own; the repeated member views share the limit.
+                let request = provider.request(json!({"quantity": [1,2,3,4,5,6,7,8]}), carrier);
+                let response = provider
+                    .post(&client, bind)
+                    .json(&request)
+                    .send()
+                    .await
+                    .unwrap();
+                assert!(!response.status().is_success(), "{provider:?}/{carrier}");
+                assert!(forwarded.lock().await.is_empty());
+            }
+
+            for stream in [false, true] {
+                let mut request = provider.request(json!({"meter":8}), carrier);
+                let post = match (provider, stream) {
+                    (Provider::Gemini, true) => client.post(format!(
+                        "http://{bind}/v1beta/models/gemini-test:streamGenerateContent?alt=sse"
+                    )),
+                    (_, true) => {
+                        request["stream"] = json!(true);
+                        provider.post(&client, bind)
+                    }
+                    (_, false) => provider.post(&client, bind),
+                };
+                let response = post.json(&request).send().await.unwrap();
+                assert!(
+                    !response.status().is_success(),
+                    "{provider:?}/{carrier}/{stream}"
+                );
+                // Parsing the whole body as JSON also excludes partial SSE frames.
+                let body: Value = response.json().await.unwrap();
+                let refusal = body
+                    .get("refusal")
+                    .or_else(|| body.pointer("/error/refusal"))
+                    .unwrap();
+                assert_eq!(refusal["error"], "Untransformable");
+                assert_eq!(refusal["reason"], "json_number_no_text_only_path");
+                assert!(
+                    forwarded.lock().await.is_empty(),
+                    "{provider:?}/{carrier}/{stream}"
+                );
+            }
+        }
+        proxy_task.abort();
+        upstream_task.abort();
+    }
 }

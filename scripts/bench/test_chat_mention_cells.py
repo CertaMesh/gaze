@@ -1,4 +1,4 @@
-"""Keep the v35 chat mention cells independent of detector output."""
+"""Keep the chat mention cells independent of detector output."""
 import hashlib
 import re
 import unittest
@@ -6,9 +6,9 @@ import unittest
 import agentic_layers as api
 import chat_mention_cells as cells
 
-V34_CORPUS_SHA256 = {
-    "dev": "f42d69d58bff2ec5912407a95e3a811f7c2ed2b7bb9983b025992eb1a6a5abf8",
-    "test": "d6adae47fce905c26d5b386cce83ea7c264e8c4f566ac7813b24de901a36c37a",
+V36_CORPUS_SHA256 = {
+    "dev": "4a5831200857b63b4ccf1190c49a7b4edcf237d6942956b8a50f2716dbc6db53",
+    "test": "7cc837e874bd220e2b65d911b4895745e496991707274303f53bca0df76c75bb",
 }
 # The platforms' own user-mention syntax: a Slack user ID (U or W, then uppercase letters and
 # digits) with an optional display name, or a Discord snowflake.
@@ -47,9 +47,9 @@ class ChatMentionCellsTests(unittest.TestCase):
         self.assertFalse({r.text for r in dev} & {r.text for r in test})
         self.assertFalse({g.value for r in dev for g in r.gold} & {g.value for r in test for g in r.gold})
 
-    def test_generator_v34_rebuilds_byte_for_byte(self):
-        for partition, expected in V34_CORPUS_SHA256.items():
-            rows = api.records_as_of(34, api.generate(partition))
+    def test_generator_v36_rebuilds_byte_for_byte(self):
+        for partition, expected in V36_CORPUS_SHA256.items():
+            rows = api.records_as_of(36, api.generate(partition))
             self.assertEqual(hashlib.sha256(api.corpus_bytes(rows)).hexdigest(), expected)
 
 

@@ -104,7 +104,7 @@ MUTANTS = (
      "if { let _ = &field; true } {",
      PROXY_TEST, "anthropic_structured_calls_protect_strings_and_refuse_labelled_numbers"),
     ("legacy_number_unscanned", SERVER,
-     "                    self.admit_labelled_number(field, &spelling)?;\n",
+     "            scan.admit_labelled_number(field, text, &mut remaining_bytes)?;\n",
      "",
      PROXY_TEST, "gemini_structured_calls_and_responses_protect_strings_and_refuse_labelled_numbers"),
     # Field keys compare through the shared detection normalization (fullwidth, U+200B).

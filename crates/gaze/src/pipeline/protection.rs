@@ -7,6 +7,8 @@ pub struct ProtectionContext<'a> {
     locale_chain: &'a [crate::LocaleTag],
     dictionaries: &'a DictionaryBundle,
     field: Option<gaze_types::FieldContext<'a>>,
+    tabular_rows: &'a [Range<usize>],
+    structured_carrier: bool,
 }
 
 impl<'a> ProtectionContext<'a> {
@@ -18,6 +20,8 @@ impl<'a> ProtectionContext<'a> {
             locale_chain,
             dictionaries,
             field: None,
+            tabular_rows: &[],
+            structured_carrier: false,
         }
     }
     /// Attach the validated scalar location for this complete input leaf.
@@ -563,6 +567,17 @@ impl Pipeline {
         let mut cursor = 0;
         // Owned tokens split the leaf, so each gap is only part of the scalar.
         let split = !ranges.is_empty();
+        let clipped = split || matches!(context.field, Some(gaze_types::FieldContext::Spans(_)));
+        let rows = if clipped && input.contains('\t') {
+            gaze_types::tabular_rows(input, (false, false)).collect()
+        } else {
+            Vec::new()
+        };
+        let context = ProtectionContext {
+            structured_carrier: clipped && JsonStringLiterals::scan(input).is_document(),
+            tabular_rows: &rows,
+            ..context
+        };
         for range in ranges {
             self.protect_leaf_range(
                 transaction,
@@ -790,7 +805,8 @@ impl Pipeline {
                     };
                     self.protect_gap(
                         transaction,
-                        &input[piece],
+                        input,
+                        piece,
                         ProtectionContext { field, ..context },
                         clean,
                         expected,
@@ -813,7 +829,8 @@ impl Pipeline {
         };
         self.protect_gap(
             transaction,
-            &input[range],
+            input,
+            range,
             ProtectionContext { field, ..context },
             clean,
             expected,
@@ -821,15 +838,18 @@ impl Pipeline {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn protect_gap(
         &self,
         transaction: &mut SessionTransaction<'_>,
-        input: &str,
+        leaf: &str,
+        range: Range<usize>,
         context: ProtectionContext<'_>,
         clean: &mut String,
         expected: &mut String,
         spans: &mut Ledger,
     ) -> std::result::Result<(), ProtectionError> {
+        let input = &leaf[range.clone()];
         let clean_offset = clean.len();
         let raw_offset = expected.len();
         expected.push_str(input);
@@ -837,14 +857,23 @@ impl Pipeline {
             return Ok(());
         }
         let mut target = ProtectionTarget::Staged(transaction);
+        let mut detection = DetectContext::new(context.locale_chain, context.dictionaries);
+        detection.structured_carrier = context.structured_carrier;
+        let tabular = |byte| {
+            let i = context.tabular_rows.partition_point(|row| row.end <= byte);
+            context
+                .tabular_rows
+                .get(i)
+                .is_some_and(|row| row.start <= byte)
+        };
+        detection.tabular_edges = (tabular(range.start), tabular(range.end - 1));
         let result = self
-            .redact_text_with_manifest_uncached(
+            .redact_text_in_window(
                 &mut target,
                 input,
                 None,
                 DocumentKind::Text,
-                context.locale_chain,
-                context.dictionaries,
+                detection,
                 None,
                 context.field,
             )

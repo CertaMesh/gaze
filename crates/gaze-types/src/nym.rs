@@ -21,7 +21,11 @@ macro_rules! nym_labels {
         ///
         /// Classifier id `2k + 1` is `B-` and `2k + 2` is `I-` of the label at index `k`; id 0
         /// is `O`.
+        ///
+        /// Non-exhaustive: a minor release that pins a new model may add a label. Protect a
+        /// span with an unknown label; never drop it.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        #[non_exhaustive]
         pub enum NymLabel {
             $(
                 #[doc = concat!("`", $name, "`.")]

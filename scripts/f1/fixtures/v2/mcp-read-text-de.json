@@ -1,0 +1,33 @@
+{
+  "id": "mcp-read-text-de",
+  "surface": "mcp",
+  "carrier": "mcp-stdio",
+  "language": "de",
+  "context": "none",
+  "input": {
+    "calls": [
+      {
+        "connection": 0,
+        "tool": "gaze_read_text",
+        "arguments": {
+          "text": "Beleg an jonas.weber@example.invalid senden, Rückruf unter +49 171 3920042, Erstattung auf IBAN DE89 3704 0044 0532 0130 00."
+        }
+      }
+    ]
+  },
+  "sensitive": [
+    "171 3920042",
+    "1713920042",
+    "3704 0044 0532 0130 00",
+    "3920042",
+    "DE89 3704",
+    "DE89370400440532013000",
+    "example.invalid",
+    "jonas.weber@example.invalid"
+  ],
+  "expect": {
+    "kind": "protected",
+    "restore": "n/a"
+  },
+  "asserts": []
+}

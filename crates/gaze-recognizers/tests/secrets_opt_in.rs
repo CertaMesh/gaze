@@ -4,8 +4,9 @@
 //! tokenizes every class the loaded rulepacks declare. Re-adding `password.field` or
 //! `security_token.anchored` to `embedded/core.toml` turns the default case RED.
 
-use gaze::{CleanDocument, LocaleTag, RawDocument, Scope, Session};
+use gaze::{CleanDocument, LocaleTag, RawDocument, Rulepack, RulepackSource, Scope, Session};
 use gaze_assembly::CorePipelineConfig;
+use gaze_recognizers::embedded;
 
 const AWS_KEY: &str = "AKIAIOSFODNN7EXAMPLE";
 const PASSWORD: &str = "synthetic-credential-value";
@@ -39,4 +40,47 @@ fn secrets_opt_in_tokenizes_both_credentials() {
     assert!(!cleaned.contains(PASSWORD), "{cleaned:?}");
     assert!(cleaned.contains(":security_token_"), "{cleaned:?}");
     assert!(cleaned.contains(":password_"), "{cleaned:?}");
+}
+
+#[test]
+fn embedded_secrets_rulepack_carries_only_the_credential_recognizers() {
+    let secrets = embedded("secrets").expect("secrets rulepack");
+    let rulepack = Rulepack::parse_bundled(secrets).expect("valid secrets");
+
+    let ids = rulepack
+        .recognizers
+        .iter()
+        .map(|recognizer| recognizer.id.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        ids,
+        [
+            "security_token.anchored",
+            "password.field",
+            "password.hash",
+            "password.code",
+            "security_token.code",
+            "security_token.bare",
+            "security_token.pem",
+            "password.prose",
+            "security_token.prose",
+            "security_token.pem_base64",
+        ]
+    );
+    let core = Rulepack::load(RulepackSource::Embedded(embedded("core").expect("core")))
+        .expect("valid core");
+    assert!(core.recognizers.iter().all(|recognizer| !matches!(
+        recognizer.id.as_str(),
+        "security_token.anchored"
+            | "security_token.code"
+            | "security_token.bare"
+            | "security_token.pem"
+            | "security_token.prose"
+            | "security_token.pem_base64"
+            | "password.prose"
+            | "password.field"
+            | "password.hash"
+            | "password.code"
+            | "username.field"
+    )));
 }

@@ -148,6 +148,7 @@ pub struct SafetyNetBackendsPolicy {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SafetyNetPolicyBackend {
     #[default]
     None,

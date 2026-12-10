@@ -27,10 +27,26 @@ jobs:
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # 1.96.0
         with:
           targets: ${{ inputs.target }}
-      # Never cache ~/.cache/ort.pyke.io: ort-sys must verify a fresh pinned download.
+      # Never cache the ort-sys download cache: ort-sys reuses an extracted
+      # directory without re-hashing it, so only a fresh download is verified
+      # against its pinned SHA-256. ort-sys 2.0.0-rc.12 extracts to
+      # <cache>/dfbin, where <cache> is $ORT_CACHE_DIR, else $XDG_CACHE_HOME
+      # or ~/.cache/ort.pyke.io on Linux, and ~/Library/Caches/ort.pyke.io on
+      # macOS. Check every candidate on every runner.
       - name: Require a fresh ORT distribution
         shell: bash
-        run: test ! -e "$HOME/.cache/ort.pyke.io/dfbin"
+        run: |
+          set -euo pipefail
+          for cache in \
+            "${ORT_CACHE_DIR:-}" \
+            "${XDG_CACHE_HOME:-}" \
+            "$HOME/.cache/ort.pyke.io" \
+            "$HOME/Library/Caches/ort.pyke.io"; do
+            if [ -n "$cache" ] && [ -e "$cache/dfbin" ]; then
+              echo "stale ORT distribution at $cache/dfbin; ort-sys would reuse it unverified" >&2
+              exit 1
+            fi
+          done
       - name: Build and package
         run: scripts/release/build-binary.sh ${{ inputs.target }} dist/${{ inputs.artifact }} --features "$GAZE_RELEASE_FEATURES"
       # A second build from another checkout path with an empty target
@@ -57,10 +73,18 @@ jobs:
         with:
           name: ${{ inputs.artifact }}
           path: dist/*
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: ${{ inputs.artifact }}
-          path: smoke
+      # Smoke the exact files just uploaded. A same-job download of a new
+      # artifact can miss it: the download looks the artifact up in the run's
+      # artifact list, which has lagged its upload and its REST metadata. The
+      # uploaded artifact itself is downloaded and its digest checked by the
+      # fresh-install job for every target, which runs after this job.
+      - name: Stage the uploaded files for the smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The same tree the upload sends (dist/* has its root at dist/), subdirectories included.
+          mkdir smoke
+          cp -R dist/. smoke/
       - name: Smoke artifact
         shell: bash
         run: |

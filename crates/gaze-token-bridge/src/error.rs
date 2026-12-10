@@ -8,12 +8,29 @@ use serde::{Deserialize, Serialize};
 
 /// Owner-side construction/configuration error (policy load, session, key material).
 /// Distinct from [`DenyReason`], which is the per-request authorization outcome.
+///
+/// `#[non_exhaustive]`: treat an unknown variant as a refusal and ingest nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum BridgeError {
     /// Policy/registry/key configuration problem.
     Policy(String),
     /// Underlying gaze session error.
     Session(String),
+    /// The safety-net fallback refused a residual it could not tokenize, so nothing was
+    /// ingested. Carries only the closed reason, never text.
+    SafetyNetFallback(gaze::FallbackReason),
+    /// A confirmed value could not be tokenized safely, so nothing was ingested. Carries only
+    /// the closed reason, never text.
+    Untransformable(gaze::UntransformableReason),
+    /// The safety net failed, so nothing was ingested.
+    SafetyNet(gaze::SafetyNetError),
+    /// Strict ingest without resolution: the safety net still reported this many residual
+    /// suspects, so nothing was ingested.
+    SafetyNetSuspects {
+        /// Number of residual suspects the safety net reported.
+        count: usize,
+    },
 }
 
 /// Why a bridge request or handle execution was denied. All paths fail closed.

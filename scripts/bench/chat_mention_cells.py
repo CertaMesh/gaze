@@ -1,4 +1,4 @@
-"""CC0 chat-platform user mentions, generator v35.
+"""CC0 chat-platform user mentions.
 
 Slack user IDs, enterprise user IDs and Discord snowflakes are minted per
 partition and name no real account; display names are invented. Layer A carries

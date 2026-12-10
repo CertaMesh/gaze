@@ -1,0 +1,68 @@
+{
+  "id": "proxy-openai-session-multi-turn",
+  "surface": "proxy-serve",
+  "carrier": "openai-chat",
+  "language": "en",
+  "context": "session-multi-turn",
+  "input": {
+    "requests": [
+      {
+        "headers": {
+          "x-gaze-session-id": "f1-session"
+        },
+        "body": {
+          "model": "mock-model",
+          "messages": [
+            {
+              "role": "user",
+              "content": "Dr. Schmidt wrote to alice@example.invalid and asked for a call on +1-202-555-0142."
+            }
+          ]
+        }
+      },
+      {
+        "headers": {
+          "x-gaze-session-id": "f1-session"
+        },
+        "body": {
+          "model": "mock-model",
+          "messages": [
+            {
+              "role": "user",
+              "content": "Dr. Schmidt wrote to alice@example.invalid and asked for a call on +1-202-555-0142."
+            },
+            {
+              "role": "assistant",
+              "content": "Noted."
+            },
+            {
+              "role": "user",
+              "content": "Please call the London desk on +44 7700 900123 and settle the invoice from GB82 WEST 1234 5698 7654 32."
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "sensitive": [
+    "1234 5698 7654 32",
+    "12345698765432",
+    "202-555-0142",
+    "2025550142",
+    "555-0142",
+    "7700 900123",
+    "7700900123",
+    "GB82 WEST",
+    "GB82WEST",
+    "Schmidt",
+    "alice@example.invalid",
+    "example.invalid"
+  ],
+  "expect": {
+    "kind": "protected",
+    "restore": "exact"
+  },
+  "asserts": [
+    "tokens_carry_over:0->1"
+  ]
+}

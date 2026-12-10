@@ -8,7 +8,7 @@ Marked tables are compared against loaded rulepacks and Rust enums by:
 rustup run 1.96.0 cargo test -p xtask --test redaction_classes_doc
 ```
 
-`core` contains exactly 58 recognizer specs. `core-extended` loads the same bytes but widens
+`core` contains exactly 62 recognizer specs. `core-extended` loads the same bytes but widens
 [activation](#shipped-default-activation). `secrets` protects password records, hashes, and credential
 code fields. Setup includes it, while library callers and hand-written policies
 must select it: `bundled = ["core", "secrets"]` or
@@ -31,11 +31,47 @@ Containment checks run first; see [resolution order](#full-conflict-resolution-o
 | `Name` | `name` | 80 | `crates/gaze-types/src/lib.rs:82-92`; `crates/gaze/src/resolver.rs` (`class_priority`) |
 | `Organization` | `organization` | 70 | `crates/gaze-types/src/lib.rs:82-92`; `crates/gaze/src/resolver.rs` (`class_priority`) |
 | `Location` | `location` | 60 | `crates/gaze-types/src/lib.rs:82-92`; `crates/gaze/src/resolver.rs` (`class_priority`) |
-| `Custom` | `custom:<name>` | 50 | `crates/gaze-types/src/lib.rs:82-92,233-246`; `crates/gaze/src/resolver.rs` (`class_priority`) |
+| `PostalCode` | `custom:postal_code` | 50 | `crates/gaze-types/src/lib.rs` (`PiiClass`, `first_class_table!`); `crates/gaze/src/resolver.rs` (`class_priority`) |
+| `Phone` | `custom:phone` | 50 | `crates/gaze-types/src/lib.rs` (`PiiClass`, `first_class_table!`); `crates/gaze/src/resolver.rs` (`class_priority`) |
+| `SecurityToken` | `custom:security_token` | 50 | `crates/gaze-types/src/lib.rs` (`PiiClass`, `first_class_table!`); `crates/gaze/src/resolver.rs` (`class_priority`) |
+| `Password` | `custom:password` | 50 | `crates/gaze-types/src/lib.rs` (`PiiClass`, `first_class_table!`); `crates/gaze/src/resolver.rs` (`class_priority`) |
+| `CreditCard` | `custom:credit_card` | 50 | `crates/gaze-types/src/lib.rs` (`PiiClass`, `first_class_table!`); `crates/gaze/src/resolver.rs` (`class_priority`) |
+| `VatId` | `custom:vat_id` | 50 | `crates/gaze-types/src/lib.rs` (`PiiClass`, `first_class_table!`); `crates/gaze/src/resolver.rs` (`class_priority`) |
+| `TaxNumber` | `custom:tax_number` | 50 | `crates/gaze-types/src/lib.rs` (`PiiClass`, `first_class_table!`); `crates/gaze/src/resolver.rs` (`class_priority`) |
+| `Ssn` | `custom:ssn` | 50 | `crates/gaze-types/src/lib.rs` (`PiiClass`, `first_class_table!`); `crates/gaze/src/resolver.rs` (`class_priority`) |
+| `NationalId` | `custom:national_id` | 50 | `crates/gaze-types/src/lib.rs` (`PiiClass`, `first_class_table!`); `crates/gaze/src/resolver.rs` (`class_priority`) |
+| `IpAddress` | `custom:ip_address` | 50 | `crates/gaze-types/src/lib.rs` (`PiiClass`, `first_class_table!`); `crates/gaze/src/resolver.rs` (`class_priority`) |
+| `Iban` | `custom:iban` | 50 | `crates/gaze-types/src/lib.rs` (`PiiClass`, `first_class_table!`); `crates/gaze/src/resolver.rs` (`class_priority`) |
+| `DriverLicense` | `custom:driver_license` | 50 | `crates/gaze-types/src/lib.rs` (`PiiClass`, `first_class_table!`); `crates/gaze/src/resolver.rs` (`class_priority`) |
+| `BirthDate` | `custom:birth_date` | 50 | `crates/gaze-types/src/lib.rs` (`PiiClass`, `first_class_table!`); `crates/gaze/src/resolver.rs` (`class_priority`) |
+| `Age` | `custom:age` | 50 | `crates/gaze-types/src/lib.rs` (`PiiClass`, `first_class_table!`); `crates/gaze/src/resolver.rs` (`class_priority`) |
+| `Url` | `custom:url` | 50 | `crates/gaze-types/src/lib.rs` (`PiiClass`, `first_class_table!`); `crates/gaze/src/resolver.rs` (`class_priority`) |
+| `SteuerId` | `custom:steuer_id` | 50 | `crates/gaze-types/src/lib.rs` (`PiiClass`, `first_class_table!`); `crates/gaze/src/resolver.rs` (`class_priority`) |
+| `Passport` | `custom:passport` | 50 | `crates/gaze-types/src/lib.rs` (`PiiClass`, `first_class_table!`); `crates/gaze/src/resolver.rs` (`class_priority`) |
+| `Pan` | `custom:pan` | 50 | `crates/gaze-types/src/lib.rs` (`PiiClass`, `first_class_table!`); `crates/gaze/src/resolver.rs` (`class_priority`) |
+| `Nir` | `custom:nir` | 50 | `crates/gaze-types/src/lib.rs` (`PiiClass`, `first_class_table!`); `crates/gaze/src/resolver.rs` (`class_priority`) |
+| `Nino` | `custom:nino` | 50 | `crates/gaze-types/src/lib.rs` (`PiiClass`, `first_class_table!`); `crates/gaze/src/resolver.rs` (`class_priority`) |
+| `NhsNumber` | `custom:nhs_number` | 50 | `crates/gaze-types/src/lib.rs` (`PiiClass`, `first_class_table!`); `crates/gaze/src/resolver.rs` (`class_priority`) |
+| `EthAddress` | `custom:eth_address` | 50 | `crates/gaze-types/src/lib.rs` (`PiiClass`, `first_class_table!`); `crates/gaze/src/resolver.rs` (`class_priority`) |
+| `Cpf` | `custom:cpf` | 50 | `crates/gaze-types/src/lib.rs` (`PiiClass`, `first_class_table!`); `crates/gaze/src/resolver.rs` (`class_priority`) |
+| `Cnpj` | `custom:cnpj` | 50 | `crates/gaze-types/src/lib.rs` (`PiiClass`, `first_class_table!`); `crates/gaze/src/resolver.rs` (`class_priority`) |
+| `Bsn` | `custom:bsn` | 50 | `crates/gaze-types/src/lib.rs` (`PiiClass`, `first_class_table!`); `crates/gaze/src/resolver.rs` (`class_priority`) |
+| `Aadhaar` | `custom:aadhaar` | 50 | `crates/gaze-types/src/lib.rs` (`PiiClass`, `first_class_table!`); `crates/gaze/src/resolver.rs` (`class_priority`) |
+| `CustomerId` | `custom:customer_id` | 50 | `crates/gaze-types/src/lib.rs` (`PiiClass`, `first_class_table!`); `crates/gaze/src/resolver.rs` (`class_priority`) |
+| `EmployeeId` | `custom:employee_id` | 50 | `crates/gaze-types/src/lib.rs` (`PiiClass`, `first_class_table!`); `crates/gaze/src/resolver.rs` (`class_priority`) |
+| `RecordId` | `custom:record_id` | 50 | `crates/gaze-types/src/lib.rs` (`PiiClass`, `first_class_table!`); `crates/gaze/src/resolver.rs` (`class_priority`) |
+| `Ambiguous` | `custom:family:<name>` | 50 | `crates/gaze-types/src/lib.rs` (`PiiClass`, `first_class_table!`); `crates/gaze/src/resolver.rs` (`class_priority`) |
+| `Custom` | `custom:<name>` | 50 | `crates/gaze-types/src/lib.rs` (`PiiClass`, `first_class_table!`); `crates/gaze/src/resolver.rs` (`class_priority`) |
 <!-- redaction-classes-gate:pii-classes:end -->
 
-`Custom(String)` is parametric: the table's `custom:<name>` denotes every
-tenant, identifier, and ambiguity-family class, not one literal class.
+Every class a shipped rulepack emits has its own variant. Those variants keep
+the `custom:<name>` wire spelling: token labels such as `Custom:phone_1`, audit
+and policy names such as `custom:phone`, and the serde form `{"Custom":"phone"}`.
+`Ambiguous(String)` holds a collision-family name and is spelled
+`custom:family:<name>`. `Custom(String)` is parametric and denotes every adopter
+or safety-net-only class that Gaze does not ship as a variant. Parsing a shipped
+name, for example `custom:phone`, always yields its variant, and
+`PiiClass::Custom("phone".into())` compares equal to `PiiClass::Phone`.
 
 ## Embedded recognizers
 
@@ -64,6 +100,7 @@ Definitions: `crates/gaze-recognizers/embedded/core.toml` and `secrets.toml`.
 | `core, core-extended` | `name.forward_marker` | `anchored_match` | Person-name-shaped text after locale-provided forwarded-message cues | `Name` | `de-DE, de-AT, de-CH, en-US, en-GB, en-IE, en-AU, en-CA` | `none` | `none` | `safe_default` | yes | 0.88 | 110 |
 | `core, core-extended` | `name.agent_recipient` | `anchored_match` | Person-name-shaped text after locale-provided agent-recipient cues | `Name` | `de-DE, de-AT, de-CH, en-US, en-GB, en-IE, en-AU, en-CA` | `none` | `none` | `safe_default` | yes | 0.88 | 110 |
 | `core, core-extended` | `name.auto_footer` | `anchored_match` | Person-name-shaped text after locale-provided footer or sign-off cues | `Name` | `de-DE, de-AT, de-CH, en-US, en-GB, en-IE, en-AU, en-CA` | `none` | `none` | `safe_default` | yes | 0.88 | 110 |
+| `core, core-extended` | `name.chat_cue` | `regex` | Listed given name with optional listed surname after an EN/DE introduction, recipient cue or @-handle. Case-insensitive; name-words need an explicit, delimited self-introduction. The SSA/Census vocabulary does not cover all names. | `Name` | `de-DE, de-AT, de-CH, en-US, en-GB, en-IE, en-AU, en-CA` | `none` | `none` | `safe_default` | yes | 0.88 | 110 |
 | `core, core-extended` | `phone.structural` | `regex` | Compact international phone candidates beginning with plus and 6 to 15 digits | `custom:phone` | `global` | `e164_phone` | `none` | `safe_default` | yes | 0.70 | 80 |
 | `core, core-extended` | `phone.e164.spaced` | `regex` | Spaced or punctuated international phones, 00 dialing prefixes, optional trunk zeroes and French dotted forms | `custom:phone` | `global` | `phone_number` | `none` | `safe_default` | yes | 0.70 | 79 |
 | `core, core-extended` | `phone.e164.spaced.cued` | `regex` | Labelled international or supported national phone forms; validated list neighbours inherit the cue and parser failures retain a typed audit reason | `custom:phone` | `global` | `phone_number` | `none` | `safe_default` | yes | 0.70 | 78 |
@@ -116,6 +153,9 @@ Definitions: `crates/gaze-recognizers/embedded/core.toml` and `secrets.toml`.
 | `core, core-extended` | `customer_id.field` | `field_labelled` | Strings and JSON numbers under a structured customer-number field label (`customer_id`, `customerNumber`, `Kundennummer`, a `customer` object's `id`) in a strictly parsed JSON document or a caller-declared field; never prose. An identifier-shaped string is protected whole, another string is possibly sensitive, a number refuses as untransformable | `custom:customer_id` | `global` | `none` | `none` | `safe_default` | yes | 0.90 | 100 |
 | `core, core-extended` | `employee_id.field` | `field_labelled` | The same field binding for employee, personnel and staff number labels (`employee_id`, `staffNumber`, `Personalnummer`, `Mitarbeiternummer`) | `custom:employee_id` | `global` | `none` | `none` | `safe_default` | yes | 0.90 | 100 |
 | `core, core-extended` | `record_id.field` | `field_labelled` | The same field binding for person, contact and member record labels (`person_id`, `contactId`, `memberId`, `membership_number`, `Mitgliedsnummer`); a bare generic `id` or `record_id` never binds | `custom:record_id` | `global` | `none` | `none` | `safe_default` | yes | 0.90 | 100 |
+| `core, core-extended` | `customer_id.prose` | `prose_record_id` | One digit-bearing token after an English or German customer-number cue in prose | `custom:customer_id` | `global` | `none` | `none` | `safe_default` | yes | 0.90 | 100 |
+| `core, core-extended` | `employee_id.prose` | `prose_record_id` | One digit-bearing token after an English or German employee-number cue in prose | `custom:employee_id` | `global` | `none` | `none` | `safe_default` | yes | 0.90 | 100 |
+| `core, core-extended` | `record_id.prose` | `prose_record_id` | A cued case, claim, medical or member identifier, or a joined compound with a numeric identifier component in prose | `custom:record_id` | `global` | `none` | `none` | `safe_default` | yes | 0.87 | 85 |
 | `secrets` | `security_token.anchored` | `regex` | Cue-anchored credential values (a complete three-segment JWT after a cue included) plus structurally prefixed AWS access keys and three-segment JWTs | `custom:security_token` | `global` | `none` | `none` | `safe_default` | yes | 0.85 | 87 |
 | `secrets` | `password.field` | `regex` | Values in explicit EN/DE password or passphrase records; 1 to 256 normalized grammar units, with matching quoted or plain scalar syntax; not a raw-byte ceiling | `custom:password` | `global` | `none` | `none` | `safe_default` | yes | 0.90 | 100 |
 | `secrets` | `password.hash` | `regex` | Whole bcrypt, PHC Argon2 v19, scrypt/yescrypt, SHA-crypt, MD5-crypt, phpass and Django password encodings, without a field cue | `custom:password` | `global` | `none` | `none` | `safe_default` | yes | 0.95 | 100 |
@@ -139,7 +179,7 @@ fallback. Grouped runs
 can extend beyond four groups or 40 bytes with a typed audit reason; the
 [labelled-identifier explanation](../explanation/detection/labelled-identifiers.md)
 describes its stop and audit rules. The `redaction_classes_doc` test pins these
-rows and the 58-spec inventory to the loaded rulepack. The
+rows and the 62-spec inventory to the loaded rulepack. The
 `bundle-tokenization-drift --verify-ack` gate separately checks the bundled
 output against its committed corpus snapshot.
 
@@ -408,7 +448,15 @@ Same-class preference records `SameClassContainment`. See
 
 No standalone deterministic recognizer detects arbitrary streets, cities,
 states, companies, first names or surnames. Rule-based `Name` coverage is limited
-to email display names and locale cues; `Location` and `Organization` are NER-only.
+to email display names and cued names; `Location` and `Organization` are NER-only.
+`name.chat_cue` uses US name frequency lists, not a general EN/DE name lexicon.
+It accepts listed name-words in explicit introductions only when the repeat sweep
+will leave their ordinary uses alone. If punctuation or a recognized following
+word does not establish where the name ends, the rule leaves the phrase intact
+for downstream detectors rather than hiding just a given name. Without another
+detector that phrase may remain raw. It does not cover every compound, inflection
+or surname continuation. A name followed by an ordinary word that is also a
+surname can still be ambiguous (for example, “rose to the challenge”).
 The archived no-OPF audit found `STREET`, `CITY`, `SURNAME`, `FIRSTNAME`, `STATE`
 and `COMPANYNAME` all 0-covered and 0-overlapped at the rule floor
 ([gap analysis](https://github.com/CertaMesh/gaze/blob/v0.13.0/docs/reference/benchmarks/v0.8-kiji-class-gap.md#L32-L58)).
@@ -431,8 +479,8 @@ Clean, daemon and `CorePipelineConfig` share this function.
 <!-- redaction-classes-gate:default-activation:start -->
 | Bundle selection | Effective locale chain | Auto-activate locale-gated | Active recognizer ids | Source |
 |---|---|---|---|---|
-| `core` | `global` | no | `aadhaar.in, age.cue, age.phrase, birth_date.answer, birth_date.cue, bsn.nl, card.cued, card.cued_short, card.structural, cnpj.br, cpf.br, customer_id.field, driver_license.cue_anchored, driver_license.labelled, email.global, email.header.name, email.header.name.paren, employee_id.field, eth.address, iban.cued, iban.structural, id_card.labelled, ip.v4, ip.v6, national_id.cue_anchored, nhs.uk, nino.uk, nir.fr, pan.in, passport.cue_anchored, phone.e164.spaced, phone.e164.spaced.cued, phone.national.us, phone.national.us.cued, phone.structural, postal.ca, postal.cued_four_digit, postal.cued_short, postal.gb, postal.ie, record_id.field, ssn.de_cue, ssn.us, steuer_id.de, tax_number.cue_anchored, tax_number.labelled, url.anchored, username.chat_mention, vat.de, vat.es` | `crates/gaze-recognizers/embedded/core.toml`; `crates/gaze-assembly/src/defaults.rs:45-77` |
-| `core-extended compatibility alias` | `global, en-US, de-DE, de-AT, de-CH, en-AU` | yes | `aadhaar.in, age.cue, age.phrase, birth_date.answer, birth_date.cue, bsn.nl, card.cued, card.cued_short, card.structural, cnpj.br, cpf.br, customer_id.field, driver_license.cue_anchored, driver_license.labelled, email.global, email.header.name, email.header.name.paren, employee_id.field, eth.address, iban.cued, iban.structural, id_card.labelled, ip.v4, ip.v6, name.agent_recipient, name.auto_footer, name.forward_marker, national_id.cue_anchored, nhs.uk, nino.uk, nir.fr, pan.in, passport.cue_anchored, phone.e164.spaced, phone.e164.spaced.cued, phone.national.de, phone.national.us, phone.national.us.cued, phone.structural, postal.at_ch, postal.au, postal.ca, postal.cued_four_digit, postal.cued_short, postal.de, postal.gb, postal.ie, postal.us, record_id.field, ssn.de_cue, ssn.us, steuer_id.de, tax_number.cue_anchored, tax_number.labelled, url.anchored, username.chat_mention, vat.de, vat.es` | `crates/gaze-assembly/src/locale.rs` (`locale_gated_activation_locales`); `crates/gaze-assembly/src/defaults.rs:45-77`; `crates/gaze-cli/src/pipeline/run.rs:137-146,712-728` |
+| `core` | `global` | no | `aadhaar.in, age.cue, age.phrase, birth_date.answer, birth_date.cue, bsn.nl, card.cued, card.cued_short, card.structural, cnpj.br, cpf.br, customer_id.field, customer_id.prose, driver_license.cue_anchored, driver_license.labelled, email.global, email.header.name, email.header.name.paren, employee_id.field, employee_id.prose, eth.address, iban.cued, iban.structural, id_card.labelled, ip.v4, ip.v6, national_id.cue_anchored, nhs.uk, nino.uk, nir.fr, pan.in, passport.cue_anchored, phone.e164.spaced, phone.e164.spaced.cued, phone.national.us, phone.national.us.cued, phone.structural, postal.ca, postal.cued_four_digit, postal.cued_short, postal.gb, postal.ie, record_id.field, record_id.prose, ssn.de_cue, ssn.us, steuer_id.de, tax_number.cue_anchored, tax_number.labelled, url.anchored, username.chat_mention, vat.de, vat.es` | `crates/gaze-recognizers/embedded/core.toml`; `crates/gaze-assembly/src/defaults.rs:45-77` |
+| `core-extended compatibility alias` | `global, en-US, de-DE, de-AT, de-CH, en-AU` | yes | `aadhaar.in, age.cue, age.phrase, birth_date.answer, birth_date.cue, bsn.nl, card.cued, card.cued_short, card.structural, cnpj.br, cpf.br, customer_id.field, customer_id.prose, driver_license.cue_anchored, driver_license.labelled, email.global, email.header.name, email.header.name.paren, employee_id.field, employee_id.prose, eth.address, iban.cued, iban.structural, id_card.labelled, ip.v4, ip.v6, name.agent_recipient, name.auto_footer, name.chat_cue, name.forward_marker, national_id.cue_anchored, nhs.uk, nino.uk, nir.fr, pan.in, passport.cue_anchored, phone.e164.spaced, phone.e164.spaced.cued, phone.national.de, phone.national.us, phone.national.us.cued, phone.structural, postal.at_ch, postal.au, postal.ca, postal.cued_four_digit, postal.cued_short, postal.de, postal.gb, postal.ie, postal.us, record_id.field, record_id.prose, ssn.de_cue, ssn.us, steuer_id.de, tax_number.cue_anchored, tax_number.labelled, url.anchored, username.chat_mention, vat.de, vat.es` | `crates/gaze-assembly/src/locale.rs` (`locale_gated_activation_locales`); `crates/gaze-assembly/src/defaults.rs:45-77`; `crates/gaze-cli/src/pipeline/run.rs:137-146,712-728` |
 <!-- redaction-classes-gate:default-activation:end -->
 
 Use `--locale=global` or a narrower policy to avoid compatibility expansion

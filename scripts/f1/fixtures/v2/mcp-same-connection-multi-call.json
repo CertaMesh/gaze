@@ -1,0 +1,42 @@
+{
+  "id": "mcp-same-connection-multi-call",
+  "surface": "mcp",
+  "carrier": "mcp-stdio",
+  "language": "en",
+  "context": "session-multi-turn",
+  "input": {
+    "calls": [
+      {
+        "connection": 0,
+        "tool": "gaze_read_text",
+        "arguments": {
+          "text": "Forward the receipt to alice@example.invalid, call +1-202-555-0142 and refund IBAN DE89 3704 0044 0532 0130 00."
+        }
+      },
+      {
+        "connection": 0,
+        "tool": "gaze_read_text",
+        "arguments": {
+          "text": "Forward the receipt to alice@example.invalid, call +1-202-555-0142 and refund IBAN DE89 3704 0044 0532 0130 00. Repeat after the weekend."
+        }
+      }
+    ]
+  },
+  "sensitive": [
+    "202-555-0142",
+    "2025550142",
+    "3704 0044 0532 0130 00",
+    "555-0142",
+    "DE89 3704",
+    "DE89370400440532013000",
+    "alice@example.invalid",
+    "example.invalid"
+  ],
+  "expect": {
+    "kind": "protected",
+    "restore": "n/a"
+  },
+  "asserts": [
+    "tokens_carry_over:0->1"
+  ]
+}

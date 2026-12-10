@@ -163,7 +163,8 @@ def main() -> int:
                 mismatches.append({"id": doc.uid, "fields": fields})
             audit_rows += len(left.get("audit_rows") or ())
             errors += "pipeline_error_code" in left
-            if "timing" in left and "timing" in right:
+            # Refused responses carry `timing` without `clean_ms`.
+            if "clean_ms" in left.get("timing", {}) and "clean_ms" in right.get("timing", {}):
                 timings.append((left["timing"]["clean_ms"], right["timing"]["clean_ms"]))
             if index % 250 == 0:
                 print(f"compared {index}/{len(documents)}", file=sys.stderr, flush=True)

@@ -30,8 +30,12 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # generator_version and these hashes together: a silent corpus change would
 # make base and candidate scorecards measure different documents.
 PINNED_CORPUS_SHA256 = {
-    "dev": "0a71a065890b2d01d6e16ddf9c2c51253cf97fb43fce4bea298725ccd4f3d8ef",
-    "test": "c55bff0fd2251614ca04611cc8397d881cf49af3c7b7776239dc789896a0a21f",
+    "dev": "d88cc90c9baef3b190142a515f7f6d2a57487a2350e50bc17bae3c42ee03acc1",
+    "test": "abe24e302c6d9b54f8a37cc77005f46bd91ae51f41ef12f2cf8ede581fb5148e",
+}
+V35_CORPUS_SHA256 = {
+    "dev": "dac621a1653051a6d5bc1f4119be8c067af9e497864fbe2263801b80e900bb4e",
+    "test": "e445df218b207b06da9b677c0bf2da0a30327f0b6b3127576881fb43c9a62ea6",
 }
 # v9: everything before the URL cells.
 V9_CORPUS_SHA256 = {
@@ -148,13 +152,9 @@ class GeneratorTests(unittest.TestCase):
                 )
 
     def test_previous_partition_documents_are_byte_identical(self) -> None:
-        v33_hashes = {
-            "dev": "01f148c88b6f438f66cea88e98ef5d160480b7c2fcb23250473ee16badbc2b6a",
-            "test": "30c18e267516f1203e9592285a83d5a1563c0f7365618024fb101e6840e95ee2",
-        }
         for partition, records in self.corpora.items():
-            v33 = agentic.records_as_of(33, records)
-            self.assertEqual(hashlib.sha256(agentic.corpus_bytes(v33)).hexdigest(), v33_hashes[partition])
+            v35 = agentic.records_as_of(35, records)
+            self.assertEqual(hashlib.sha256(agentic.corpus_bytes(v35)).hexdigest(), V35_CORPUS_SHA256[partition])
             v9 = agentic.records_as_of(9, records)
             self.assertEqual(hashlib.sha256(agentic.corpus_bytes(v9)).hexdigest(), V9_CORPUS_SHA256[partition])
             v8 = agentic.records_as_of(8, records)
@@ -327,6 +327,10 @@ class GeneratorTests(unittest.TestCase):
                     start -= 3 if encoded[start - 3 : start] == b"<@!" else 2
                 encoded[start : gold.end] = b" " * (gold.end - start)
             rest = encoded.decode("utf-8", errors="replace")
+            if (record.surface.startswith(("chat_names_en_after_handle_", "chat_names_de_after_handle_"))
+                    or record.surface in {"chat_boundaries_en_handle_verb", "chat_boundaries_de_handle_verb"}):
+                # These two automated addressees are source text, not personal handles.
+                rest = re.sub(r"(?<!\S)@(?:rosterbot|planungsbot)(?=[: ])", "", rest, count=1)
             self.assertNotIn("@", rest, record.uid)
             for name in agentic.GIVEN_NAMES["test"] + agentic.SURNAMES["test"]:
                 self.assertNotRegex(rest, rf"\b{name}\b", record.uid)
