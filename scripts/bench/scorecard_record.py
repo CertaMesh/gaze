@@ -422,7 +422,9 @@ class RecordWriter:
         layer_contract: score.ScoredLabelContract | None = None,
         capture_protocol: Mapping | None = None,
         response_validation: Mapping | None = None,
+        identity_ledger=None,
     ) -> None:
+        self.identity_ledger = identity_ledger
         self.documents = {document.uid: document for document in (*available, *extra_documents)}
         if len(self.documents) != len(available) + len(extra_documents):
             raise RecordError("available document IDs are not unique")
@@ -467,6 +469,8 @@ class RecordWriter:
             previous = self.document_validators.setdefault(document.uid, validator)
             if previous != validator:
                 raise RecordError(f"{document.uid}: validator evidence changed")
+        if self.identity_ledger is not None:
+            self.identity_ledger.add(layer, config, document.uid, response)
         compact = _compact_response(response)
         lineage = response_lineage(compact)
         if lineage is not None:

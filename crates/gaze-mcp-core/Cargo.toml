@@ -2,10 +2,9 @@
 name = "gaze-mcp-core"
 version = "0.17.0"
 edition = "2021"
-rust-version = "1.89"
+rust-version = "1.100"
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 description = "Transport-free MCP-shaped chokepoint runtime for Gaze. Enforces redact→manifest→return ordering at the type level."
 readme = "README.md"
 keywords = ["pii", "mcp", "agent", "redaction", "tokenization"]

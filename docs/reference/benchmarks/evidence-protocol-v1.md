@@ -647,7 +647,7 @@ mirrors and the golden vocabulary artifact; arbitrary identifiers are refused.
 
 Run Python unittest discovery with Python 3.13; assert a nonzero collection.
 Run `cargo test --offline --locked -p gaze-mcp-rmcp --test evidence_route
--- --test-threads=1` under the pinned Rust 1.96.0 toolchain and live machine
+-- --test-threads=1` under the pinned Rust 1.100.1 toolchain and live machine
 serialization. Only synthetic data is used. The optional
 `python3.13 scripts/bench/test_evidence_protocol.py --mutation-proof` performs
 in-memory Python function mutations, restores every function, and reports
@@ -788,7 +788,8 @@ setting. Its bytes remain in the verified source inventory. All other settings,
 ancestor configuration, alternate filenames and credentials remain rejected. Persistent changes are refused; a
 mutate-and-restore interval between checks remains outside the proof.
 
-The parent supplies actual Rust 1.96.0 `cargo`, `rustc` and `rustdoc` executables,
+The parent supplies the verified snapshot's pinned `cargo`, `rustc` and `rustdoc` executables
+(1.100.1 for the current tree, 1.96.0 for older snapshots),
 an approved registry directory, and an explicit native directory containing a
 regular `libonnxruntime.a`. Native archive object architecture is checked against
 the compiler host. The known native setup contract is pinned to

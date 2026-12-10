@@ -60,7 +60,6 @@ VENDORED = [
     ("onig_sys", "oniguruma/COPYING", "file", "Oniguruma (compiled by onig_sys)"),
     ("esaxx-rs", "src/esa.hxx", "header", "esaxx (compiled by esaxx-rs)"),
     ("esaxx-rs", "src/sais.hxx", "header", "sais-lite (compiled by esaxx-rs)"),
-    ("crossbeam-channel", "LICENSE-THIRD-PARTY", "file", "Code ported into crossbeam-channel"),
     ("atomic-waker", "LICENSE-THIRD-PARTY", "file", "Code ported into atomic-waker"),
 ]
 

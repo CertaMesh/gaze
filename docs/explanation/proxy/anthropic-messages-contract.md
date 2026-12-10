@@ -398,7 +398,7 @@ Prepare a Python interpreter with the official `anthropic` package, then run
 exactly:
 
 ```sh
-GAZE_OFFICIAL_SDK_PYTHON=/path/to/python rustup run 1.96.0 cargo test -p gaze-proxy --test anthropic_direct unmodified_official_python_sdk_runs_non_stream_and_stream_against_loopback -- --ignored --exact
+GAZE_OFFICIAL_SDK_PYTHON=/path/to/python rustup run 1.100.1 cargo test -p gaze-proxy --test anthropic_direct unmodified_official_python_sdk_runs_non_stream_and_stream_against_loopback -- --ignored --exact
 ```
 
 The gate remains ignored because the official SDK is an external manual

@@ -1370,7 +1370,7 @@ mod tests {
         clean.manifest.validate().unwrap();
         let calls = calls.lock().unwrap();
         assert_eq!(calls.len(), 8);
-        for (phase, pair) in calls.chunks_exact(2).enumerate() {
+        for (phase, pair) in calls.as_chunks::<2>().0.iter().enumerate() {
             assert_eq!((pair[0].0, pair[1].0), (0, 1));
             assert_eq!((pair[0].1, pair[1].1), (phase, phase));
             assert_eq!(pair[0].2, pair[1].2);

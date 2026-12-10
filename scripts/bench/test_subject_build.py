@@ -15,6 +15,7 @@ RELEASES = json.loads((Path(__file__).parent / 'fixtures/release-build-features.
 
 
 def checkout(root, release):
+    (root / 'rust-toolchain.toml').write_text('[toolchain]\nchannel = "subject-test"\n')
     package = root / 'crates/gaze-recognizers'
     (package / 'examples').mkdir(parents=True)
     (package / 'Cargo.toml').write_text('[features]\n' + '\n'.join(
@@ -35,6 +36,7 @@ def test_documented_release_build_commands(tmp_path, monkeypatch, release):
     monkeypatch.setattr(build.subprocess, 'run', command)
     assert build.cargo_build_binary(tmp_path, configs, release=True) == binary
     argv = command.call_args.args[0]
+    assert argv[:4] == ['rustup', 'run', 'subject-test', 'cargo']
     assert '--features' in argv
     assert argv[argv.index('--features') + 1] == feature
     assert '--release' in argv and '--locked' in argv

@@ -360,7 +360,7 @@ def run_rust_mutation_proof():
                     root/'crates/gaze-mcp-rmcp/tests/support/evidence_harness.rs']
     sources = {path: path.read_text() for path in source_paths}
     cargo = os.environ.get('GAZE_EVIDENCE_CARGO') or subprocess.check_output(
-        ['rustup', 'which', '--toolchain', '1.96.0', 'cargo'], text=True).strip()
+        ['rustup', 'which', '--toolchain', '1.100.1', 'cargo'], text=True).strip()
     # Each row executes just its declared target, not an inferred whole-suite kill set.
     cases = [
         ('MUT-NO-PAYLOAD', [('r.is_error != Some(true) => "COMPLETED"','(r.is_error == Some(true) || r.is_error != Some(true)) => "COMPLETED"')], 'undeclared_carrier_has_positive_no_payload_and_unobserved_leaves'),
@@ -387,7 +387,7 @@ def run_rust_mutation_proof():
     ])
     cases.extend([('MUT-RAW-COVERAGE-COUNT', [('"egress_raw_value_mismatches" => c.1.get("raw_compared") != c.1.get("restore"),', '"egress_raw_value_mismatches" => false,')], 'r2_mixed_raw_comparison_coverage'), ('MUT-RAW-COVERAGE-GATE', [('\n        c.1.get("raw_compared").copied().unwrap_or(0) != restores', '\n        false')], 'r2_mixed_raw_comparison_coverage'), ('MUT-NEGATIVE-COVERAGE-COUNT', [('\n                c.1.get("negative_compared") != c.1.get("negative")', '\n                false')], 'r2_negative_predicate_coverage'), ('MUT-NEGATIVE-COVERAGE-GATE', [('\n        c.1.get("negative_compared") != c.1.get("negative")', '\n        false')], 'r2_negative_predicate_coverage'), ('MUT-PRODUCER-GRADE-RUST', [('allowed_derivation(route, m, text(g))', '(allowed_derivation(route, m, text(g)) || true)')], 'r2_producer_grade_and_identity_binding'), ('MUT-PRODUCER-CELL-RUST', [('    if !match route {', '    if false && !match route {')], 'r2_producer_grade_and_identity_binding'), ('MUT-PLAN-INTERVAL-RUST', [(') && v != "NOT_EVALUABLE"', ') && false && v != "NOT_EVALUABLE"')], 'r2_planned_interval_refused')])
     env = os.environ.copy()
-    env.update(RUSTUP_TOOLCHAIN='1.96.0', RUSTC=str(Path(cargo).with_name('rustc')), RUSTDOC=str(Path(cargo).with_name('rustdoc')))
+    env.update(RUSTUP_TOOLCHAIN='1.100.1', RUSTC=str(Path(cargo).with_name('rustc')), RUSTDOC=str(Path(cargo).with_name('rustdoc')))
     markers = {
         'MUT-NO-PAYLOAD':'positive-no-payload', 'MUT-VOCAB-RUST':'vocabulary-mirror',
         'MUT-RUST-WALKER':'nested-path-type-refusal', 'MUT-OBSERVER-RAW-GAP':'completed-single-carrier',

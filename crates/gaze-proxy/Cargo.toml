@@ -2,10 +2,9 @@
 name = "gaze-proxy"
 version = "0.17.0"
 edition = "2021"
-rust-version = "1.89"
+rust-version = "1.100"
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 description = "Feature-gated multi-provider HTTP proxy for Gaze PII pseudonymization"
 readme = "README.md"
 keywords = ["pii", "gaze", "proxy", "llm"]
@@ -17,7 +16,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = ["proxy-daemon"]
-proxy-daemon = ["dep:chrono", "dep:dirs", "dep:fs2", "dep:same-file", "dep:tracing-appender"]
+proxy-daemon = ["dep:chrono", "dep:dirs", "dep:fs2", "dep:same-file"]
 
 [dependencies]
 async-trait = "0.1"
@@ -47,7 +46,6 @@ tokio-stream = "0.1"
 toml = "0.8"
 tower = "0.5"
 tracing = "0.1"
-tracing-appender = { version = "0.2", optional = true }
 url = { version = "2", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
 zeroize = "1"
