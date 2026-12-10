@@ -328,9 +328,11 @@ unresolved native inputs bypass reuse. External safety-net execution, loader
 injection, external Python import roots and external ORT overrides also bypass it. Hashing the complete
 build/runtime environment and runtime deliberately permits conservative misses. Use
 `--no-cache` for fresh measurements or `--cache-dir` for another cache root.
-Release admission still requires `--no-cache`: its existing renderer cannot
-validate the linked local run evidence and refuses reusable base scorecards.
-This change does not expand historical or competitor cache admission.
+A release candidate is always captured fresh with `--no-cache`: the release
+renderer cannot validate the linked local run evidence and refuses a reusable
+scorecard for the candidate row. Past releases and competitors are admitted
+only by verified reuse whose full key matches; a miss recomputes and never
+falls back. `scripts/release/release_all.py` runs the release this way.
 
 Each runner execution writes `run-evidence.json`, including on failure. It
 reports build wall/CPU, native startup/model-load, detection and restore by
@@ -850,7 +852,7 @@ The [generator v31 specification](../../docs/reference/benchmarks/specifications
 adds generator v31's prose credential cells.
 The [JSON structure census specification](../../docs/reference/benchmarks/specifications/009210b045af6d35139d7f8a5961316d852c136335641ddd5dae6ed55ffc9f10.json)
 differs from it only by adding `json_structure_census.py` to the measuring closure.
-The [known-record specification](../../docs/reference/benchmarks/specifications/50cbff0d4b72e27443a0821d24f3e52abfe10f76e1461120e06c84df3460b71f.json)
+The [known-record v7 specification](../../docs/reference/benchmarks/specifications/50cbff0d4b72e27443a0821d24f3e52abfe10f76e1461120e06c84df3460b71f.json)
 differs from the JSON structure census one only in the `known_record_cells.py` and
 `known_record_arm.py` digests: known-record cell generator v7, which reads
 the generated English name-word dictionary. That dictionary is a crate asset,
@@ -871,7 +873,10 @@ The [identity-checker specification](../../docs/reference/benchmarks/specificati
 The [K v9 specification](../../docs/reference/benchmarks/specifications/e0a171dc1281049687dd0c12ce9c9cacc76500b9671dfde98ce67da6a10f2dfd.json) changes only `known_record_cells.py` for K v9. C/A/D/R capture inputs and layer IDs are unchanged.
 The [Linux reuse specification](../../docs/reference/benchmarks/specifications/10370312be79e9cac1520f1dd6df77023f18b0e0de45a878d383d703d6930cc0.json) updates Linux cache resolution and cache diagnostics. The changed capture code gives C/A/D/R new layer IDs without changing their populations.
 The [built-in rule certification specification](../../docs/reference/benchmarks/specifications/f18c03a980243ab1a107d3c772c29c14a03157ce9c224f72028f99b717f91e53.json) adds certification for isolated built-in rule changes measured against the exact main predecessor. Only the certifier digest changes; all four layer IDs bind it.
-The [current specification](../../docs/reference/benchmarks/specifications/c5841f0311095d92579dd3c10b05f0126c20f7f0740ea44de0e902055b7d8854.json) measures the [source-spelled separator population](../../docs/reference/benchmarks/specifications/cbaaef175ec449ec5586be7255e65ff8c575a28883a2a530d27246d1d9fb0ecc.json) with the updated harness.
+The [v35 specification](../../docs/reference/benchmarks/specifications/531d32da294d111ccf38e192d3c8bfce8027559051acde546cf848c192a24911.json) measures the [chat and prose-ID populations](../../docs/reference/benchmarks/specifications/f2680df580d999cb7363c3f4f245bf7acbc5a4a4a0e92517a8cb51c69ba75bd2.json) with the updated harness. See the [chat benchmark history](../../docs/reference/benchmarks/README.md#names-in-chat-chat-branch-v32).
+The [v36 credential specification](../../docs/reference/benchmarks/specifications/e0d587b1dfb74222ad9d88fd1af5f03bd930fb9d8c766f71539a36804c0d850d.json) adds agent-text credentials and benign counterweights, retaining all v35 documents.
+The [Darwin v36 specification](../../docs/reference/benchmarks/specifications/44f91f8c7470f783ea76005d3e8db35a53b1850c475cdca35e0c5883c0cc1425.json) measures those v36 populations with the [Darwin fresh-capture inventory introduced on v35](../../docs/reference/benchmarks/specifications/db362ba5e402ff9ae9b9025df7333063fad6b1a3ba0240e263404986b7a24ad8.json). The opt-in inventory resolves Mach-O imports under every reachable run-path context for each executable. It does not observe dyld loading these images or qualify a capture for cache reuse.
+The [current specification](../../docs/reference/benchmarks/specifications/a69dd5214a644805f5f949dd7ad9e6a624022f4fc9b7fe98e6e931b7ca9227aa.json) measures the [v37 separator populations](../../docs/reference/benchmarks/specifications/891f9cd6af463db0bcd6dbe665fbe299c60795ad1f699ee0c48bd66ebdff9ad5.json) with the same inventory.
 Previous manifests retain their original identities.
 Preserve old manifests when the specification changes. Binary, policy, models, host,
 and measured Git revision remain subject provenance. Changing those subject

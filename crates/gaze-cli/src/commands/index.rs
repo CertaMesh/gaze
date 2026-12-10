@@ -388,6 +388,9 @@ fn local_principal(domain: &gaze_token_bridge::model::IndexDomain) -> Principal 
 fn map_bridge_error(err: BridgeError) -> CliError {
     match err {
         BridgeError::Policy(message) => CliError::PolicyConfigDetail(message),
+        BridgeError::SafetyNetFallback(reason) => CliError::SafetyNetFallback { reason },
+        BridgeError::Untransformable(reason) => CliError::Untransformable { reason },
+        BridgeError::SafetyNet(err) => crate::pipeline::run::map_safety_net_error(err),
         BridgeError::Session(message)
             if message.contains("safety net") || message.contains("SafetyNet") =>
         {
@@ -396,6 +399,9 @@ fn map_bridge_error(err: BridgeError) -> CliError {
         BridgeError::Session(message) => {
             CliError::PolicyConfigDetail(format!("index session failed closed: {message}"))
         }
+        // The CLI always resolves suspects, so a suspect-count refusal and any future
+        // variant fail closed without detail.
+        _ => index_failed(),
     }
 }
 

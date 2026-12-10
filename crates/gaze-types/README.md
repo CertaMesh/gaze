@@ -21,7 +21,7 @@ gaze-types = "0.17.0"
 
 | Type | Purpose |
 |------|---------|
-| `PiiClass` | PII category vocabulary (`Email`, `Name`, `Location`, `Organization`, `Custom(String)`): `#[non_exhaustive]` |
+| `PiiClass` | PII category vocabulary: `Email`, `Name`, `Location`, `Organization`, first-class built-ins such as `Phone`, `Iban` and `CreditCard`, `Ambiguous(String)` and `Custom(String)`: `#[non_exhaustive]` |
 | `Action` | Disposition for a detected span: `#[non_exhaustive]` |
 | `RawDocument` | Input variant: `Text(String)` or `Structured(BTreeMap<String, Value>)`: `#[non_exhaustive]` |
 | `CleanDocument` | Cleaned output variant: same shape as `RawDocument`: `#[non_exhaustive]` |
@@ -31,9 +31,16 @@ gaze-types = "0.17.0"
 | `SafetyNet` | Observer-only post-clean trait (does not mutate the manifest) |
 | `LeakReport` / `LeakKind` | Suspected-miss report from a `SafetyNet` |
 
-`PiiClass` does not include a `Phone` variant. Phone detection is supplied by recognizers
-in `gaze-recognizers` (e.g. the `phone-parser` feature) and emitted as `PiiClass::Custom(...)` or
-via rulepack-defined classes, see `docs/reference/policy.md`.
+First-class built-ins such as `PiiClass::Phone` keep their historical wire spelling
+(`custom:phone`), so audit rows and manifests are unchanged. A hand-built `Custom("phone")`
+compares equal to `Phone`.
+
+## Features
+
+| Feature | Default | Effect |
+|---------|---------|--------|
+| `phone-parser` | off | Adds the libphonenumber-backed phone validator kinds to `ValidatorKind`. |
+| `perf-timers` | off | Internal timing instrumentation; outside the stability promise. |
 
 ## `#[non_exhaustive]` enums
 

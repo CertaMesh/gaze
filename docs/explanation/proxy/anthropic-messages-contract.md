@@ -247,9 +247,12 @@ Unclassified or multiply classified strings are rejected; new fields need
 explicit contract decisions.
 
 Suppression probes bypass prefix-cache lookup/storage. A newly joined match
-cannot hide behind a cached fragment or publish speculative entries. Detector
-false positives may reject benign requests; this availability cost is accepted
-at the confidentiality boundary.
+cannot hide behind a cached fragment or publish speculative entries. If the
+proof would mutate the request after field protection changed a value, the
+proxy discards the transaction and retries once from the original request.
+It protects the gaps between newly emitted tokens while the fields are still
+writable, then requires the same complete proof. Matches that remain across
+field boundaries still refuse the request before upstream I/O.
 
 ## Limits and timeouts
 

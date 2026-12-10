@@ -1085,10 +1085,55 @@ async fn trusted_principal_resolution_precedes_request_body_materialization() {
 }
 
 #[tokio::test]
+async fn newly_exposed_token_gap_in_mutable_text_round_trips() {
+    let upstream = spawn_upstream().await;
+    // Model the context-sensitive finding without requiring a downloaded NER model:
+    // the cue matches at the end of a token gap, not inside the original sentence.
+    let pipeline = Pipeline::builder()
+        .detector(RegexDetector::new("Schmidt", PiiClass::Name).unwrap())
+        .detector(RegexDetector::new("doc-account", PiiClass::Custom("account".into())).unwrap())
+        .detector(RegexDetector::new("IBAN $", PiiClass::Organization).unwrap())
+        .rule(DefaultRule::new(Action::Tokenize))
+        .build()
+        .unwrap();
+    let proxy = spawn_proxy_with_observability(
+        AnthropicAdapter::new(upstream.origin.clone()),
+        pipeline,
+        DictionaryBundle::default(),
+        None,
+        None,
+    )
+    .await;
+    let original = "Dr. Schmidt wrote. Pay to IBAN doc-account.";
+    let mut body = sdk_request(false);
+    body["messages"][0]["content"] = json!(original);
+    let response = sdk_client_request(&Client::new(), &proxy, false)
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.json::<Value>().await.unwrap()["content"][0]["text"],
+        original
+    );
+    let captures = upstream.captures.lock().await;
+    assert_eq!(captures.len(), 1);
+    let wire = std::str::from_utf8(&captures[0].body).unwrap();
+    assert!(!wire.contains("Schmidt") && !wire.contains("doc-account"));
+    assert!(
+        !wire.contains("IBAN"),
+        "the proof's remaining finding must be protected"
+    );
+}
+
+#[tokio::test]
 async fn split_logical_domain_rejects_before_upstream_io() {
     let upstream = spawn_upstream().await;
     let proxy = spawn_proxy(AnthropicAdapter::new(upstream.origin.clone())).await;
-    let body = br#"{"model":"claude-test","max_tokens":32,"messages":[{"role":"user","content":[{"type":"text","text":"alice@"},{"type":"text","text":"example.invalid"}]}]}"#;
+    // A changed field makes the request eligible for repair, but the remaining
+    // cross-block match cannot be repaired by protecting each field independently.
+    let body = br#"{"model":"claude-test","max_tokens":32,"messages":[{"role":"user","content":[{"type":"text","text":"alice@example.invalid and alice@"},{"type":"text","text":"example.invalid"}]}]}"#;
 
     let response = sdk_client_request(&Client::new(), &proxy, false)
         .body(body.as_slice())

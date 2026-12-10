@@ -1,0 +1,26 @@
+{
+  "id": "cli-owner-value-too-short",
+  "surface": "cli",
+  "carrier": "text",
+  "language": "en",
+  "context": "owner-record",
+  "input": {
+    "text": "Note from Qy about the open invoice.",
+    "context": {
+      "record": {
+        "first_name": "Qy"
+      }
+    }
+  },
+  "sensitive": [
+    "Qy"
+  ],
+  "expect": {
+    "kind": "refusal",
+    "error": "Untransformable",
+    "reason": "caller_value_too_short",
+    "status": null,
+    "exit": 8
+  },
+  "asserts": []
+}

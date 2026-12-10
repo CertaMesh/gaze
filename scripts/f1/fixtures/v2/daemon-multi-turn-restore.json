@@ -1,0 +1,41 @@
+{
+  "id": "daemon-multi-turn-restore",
+  "surface": "daemon",
+  "carrier": "jsonl-v1",
+  "language": "en",
+  "context": "session-multi-turn",
+  "input": {
+    "turns": [
+      {
+        "text": "Dr. Schmidt wrote to alice@example.invalid and asked for a call on +1-202-555-0142."
+      },
+      {
+        "text": "Please call the London desk on +44 7700 900123 and settle the invoice from GB82 WEST 1234 5698 7654 32."
+      },
+      {
+        "text": "Dr. Schmidt wrote to alice@example.invalid and asked for a call on +1-202-555-0142. She repeated her request."
+      }
+    ]
+  },
+  "sensitive": [
+    "1234 5698 7654 32",
+    "12345698765432",
+    "202-555-0142",
+    "2025550142",
+    "555-0142",
+    "7700 900123",
+    "7700900123",
+    "GB82 WEST",
+    "GB82WEST",
+    "Schmidt",
+    "alice@example.invalid",
+    "example.invalid"
+  ],
+  "expect": {
+    "kind": "protected",
+    "restore": "exact"
+  },
+  "asserts": [
+    "tokens_carry_over:0->2"
+  ]
+}

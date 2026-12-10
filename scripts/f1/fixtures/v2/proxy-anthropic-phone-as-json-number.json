@@ -1,0 +1,59 @@
+{
+  "id": "proxy-anthropic-phone-as-json-number",
+  "surface": "proxy-serve",
+  "carrier": "anthropic-tool-use",
+  "language": "de",
+  "context": "none",
+  "input": {
+    "requests": [
+      {
+        "body": {
+          "model": "mock-model",
+          "max_tokens": 256,
+          "messages": [
+            {
+              "role": "user",
+              "content": "Bitte zurückrufen."
+            },
+            {
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "tool_use",
+                  "id": "toolu_1",
+                  "name": "dial",
+                  "input": {
+                    "telefon": 491713920042
+                  }
+                }
+              ]
+            },
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "tool_result",
+                  "tool_use_id": "toolu_1",
+                  "content": "klingelt"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "sensitive": [
+    "1713920042",
+    "3920042",
+    "491713920042"
+  ],
+  "expect": {
+    "kind": "refusal",
+    "error": "Untransformable",
+    "reason": "json_number_no_text_only_path",
+    "status": null,
+    "exit": null
+  },
+  "asserts": []
+}

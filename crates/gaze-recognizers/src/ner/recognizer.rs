@@ -10,6 +10,8 @@ use super::types::NerOptions;
 
 pub struct NerRecognizer {
     pub(crate) detector: NerDetector,
+    /// Minimum backend score for a span to become a candidate.
+    pub(crate) threshold: f32,
 }
 
 impl NerRecognizer {
@@ -19,8 +21,16 @@ impl NerRecognizer {
             return Ok(recognizer);
         }
 
+        let detector = NerDetector::load(model_dir)?;
+        tracing::info!(
+            recognizer_version_id = %detector.recognizer_version_id(),
+            locale = options.locale.as_deref().unwrap_or(""),
+            threshold = options.threshold,
+            "ner: recognizer options"
+        );
         Ok(Self {
-            detector: NerDetector::load_with_options(model_dir, options)?,
+            detector,
+            threshold: options.threshold,
         })
     }
 
@@ -66,7 +76,7 @@ impl Recognizer for NerRecognizer {
             .map(|spans| {
                 spans
                     .into_iter()
-                    .filter(|span| span.score >= self.detector.threshold)
+                    .filter(|span| span.score >= self.threshold)
                     .map(|span| {
                         Candidate::new(
                             span.span,

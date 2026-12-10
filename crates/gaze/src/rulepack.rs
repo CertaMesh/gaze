@@ -83,6 +83,12 @@ pub enum RawMatch {
         /// four groups. Other values under the label are possibly sensitive.
         value_shape: String,
     },
+    /// One opaque token after a same-line prose cue, outside structured carriers.
+    ProseRecordId {
+        cue_pattern: String,
+        #[serde(default)]
+        complete_joined: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -982,7 +988,7 @@ fn validate_matcher(raw: &RawRecognizerSpec) -> Result<(), RulepackError> {
                 return Err(RulepackError::DictionarySourceConflict { id: raw.id.clone() });
             }
         }
-        RawMatch::Ner { .. } => {}
+        RawMatch::Ner { .. } | RawMatch::ProseRecordId { .. } => {}
         RawMatch::FieldLabelled {
             field_labels,
             value_shape,
@@ -1627,7 +1633,7 @@ window_chars = 48
             .filter(|recognizer| recognizer.class == PiiClass::Name)
             .collect::<Vec<_>>();
 
-        assert_eq!(name_recognizers.len(), 5);
+        assert_eq!(name_recognizers.len(), 6);
         for recognizer in &name_recognizers {
             for peer in &name_recognizers {
                 if recognizer.id == peer.id {

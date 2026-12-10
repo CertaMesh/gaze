@@ -103,7 +103,7 @@ as a built-in backend.
 
 ## NER backend
 
-`NerRecognizer` loads a verified ONNX bundle with `NerOptions`; `NerDetector` exposes the backend. Dependencies are `ort`, `tokenizers`, and `ndarray`. Policy `[ner].model_dir` enables loading through `gaze-assembly`; loading failures are CLI policy errors. The production model family is Davlan mBERT NER.
+`NerRecognizer` loads a verified ONNX bundle with `NerOptions`, applies its score threshold and is the only NER detection entry point. `NerDetector` is the inference core it wraps; it keeps the public artifact verification and BIO merge helpers. Dependencies are `ort`, `tokenizers`, and `ndarray`. Policy `[ner].model_dir` enables loading through `gaze-assembly`; loading failures are CLI policy errors. The production model family is Davlan mBERT NER.
 
 ## Embedded rulepacks
 

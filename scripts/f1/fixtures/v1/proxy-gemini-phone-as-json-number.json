@@ -1,0 +1,63 @@
+{
+  "id": "proxy-gemini-phone-as-json-number",
+  "surface": "proxy-serve",
+  "carrier": "gemini-function-call",
+  "language": "en",
+  "context": "none",
+  "input": {
+    "requests": [
+      {
+        "body": {
+          "contents": [
+            {
+              "role": "user",
+              "parts": [
+                {
+                  "text": "Call the customer back."
+                }
+              ]
+            },
+            {
+              "role": "model",
+              "parts": [
+                {
+                  "functionCall": {
+                    "name": "dial",
+                    "args": {
+                      "phone": 12025550142
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "role": "user",
+              "parts": [
+                {
+                  "functionResponse": {
+                    "name": "dial",
+                    "response": {
+                      "status": "ringing"
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "sensitive": [
+    "12025550142",
+    "2025550142"
+  ],
+  "expect": {
+    "kind": "refusal",
+    "error": "Untransformable",
+    "reason": "json_number_no_text_only_path",
+    "status": null,
+    "exit": null
+  },
+  "asserts": []
+}

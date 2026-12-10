@@ -222,13 +222,21 @@ def test_partitions_are_disjoint_and_reproducible():
     assert all(a.isdisjoint(b) for a, b in zip(*sets))
 
 
-def test_integrated_generator_includes_source_rows_and_rebuilds_v33():
+def test_integrated_generator_rebuilds_both_parents():
     root = Path(__file__).resolve().parents[2]
-    assert api.load_contract(root, version=33).sha256 == "1f181417b92b4ecdc3b9e7730d086a7e9a3b322cd34e76a2dbdd867256f70182"
-    for partition, digest in (("dev", "01f148c88b6f438f66cea88e98ef5d160480b7c2fcb23250473ee16badbc2b6a"),
-                              ("test", "30c18e267516f1203e9592285a83d5a1563c0f7365618024fb101e6840e95ee2")):
+    separator_contract = Path("docs/reference/benchmarks/scored-labels-agentic-separator-prerelease-v34.json")
+    assert api.load_contract(root, separator_contract, version=34).sha256 == "6ca22405ddf3334ac6191d4dc785252c2b9c4fac7174abec525cf2db8028707c"
+    assert api.load_contract(root, version=36).sha256 == "1d99726451999920702f38fd36ff433be6c51a627cccba01d997e93f744495f8"
+    for partition, credential, separator in (
+        ("dev", "4a5831200857b63b4ccf1190c49a7b4edcf237d6942956b8a50f2716dbc6db53",
+         "c957986e73229ad76a4c7603d215669fd500aaa9ef5253299e82d7902258d2db"),
+        ("test", "7cc837e874bd220e2b65d911b4895745e496991707274303f53bca0df76c75bb",
+         "f44525cc22a5737121f1662b0424d8835f068e1ee07d37917438f26b8c9462ab"),
+    ):
         rows = api.generate(partition)
         added = [r for r in rows if r.surface.startswith(cells.SURFACE_PREFIX)]
         assert added == cells.records(api, partition)
-        frozen = api.records_as_of(33, rows)
-        assert hashlib.sha256(api.corpus_bytes(frozen)).hexdigest() == digest
+        frozen = api.records_as_of(36, rows)
+        assert len(frozen) == 43_793
+        assert hashlib.sha256(api.corpus_bytes(frozen)).hexdigest() == credential
+        assert hashlib.sha256(api.corpus_bytes(api.records_as_of(33, rows) + added)).hexdigest() == separator
