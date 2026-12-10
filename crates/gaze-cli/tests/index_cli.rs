@@ -1,4 +1,6 @@
-#![cfg(feature = "index")]
+// `gaze index search` always needs an output safety net; these tests use a mock OPF with a
+// stand-in checkpoint, which only the test-only `gaze-opf-fixture` executable accepts.
+#![cfg(all(feature = "index", feature = "opf-test-fixture"))]
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -16,7 +18,8 @@ use token_assertions::without_tokens;
 #[path = "support/opf_checkpoint.rs"]
 mod opf_checkpoint;
 use opf_checkpoint::{
-    opf_checkpoint_digest, write_opf_checkpoint_artifacts, OPF_CHECKPOINT_DIGEST_ENV,
+    opf_checkpoint_digest, opf_fixture_bin, write_opf_checkpoint_artifacts,
+    OPF_CHECKPOINT_DIGEST_ENV,
 };
 
 const DOMAIN: &str = "local_owner/support_notes/v1";
@@ -1167,7 +1170,7 @@ fn gaze_index_command(env: &IndexEnv) -> Command {
 }
 
 fn gaze_index_command_with_key(env: &IndexEnv, index_key: &str) -> Command {
-    let mut command = Command::cargo_bin("gaze").expect("gaze bin");
+    let mut command = Command::new(opf_fixture_bin());
     command
         .args(["index", "--safety-net", "openai-filter", "--opf-command"])
         .arg(&env.opf)

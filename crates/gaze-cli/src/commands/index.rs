@@ -353,10 +353,11 @@ fn register_index_safety_net(
                         "--safety-net openai-filter requires --opf-checkpoint or {OPF_CHECKPOINT_ENV}"
                     ))
                 })?;
-            let config = SubprocessOpenAiFilterConfig::new(command)
-                .with_checkpoint_path(checkpoint)
-                .with_checkpoint_bundle_sha256_verification(true)
-                .with_timeout(Duration::from_millis(net.safety_net_timeout_ms));
+            let config = crate::pipeline::run::pin_opf_checkpoint(
+                SubprocessOpenAiFilterConfig::new(command),
+            )
+            .with_checkpoint_path(checkpoint)
+            .with_timeout(Duration::from_millis(net.safety_net_timeout_ms));
             Ok(builder.register_safety_net(OpenAiFilterSafetyNet::new(config)))
         }
         Some(IndexSafetyNet::Nym) => {

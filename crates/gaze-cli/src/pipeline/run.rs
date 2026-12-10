@@ -504,6 +504,28 @@ fn register_openai_filter(
     )
 }
 
+/// The only executable that may verify an OPF checkpoint against a digest other than the pin.
+/// Cargo builds it from this same source, only with the `opf-test-fixture` feature.
+#[cfg(feature = "opf-test-fixture")]
+const OPF_FIXTURE_BIN: &str = "gaze-opf-fixture";
+
+/// Verifies the OPF checkpoint against `OPF_CHECKPOINT_BUNDLE_SHA256` before `opf` starts.
+/// The `gaze` binary always uses the pin, whatever features it was built with. Only the
+/// `gaze-opf-fixture` test executable reads a stand-in digest, and it still hashes and
+/// compares the checkpoint files.
+#[cfg(feature = "safety-net-openai")]
+pub(crate) fn pin_opf_checkpoint(
+    config: gaze_recognizers::safety_net::openai_filter::SubprocessOpenAiFilterConfig,
+) -> gaze_recognizers::safety_net::openai_filter::SubprocessOpenAiFilterConfig {
+    #[cfg(feature = "opf-test-fixture")]
+    if option_env!("CARGO_BIN_NAME") == Some(OPF_FIXTURE_BIN) {
+        if let Ok(digest) = std::env::var("GAZE_TEST_OPF_CHECKPOINT_BUNDLE_SHA256") {
+            return config.with_expected_checkpoint_bundle_sha256(digest);
+        }
+    }
+    config.with_checkpoint_bundle_sha256_verification(true)
+}
+
 #[cfg(feature = "safety-net-openai")]
 fn openai_filter_config(
     options: &CleanOptions<'_>,
@@ -524,9 +546,8 @@ fn openai_filter_config(
             "--openai-filter-checkpoint or --opf-checkpoint is required for {activation}"
         ))
     })?;
-    let mut config = SubprocessOpenAiFilterConfig::new(command)
+    let mut config = pin_opf_checkpoint(SubprocessOpenAiFilterConfig::new(command))
         .with_checkpoint_path(checkpoint)
-        .with_checkpoint_bundle_sha256_verification(true)
         .with_timeout(Duration::from_millis(options.safety_net_timeout_ms))
         .with_max_input_bytes(options.safety_net_input_limit_bytes);
     let mut opf_args = vec!["--format", "json", "--output-mode", "typed"];

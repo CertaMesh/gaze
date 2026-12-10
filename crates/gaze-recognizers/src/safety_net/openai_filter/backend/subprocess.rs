@@ -97,6 +97,7 @@ pub struct SubprocessOpenAiFilterConfig {
     max_stdout_bytes: usize,
     capture_stderr: bool,
     verify_checkpoint_bundle_sha256: bool,
+    expected_checkpoint_bundle_sha256: Option<String>,
     version: String,
     decoding_params: Vec<(&'static str, String)>,
 }
@@ -119,6 +120,7 @@ impl SubprocessOpenAiFilterConfig {
             max_stdout_bytes: DEFAULT_MAX_STDOUT_BYTES,
             capture_stderr: false,
             verify_checkpoint_bundle_sha256: false,
+            expected_checkpoint_bundle_sha256: None,
             version: "openai/privacy-filter:external".to_string(),
             decoding_params: vec![
                 ("format", "json".to_string()),
@@ -175,6 +177,15 @@ impl SubprocessOpenAiFilterConfig {
 
     pub fn with_checkpoint_bundle_sha256_verification(mut self, enabled: bool) -> Self {
         self.verify_checkpoint_bundle_sha256 = enabled;
+        self
+    }
+
+    /// Verifies the checkpoint bundle against `sha256` instead of
+    /// [`OPF_CHECKPOINT_BUNDLE_SHA256`], and turns verification on. For callers that ship
+    /// their own checkpoint; the `gaze` CLI always uses the pin.
+    pub fn with_expected_checkpoint_bundle_sha256(mut self, sha256: impl Into<String>) -> Self {
+        self.verify_checkpoint_bundle_sha256 = true;
+        self.expected_checkpoint_bundle_sha256 = Some(sha256.into());
         self
     }
 
@@ -713,7 +724,11 @@ fn verify_checkpoint_bundle_integrity(
         return Ok(());
     }
 
-    let Some(expected_sha256) = expected_checkpoint_bundle_sha256() else {
+    let Some(expected_sha256) = config
+        .expected_checkpoint_bundle_sha256
+        .clone()
+        .or_else(|| OPF_CHECKPOINT_BUNDLE_SHA256.map(str::to_string))
+    else {
         return Ok(());
     };
 
@@ -769,17 +784,6 @@ fn verify_checkpoint_bundle_integrity(
     }
 
     Ok(())
-}
-
-/// The pinned bundle digest. Only `test-support` builds, which reach a binary solely through
-/// dev-dependencies, let integration tests substitute the digest of a stand-in checkpoint; the
-/// files are still hashed and compared.
-fn expected_checkpoint_bundle_sha256() -> Option<String> {
-    #[cfg(feature = "test-support")]
-    if let Some(digest) = std::env::var_os("GAZE_TEST_OPF_CHECKPOINT_BUNDLE_SHA256") {
-        return Some(digest.to_string_lossy().into_owned());
-    }
-    OPF_CHECKPOINT_BUNDLE_SHA256.map(str::to_string)
 }
 
 fn default_checkpoint_path() -> Option<PathBuf> {

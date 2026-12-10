@@ -1,4 +1,4 @@
-#![cfg(feature = "safety-net-openai")]
+#![cfg(feature = "opf-test-fixture")]
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -13,7 +13,8 @@ use tempfile::{tempdir, TempDir};
 #[path = "support/opf_checkpoint.rs"]
 mod opf_checkpoint;
 use opf_checkpoint::{
-    opf_checkpoint_digest, write_opf_checkpoint_artifacts, OPF_CHECKPOINT_DIGEST_ENV,
+    opf_checkpoint_digest, opf_fixture_bin, write_opf_checkpoint_artifacts,
+    OPF_CHECKPOINT_DIGEST_ENV,
 };
 
 fn test_subprocess_timeout_ms() -> String {
@@ -85,8 +86,7 @@ fn checkpoint_dir() -> TempDir {
 }
 
 fn clean(args: &[String], input: &str) -> std::process::Output {
-    Command::cargo_bin("gaze")
-        .unwrap()
+    Command::new(opf_fixture_bin())
         .arg("clean")
         .args(args)
         .env(OPF_CHECKPOINT_DIGEST_ENV, opf_checkpoint_digest())
@@ -96,8 +96,7 @@ fn clean(args: &[String], input: &str) -> std::process::Output {
 }
 
 fn clean_with_tolerant_env(args: &[String], input: &str) -> std::process::Output {
-    Command::cargo_bin("gaze")
-        .unwrap()
+    Command::new(opf_fixture_bin())
         .arg("clean")
         .args(args)
         .env("GAZE_ALLOW_TOLERANT", "1")
@@ -183,8 +182,57 @@ fn assert_integrity_refusal(out: &std::process::Output, arg_log: &Path) {
     );
 }
 
-/// Without the test-only digest override the binary compares the checkpoint with the pinned
-/// upstream bundle, so any other checkpoint is refused before `opf` runs.
+fn clean_with_bin(
+    bin: std::path::PathBuf,
+    args: &[String],
+    digest: Option<String>,
+) -> std::process::Output {
+    let mut command = Command::new(bin);
+    command
+        .arg("clean")
+        .args(args)
+        .env_remove(OPF_CHECKPOINT_DIGEST_ENV);
+    if let Some(digest) = digest {
+        command.env(OPF_CHECKPOINT_DIGEST_ENV, digest);
+    }
+    command
+        .write_stdin(b"Plain text".to_vec())
+        .output()
+        .unwrap()
+}
+
+/// The `gaze` binary ignores the test-only digest variable, whatever features it was built
+/// with, so a stand-in checkpoint is refused before `opf` runs even when the variable names its
+/// exact digest.
+#[test]
+#[file_serial(gaze_subprocess)]
+fn production_binary_ignores_the_test_digest_and_refuses_an_unpinned_checkpoint() {
+    let arg_dir = tempdir().unwrap();
+    let arg_log = arg_dir.path().join("opf.args");
+    let (_opf_dir, opf) = write_arg_logging_mock_opf("[]", &arg_log);
+    let checkpoint = checkpoint_dir();
+    let args = safety_args(&opf, checkpoint.path());
+
+    // Control: the fixture executable accepts this checkpoint under its digest.
+    let accepted = clean_with_bin(opf_fixture_bin(), &args, Some(opf_checkpoint_digest()));
+    assert_eq!(
+        accepted.status.code(),
+        Some(0),
+        "stderr={}",
+        String::from_utf8_lossy(&accepted.stderr)
+    );
+    fs::remove_file(&arg_log).unwrap();
+
+    let out = clean_with_bin(
+        assert_cmd::cargo::cargo_bin("gaze"),
+        &args,
+        Some(opf_checkpoint_digest()),
+    );
+
+    assert_integrity_refusal(&out, &arg_log);
+}
+
+/// Without the digest variable the fixture executable also uses the pin.
 #[test]
 #[file_serial(gaze_subprocess)]
 fn checkpoint_that_is_not_the_pinned_bundle_fails_closed() {
@@ -193,14 +241,11 @@ fn checkpoint_that_is_not_the_pinned_bundle_fails_closed() {
     let (_opf_dir, opf) = write_arg_logging_mock_opf("[]", &arg_log);
     let checkpoint = checkpoint_dir();
 
-    let out = Command::cargo_bin("gaze")
-        .unwrap()
-        .arg("clean")
-        .args(safety_args(&opf, checkpoint.path()))
-        .env_remove(OPF_CHECKPOINT_DIGEST_ENV)
-        .write_stdin(b"Plain text".to_vec())
-        .output()
-        .unwrap();
+    let out = clean_with_bin(
+        opf_fixture_bin(),
+        &safety_args(&opf, checkpoint.path()),
+        None,
+    );
 
     assert_integrity_refusal(&out, &arg_log);
 }

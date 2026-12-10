@@ -37,10 +37,21 @@ mcp = [
 ]
 proxy = ["dep:gaze-proxy", "dep:tokio"]
 dashboard = ["proxy", "dep:gaze-proxy-dashboard"]
+# Builds `gaze-opf-fixture`, a test-only copy of the CLI that accepts a stand-in OPF checkpoint
+# digest from `GAZE_TEST_OPF_CHECKPOINT_BUNDLE_SHA256`. The `gaze` binary never reads it.
+opf-test-fixture = ["safety-net-openai"]
 
 [[bin]]
 name = "gaze"
 path = "src/main.rs"
+
+# Test-only executable from the same source; see `pipeline::run::pin_opf_checkpoint`.
+[[bin]]
+name = "gaze-opf-fixture"
+path = "src/main.rs"
+required-features = ["opf-test-fixture"]
+test = false
+doc = false
 
 [dependencies]
 base64 = "0.22"

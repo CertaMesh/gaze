@@ -1,9 +1,10 @@
-// A stand-in OPF checkpoint for tests that drive `gaze` with a mock `opf` command.
+// A stand-in OPF checkpoint for tests that drive the CLI with a mock `opf` command.
 //
-// The binary verifies the checkpoint bundle digest before it starts `opf`. Test builds enable
-// `gaze-recognizers/test-support`, which accepts the digest of this stand-in through
-// `OPF_CHECKPOINT_DIGEST_ENV`; the files are still read, hashed and compared. Release builds
-// do not compile that override and only accept the pinned upstream checkpoint.
+// The CLI verifies the checkpoint bundle digest before it starts `opf`. The `gaze` binary only
+// accepts the pinned upstream checkpoint, whatever features it was built with. Tests that need a
+// stand-in run `gaze-opf-fixture`, a test-only executable built from the same source with the
+// `opf-test-fixture` feature, which reads the stand-in's digest from
+// `OPF_CHECKPOINT_DIGEST_ENV`; the files are still read, hashed and compared.
 
 #![allow(dead_code)]
 
@@ -12,6 +13,11 @@ use std::path::Path;
 use sha2::{Digest, Sha256};
 
 pub const OPF_CHECKPOINT_DIGEST_ENV: &str = "GAZE_TEST_OPF_CHECKPOINT_BUNDLE_SHA256";
+
+/// Path of the test-only CLI executable that accepts the stand-in digest.
+pub fn opf_fixture_bin() -> std::path::PathBuf {
+    assert_cmd::cargo::cargo_bin("gaze-opf-fixture")
+}
 
 /// The artifacts `REQUIRED_OPF_ARTIFACTS` names, in its order.
 const ARTIFACTS: &[(&str, &[u8])] = &[
