@@ -31,6 +31,10 @@ allow = [
 # dirs-sys -> dirs -> gaze-proxy for platform data/config path resolution. Keep
 # this bounded to the exact crate and revisit after replacing `dirs`, after
 # dirs-sys drops option-ext, or by 2026-12-10.
+# Re-checked 2026-12-03: dirs 7.0.0 and dirs-sys 0.5.0 (latest on crates.io)
+# still depend on option-ext, and gaze-proxy calls only dirs::data_local_dir,
+# config_dir and home_dir. The review date above stands until a maintainer
+# disposes of it.
 exceptions = [
     { allow = ["MPL-2.0"], crate = "option-ext" },
 ]

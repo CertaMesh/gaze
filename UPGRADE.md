@@ -90,6 +90,26 @@ audit spellings. Detection output does not change. `RecordMatchKind`,
 versioned `*V1` wire enums stay exhaustive; see the
 [API stability policy](docs/reference/api-stability.md#growing-enums).
 
+### Action required: match typed `gaze index ingest` refusals
+
+`gaze index ingest` no longer reports refusals as free text. Scripts that read
+its stderr see the same errors as `gaze clean`:
+
+- An untransformable value exits `8` with `{"error":"Untransformable",...}`
+  instead of `PolicyConfig` (exit `2`) with a `detail` string.
+- A failing safety net exits `3` with
+  `{"error":"SafetyNet","exit":3,"variant":"<variant>"}`, such as
+  `InvalidOutput` or `Timeout`, instead of `SafetyNetConfig` with a `detail`
+  string.
+
+Rust callers of `gaze-token-bridge`: `BridgeError` is now `#[non_exhaustive]`
+and gains `Untransformable(UntransformableReason)`, `SafetyNet(SafetyNetError)`
+and `SafetyNetSuspects { count }`. They replace the `Session` strings
+"failed to clean corpus text: …" for those errors and
+"safety net reported N possible ingest leak(s)". Match the variants instead of
+the message, and add a wildcard arm that treats an unknown variant as a refusal:
+nothing was ingested. Detection output and the index format do not change.
+
 ### Action required: expect refusals where the safety net used to redact
 
 The default safety-net fallback changed from `redact` to `refuse`. Output is

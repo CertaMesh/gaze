@@ -1,0 +1,60 @@
+{
+  "id": "proxy-anthropic-tool-use-input-de",
+  "surface": "proxy-serve",
+  "carrier": "anthropic-tool-use",
+  "language": "de",
+  "context": "none",
+  "input": {
+    "requests": [
+      {
+        "body": {
+          "model": "mock-model",
+          "max_tokens": 256,
+          "messages": [
+            {
+              "role": "user",
+              "content": "Bitte Rückruf einplanen."
+            },
+            {
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "tool_use",
+                  "id": "toolu_1",
+                  "name": "schedule_callback",
+                  "input": {
+                    "telefon": "+49 171 3920042",
+                    "email": "jonas.weber@example.invalid"
+                  }
+                }
+              ]
+            },
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "tool_result",
+                  "tool_use_id": "toolu_1",
+                  "content": "geplant"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "sensitive": [
+    "171 3920042",
+    "1713920042",
+    "3920042",
+    "Schmidt",
+    "example.invalid",
+    "jonas.weber@example.invalid"
+  ],
+  "expect": {
+    "kind": "protected",
+    "restore": "exact"
+  },
+  "asserts": []
+}

@@ -17,7 +17,7 @@ gaze-assembly = "0.17.0"
 gaze-recognizers = "0.17.0"
 ```
 
-`gaze-assembly` provides `CorePipelineConfig`, bundled defaults so you don't hand-wire the `core` rulepack (emails, names, locations, organizations, locale cues).
+`gaze-assembly` provides `CorePipelineConfig`, bundled defaults so you don't hand-wire the `core` rulepack (emails, names, phones, IBANs, payment cards, national IDs and other structured identifiers, plus locale cues). Locations and organizations come from NER.
 
 ## Minimal example
 
@@ -83,7 +83,8 @@ Observable APIs, audit fields, and stability guarantees:
 | Feature | Default | Effect |
 |---------|---------|--------|
 | `bundled-recognizers` | on | Re-exports `gaze-recognizers` so adopters can register built-in detectors without an extra dependency. Disable for a recognizer-trait-only build. |
-| `safety-net` | off | Compiles the Pass-3 SafetyNet observer surface. Activation also requires `gaze-cli`'s `safety-net-openai` feature for the OpenAI-filter subprocess device. |
+| `safety-net` | off | Compiles the Pass-3 SafetyNet observer surface. A backend is supplied separately: Nym through `gaze-assembly`'s `safety-net-nym` feature, or the OpenAI-filter subprocess through `gaze-cli`'s `safety-net-openai` feature. |
+| `perf-timers` | off | Internal timing instrumentation; outside the stability promise. |
 
 ## License
 

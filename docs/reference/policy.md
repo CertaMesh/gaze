@@ -251,7 +251,7 @@ year's top 1,000 with lowercase SCOWL en_US words. `corroborated_single` needs a
 in the phrase, or a full record name elsewhere plus a name-position cue.
 Other single names match in any letter case by default, including the declared
 spelling; letter case never decides protection. Unicode folding and Aho–Corasick match the dictionary.
-Default Nym has no person label, so model corroboration comes from NER.
+Nym runs after detection as a safety net, so model corroboration comes from NER.
 
 Default kinds ([measured oracle](benchmarks/known-record-oracle.md)):
 
@@ -407,8 +407,9 @@ loaded rulepack rather than a separate hand-maintained list.
 
 | Bundle | Recognizers | Classes | Notes |
 |--------|-------------|---------|-------|
-| `core` | `email.global`, `email.header.name`, `email.header.name.paren`, `name.*`, `phone.*`, `iban.structural`, `card.structural`, `ip.*`, `eth.address`, `postal.*` | `email`, `name`, `custom:phone`, `custom:iban`, `custom:credit_card`, `custom:ip_address`, `custom:eth_address`, `custom:postal_code` | Default bundle when `[policy.rulepacks]` is omitted. Recognizers declare `safety_tier` and `locale_basis`; format-basis identifiers run independently of the document locale, while linguistic names and quarantined national shapes remain document-gated. |
-| `core-extended` | alias of `core` | same as `core` | Deprecated since v0.8.0; scheduled for removal in v0.10.0. The CLI alias emits a warning and auto-activates locale-gated recognizers for v0.8.x compatibility. |
+| `core` | `email.global`, `email.header.name`, `email.header.name.paren`, `name.*`, `phone.*`, `iban.structural`, `card.structural`, `ip.*`, `eth.address`, `postal.*` | `email`, `name`, and the `custom:*` structured identifiers listed in [Embedded recognizers](redaction-classes.md#embedded-recognizers), such as `custom:phone`, `custom:iban`, `custom:credit_card`, `custom:ssn` and `custom:steuer_id` | Default bundle when `[policy.rulepacks]` is omitted. Recognizers declare `safety_tier` and `locale_basis`; format-basis identifiers run independently of the document locale, while linguistic names and quarantined national shapes remain document-gated. |
+| `core-extended` | alias of `core` | same as `core` | Deprecated since v0.8.0 and kept as an alias; removing it is a breaking change. The CLI alias emits a warning and auto-activates locale-gated recognizers for v0.8.x compatibility. |
+| `locale-de`, `locale-en`, `locale-br`, `locale-fr`, `locale-in`, `locale-nl`, `locale-uk` | none | none | Locale cue vocabularies read by locale-gated `core` recognizers. Newly generated `gaze setup` policies load all seven. |
 | `secrets` | `security_token.anchored`, `security_token.code`, `security_token.bare`, `security_token.pem`, `security_token.pem_base64`, `security_token.prose`, `password.field`, `password.code`, `password.hash`, `password.prose` | `custom:security_token`, `custom:password` | Included by newly generated `gaze setup` policies. Direct library callers and hand-authored policies load it next to `core` explicitly. |
 
 Use `core` with an explicit locale when you want document-basis,
@@ -1277,20 +1278,23 @@ envelope with a `detail` that names the file and this fix:
 
 Each `PolicyError` variant maps to one exit code via `gaze clean`. The
 mapping lives at [`gaze-cli/src/pipeline/build.rs::map_policy_error`](../../crates/gaze-cli/src/pipeline/build.rs)
-and is summarised here.
+and is summarised here. Every `PolicyConfig` line produced by a policy error carries a `detail` field. Variants
+without a dedicated message, including those shown without one below, report
+`"detail":"invalid policy configuration"`; the value itself is never echoed.
 
 | Symptom (stderr variant)                | `PolicyError`              | Exit | Common cause                                                                 |
 |-----------------------------------------|----------------------------|------|------------------------------------------------------------------------------|
 | `{"error":"PolicyOpen","exit":4}`       | `Io`                       | 4    | `--policy` path does not exist or points at a directory.                     |
 | `{"error":"PolicyOpen","exit":4,"detail":…}` | `ReadPermissionDenied` | 4    | The policy exists but this account may not read it. `gaze setup` writes it mode `0600`; see [Policy file permissions](#policy-file-permissions). |
-| `{"error":"PolicyConfig","exit":2}`     | `TomlParse`                | 2    | TOML syntax error, or an unknown key (`deny_unknown_fields` is on everywhere). Re-check field spelling. |
+| `{"error":"PolicyConfig","exit":2,"detail":"policy TOML parse error at line N, column M"}` | `TomlParse` | 2 | TOML syntax error (the location is omitted when unknown), or an unknown key (`deny_unknown_fields` is on everywhere). Re-check field spelling. |
 | `{"error":"PolicyConfig","exit":2}`     | `UnknownClass(s)`          | 2    | A `class` value not in `{email, name, location, organization}` and not prefixed `custom:`. Or `"custom:"` with an empty name. |
 | `{"error":"PolicyConfig","exit":2}`     | `BadRegex { name, … }`     | 2    | `pattern` failed to compile. Watch for unsupported PCRE features (lookaround, backrefs). |
 | `{"error":"PolicyConfig","exit":2}`     | `MissingTtl`               | 2    | `scope = "persistent"` but `ttl_secs` was omitted.                           |
-| `{"error":"PolicyConfig","exit":2}`     | `BadTtl(s)`                | 2    | `ttl_secs = 0`, an unknown `session.scope`, an unknown `rule.kind`, an unknown `rule.action`, a missing `column`, or `~/` expansion failed because `$HOME` is unset. (The variant name is historical — it covers more than just TTL.) |
+| `{"error":"PolicyConfig","exit":2}`     | `BadTtl(s)`                | 2    | `ttl_secs = 0`, an unknown `rule.kind`, an unknown `rule.action`, a missing `column`, or `~/` expansion failed because `$HOME` is unset. (The variant name is historical — it covers more than just TTL.) |
 | `{"error":"PolicyConfig","exit":2}`     | `NoDetectors`              | 2    | No bundled rulepacks, no rulepack paths, and zero `[[policy.custom_recognizers]]` blocks. |
 | `{"error":"PolicyConfig","exit":2}`     | `NoRules`                  | 2    | Zero `[[rule]]` blocks. At least one is required.                            |
-| `{"error":"PolicyConfig","exit":2}`     | `BadTtl("unknown detector.kind …")` | 2 | `kind` was not `"regex"`. Surfaced from `Pipeline::from_policy`, not the parser. |
+| `{"error":"PolicyConfig","exit":2}`     | `SessionScopeUnknown`      | 2    | `session.scope` is not `ephemeral`, `conversation` or `persistent`.          |
+| `{"error":"PolicyConfig","exit":2}`     | `LegacyDetectorUnsupported` | 2   | The policy uses the removed `[[detector]]` table. Move patterns to `[[policy.custom_recognizers]]`. |
 | `{"error":"PolicyConfig","exit":2}`     | `NerLoad`                  | 2    | `[ner] model_dir` resolves but the model bundle is missing or corrupt. Verify the install path against the README. |
 | `{"error":"PolicyConfig","exit":2,"detail":"column rules not supported in CLI mode"}` | `UnsupportedRuleKind` | 2 | `gaze clean` received a policy containing `kind = "column"`. Use library structured input for column rules. |
 
@@ -1314,7 +1318,7 @@ The loader checks the `major.minor` prefix against
 `"0.1."`). A mismatch fails closed at load time with a typed envelope:
 
 ```json
-{"error":"PolicySchemaUnsupported","exit":2,"found":"0.2.0","supported":"0.1."}
+{"error":"PolicySchemaUnsupported","exit":2,"found":"<redacted>","supported":"0.1."}
 ```
 
 This differs from generic `PolicyConfig` and mirrors the
