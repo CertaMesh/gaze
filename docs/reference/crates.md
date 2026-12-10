@@ -65,6 +65,7 @@ and log adapters belong in the downstream consumer project.
 | `gaze-recognizers` | `safety-net` | Trait surface and `MockSafetyNet`. |
 | `gaze-recognizers` | `safety-net-openai` | OPF subprocess adapter: `OpenAiFilterSafetyNet`, `SubprocessOpenAiFilterConfig`, `class_map`; implies `safety-net`. |
 | `gaze-cli` | `safety-net-openai` | OPF flags, `audit safety-net query`, SafetyNet error exit mapping. |
+| `gaze-cli` | `opf-test-fixture` | Test-only `gaze-opf-fixture` executable that accepts a stand-in OPF checkpoint digest for the CLI tests. The `gaze` binary always verifies the pinned digest. |
 
 OPF is off by default. See [Safety nets](../explanation/safety-net/safety-nets.md)
 for observer invariants, adapter boundaries, stderr rules, replay hashes and schema.
