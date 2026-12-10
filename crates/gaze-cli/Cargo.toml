@@ -3,6 +3,8 @@ name = "gaze-cli"
 version = "0.17.0"
 edition = "2021"
 rust-version = "1.89"
+# `gaze-opf-fixture` is a test-only second binary; `cargo run -p gaze-cli` runs the CLI.
+default-run = "gaze"
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
