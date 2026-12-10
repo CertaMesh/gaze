@@ -365,7 +365,95 @@ fn labelled_strings_protect_with_shape_and_restore() {
     ] {
         let cleaned = protected(&pipeline, &active, input);
         assert!(!cleaned.contains(raw), "{raw} leaked: {cleaned}");
+
+        let envelope =
+            serde_json::json!({"tool_calls": [{"function": {"arguments": input}}]}).to_string();
+        let session = Session::new(Scope::Ephemeral).unwrap();
+        let (CleanDocument::Text(text), manifest, ..) = pipeline
+            .clean_text_with_safety_net_policy_detect_context_and_protection_evidence(
+                &session,
+                &envelope,
+                active.as_slice(),
+                &DictionaryBundle::default(),
+                SafetyNetPolicy::default(),
+            )
+            .unwrap()
+        else {
+            panic!("expected text")
+        };
+        assert!(!manifest.is_empty());
+        assert_eq!(
+            pipeline.restore_strict_text(&session, &text).unwrap(),
+            envelope
+        );
+        let clean_envelope: Value = serde_json::from_str(&text).unwrap();
+        let arguments = clean_envelope["tool_calls"][0]["function"]["arguments"]
+            .as_str()
+            .unwrap();
+        let inner: Value = serde_json::from_str(arguments).unwrap();
+        assert!(same_shape(&serde_json::from_str(input).unwrap(), &inner));
+        assert!(!inner.to_string().contains(raw));
     }
+}
+
+#[test]
+fn tool_argument_refusals_preserve_inner_types() {
+    let (pipeline, active) = stock();
+    for (arguments, refused_field) in [
+        (r#"{"customer_id":731284,"limit":7}"#, "customer_id"),
+        (r#"{"employee_id":"731284","limit":731284}"#, "limit"),
+        (r#"{"member_id":"731284","731284":true}"#, "731284"),
+    ] {
+        let envelope = serde_json::json!({"function_call": {"arguments": arguments}});
+        assert!(matches!(refusal(&pipeline, &active, &envelope.to_string()),
+            ProtectionError::Untransformable { field_path, .. }
+            if field_path == path(&["function_call", "arguments", refused_field])));
+    }
+    let malformed = serde_json::json!({"function_call": {"arguments": "{"}});
+    assert!(matches!(
+        refusal(&pipeline, &active, &malformed.to_string()),
+        ProtectionError::Provenance
+    ));
+    let public = r#"{"function":{"arguments":"description"}}"#;
+    assert_eq!(protected(&pipeline, &active, public), public);
+}
+
+#[test]
+fn tool_call_array_elements_and_numeric_object_keys_have_distinct_contracts() {
+    let (pipeline, active) = stock();
+    let call = serde_json::json!({"function": {"arguments": "description"}});
+    // A separate bound value and its copy exercise the repeat-carrier walk as well.
+    let document = |calls: Value| {
+        serde_json::json!({
+            "tool_calls": calls, "employee_id": "731284", "note": "copy 731284"
+        })
+        .to_string()
+    };
+    let object = document(serde_json::json!({"0": call}));
+    let cleaned = protected(&pipeline, &active, &object);
+    assert!(!cleaned.contains("731284"));
+    let body: Value = serde_json::from_str(&cleaned).unwrap();
+    assert_eq!(body["tool_calls"]["0"], call);
+
+    let array = document(serde_json::json!([call]));
+    assert!(matches!(
+        refusal(&pipeline, &active, &array),
+        ProtectionError::Provenance
+    ));
+}
+
+#[test]
+fn empty_arguments_remain_empty_with_or_without_a_bound_repeat() {
+    let (pipeline, active) = stock();
+    let bare = r#"{"function_call":{"arguments":""}}"#;
+    assert_eq!(protected(&pipeline, &active, bare), bare);
+
+    let repeated =
+        r#"{"function_call":{"arguments":""},"employee_id":"731284","note":"copy 731284"}"#;
+    let cleaned = protected(&pipeline, &active, repeated);
+    assert!(!cleaned.contains("731284"));
+    let body: Value = serde_json::from_str(&cleaned).unwrap();
+    assert_eq!(body["function_call"]["arguments"].as_str(), Some(""));
 }
 
 #[test]
