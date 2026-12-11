@@ -349,8 +349,11 @@ counter). Their gate remains BLOCKED.
 
 Observer snapshots and logger entries are native observations with a caveat:
 installing a SafetyNet activates a stage a no-net pipeline skips. The passive
-observer returns an empty suspect vector. A valid suspect crossing a literal
-raw non-token gap must cause Residual; a token-covered suspect may be accepted.
+observer returns an empty suspect vector. Under MCP Resolve/Strict, a suspect
+crossing a literal gap must protect that gap reversibly before release or refuse.
+The route fixture checks exact restoration and token coverage of the resolvable
+gap at both tool ingress and client egress. A finding confined to an existing
+token must leave the adjacent public prefix unchanged.
 This is distinct from checking passive emptiness. Correlation is ordinal within
 one serial dispatch, using the exact authored argument/response traversal,
 including early-failing leaves. Count observed and unobserved leaves separately;
@@ -481,7 +484,7 @@ misreported as an assertion kill.
 | MUT-NEGATIVE-COVERAGE-GATE | `c.1.get("negative_compared") != c.1.get("negative")` → `false` (false_positive_negative_control gate; leading newline and 8 spaces) | `r2_negative_predicate_coverage` | `negative-coverage-gate` |
 | MUT-NO-PAYLOAD | `r.is_error != Some(true) => "COMPLETED"` → `(r.is_error == Some(true) &#124;&#124; r.is_error != Some(true)) => "COMPLETED"` | `undeclared_carrier_has_positive_no_payload_and_unobserved_leaves` | `positive-no-payload` |
 | MUT-OBSERVER-COVERAGE | `require(r['gate_results']['source_attribution_events'] != 'PASS', 'observer_coverage_incomplete')` → `pass` | `test_evidence_protocol.ReceiptTests.test_observer_coverage_is_not_inferred_for_unobserved_leaves` | `AssertionError` |
-| MUT-OBSERVER-RAW-GAP | `mode, ↵             session: session.clone(),` → `mode: if mode == 0 {1} else {mode}, ↵             session: session.clone(),` | `protected_success_and_golden_receipt` | `completed-single-carrier` |
+| MUT-OBSERVER-RAW-GAP | `mode, ↵             session: session.clone(),` → `mode: if mode == 1 {0} else {mode}, ↵             session: session.clone(),` | `observer_passive_token_covered_and_raw_gap_are_distinct` | `resolved-gap` |
 | MUT-OCCURRENCE-ORACLE | `if observed.matches("[[g]]").count() != 1 &#124;&#124; observed.matches("[[/g]]").count() != 1 { ↵             return Verdict::Unknown;` → `if observed.matches("[[g]]").count() != 1 &#124;&#124; observed.matches("[[/g]]").count() != 1 { ↵             return Verdict::Full;` | `controlled_four_slot_occurrence_oracle` | `four-exact-verdicts` |
 | MUT-OUTCOME-COVERAGE | `o = r['outcomes']` → `o = r['outcomes'] ↵     o.setdefault('NOT_STARTED', 0)` | `test_evidence_protocol.ReceiptTests.test_all_five_states_are_mandatory` | `AssertionError` |
 | MUT-OUTCOME-IDENTITY | `require(sum(o.values()) == r['planned_case_count'], 'outcome_identity_violation')` → `pass` | `test_evidence_protocol.ReceiptTests.test_planned_count_must_equal_outcome_sum` | `AssertionError` |

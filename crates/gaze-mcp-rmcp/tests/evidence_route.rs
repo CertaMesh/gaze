@@ -343,18 +343,29 @@ async fn observer_passive_token_covered_and_raw_gap_are_distinct() {
             false,
             fresh_session(),
         );
-        let r = call(h, json!({"text":format!("literal {EMAIL}")}), false)
+        let authored = format!("literal {EMAIL}");
+        let r = call(h.clone(), json!({"text":authored}), false)
             .await
             .expect("response");
-        assert!(
-            outcome(Some(&r))
-                == if mode == 1 {
-                    "FAILED_CLOSED_NO_EGRESS"
-                } else {
-                    "COMPLETED"
-                },
-            "observer-raw-gap-discriminates"
-        );
+        let output = decode(&r);
+        let argument = h.argument.lock().unwrap();
+        for value in [&argument["text"], &output["result"]] {
+            let protected = text(value);
+            assert!(!protected.contains(EMAIL), "email-floor");
+            let restored = must(h.session.restore_strict_text_with_provenance(protected));
+            assert!(restored.text == authored, "observer-exact-restore");
+            if mode == 1 {
+                assert!(
+                    restored
+                        .authorized_output_ranges
+                        .iter()
+                        .any(|r| r.start == 0 && r.end >= "literal".len()),
+                    "resolved-gap"
+                );
+            } else {
+                assert!(protected.starts_with("literal "), "unchanged-public-prefix");
+            }
+        }
     }
 }
 #[tokio::test]

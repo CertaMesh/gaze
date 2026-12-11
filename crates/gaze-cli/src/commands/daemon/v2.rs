@@ -18,6 +18,8 @@ use sha2::{Digest, Sha256};
 use super::*;
 
 const PROFILE: &str = "text-blocks-v1";
+const PRIVATE_PROFILE: &str = "private-parts-v1";
+mod private_parts;
 const MAX_COUNTER: u64 = 9_007_199_254_740_991;
 const TOMBSTONE_TTL: Duration = Duration::from_secs(60);
 const TOMBSTONE_CAP: usize = 1_000;
@@ -150,6 +152,7 @@ impl Registry {
 
 struct Live {
     session: Session,
+    profile: &'static str,
     session_epoch: String,
     projection_id: String,
     revision: u64,
@@ -407,7 +410,7 @@ impl Registry {
             daemon_epoch: &self.daemon_epoch,
             session_epoch: &live.session_epoch,
             pipeline_id: &self.pipeline_id,
-            framing_profile: PROFILE,
+            framing_profile: live.profile,
             projection_id: &live.projection_id,
             conversation_revision: live.revision,
             manifest_generation: live.generation,
@@ -530,6 +533,11 @@ impl Daemon {
         let op = r.string("op")?;
         let session_id = r.id("session_id")?;
         let request_id = r.id("request_id")?;
+        let profile = match r.string("framing_profile")?.as_str() {
+            PROFILE => PROFILE,
+            PRIVATE_PROFILE => PRIVATE_PROFILE,
+            _ => return Err(Failure::ProtocolInvalid),
+        };
         let specific: &[&str] = match op.as_str() {
             "open" => &["cache"],
             "clean_blocks" => &[
@@ -558,6 +566,12 @@ impl Daemon {
             "pipeline_id",
         ];
         if r.0.keys().any(|key| {
+            if profile == PRIVATE_PROFILE
+                && matches!(op.as_str(), "clean_blocks" | "resync")
+                && key == "private_parts"
+            {
+                return false;
+            }
             !common.contains(&key.as_str())
                 && !specific.contains(&key.as_str())
                 && (op == "open" || !operation_common.contains(&key.as_str()))
@@ -565,15 +579,12 @@ impl Daemon {
             return Err(Failure::ProtocolInvalid);
         }
         let projection_id = r.id("projection_id")?;
-        if r.string("framing_profile")? != PROFILE {
-            return Err(Failure::ProtocolInvalid);
-        }
         let digest = self.v2.digest(line);
         if op == "open" {
             if r.string("cache")? != "blocks" {
                 return Err(Failure::ProtocolInvalid);
             }
-            return self.v2_open(session_id, request_id, projection_id, digest);
+            return self.v2_open(session_id, request_id, projection_id, profile, digest);
         }
         let seq = r.counter("request_seq")?;
         r.string("daemon_epoch")?;
@@ -596,7 +607,10 @@ impl Daemon {
         if !self.v2.epochs_match(r, live) {
             return Err(Failure::CacheConflict);
         }
-        if r.string("pipeline_id")? != self.v2.pipeline_id || projection_id != live.projection_id {
+        if r.string("pipeline_id")? != self.v2.pipeline_id
+            || projection_id != live.projection_id
+            || profile != live.profile
+        {
             return Err(Failure::ProtocolInvalid);
         }
         if let Some(receipt) = &live.receipt {
@@ -655,6 +669,7 @@ impl Daemon {
         session_id: String,
         request_id: String,
         projection_id: String,
+        profile: &'static str,
         digest: [u8; 32],
     ) -> Result<Box<RawValue>> {
         if self.sessions.contains_key(&session_id) {
@@ -685,7 +700,7 @@ impl Daemon {
             daemon_epoch: &self.v2.daemon_epoch,
             session_epoch: &epoch,
             pipeline_id: &self.v2.pipeline_id,
-            framing_profile: PROFILE,
+            framing_profile: profile,
             projection_id: &projection_id,
             conversation_revision: 0,
             manifest_generation: 0,
@@ -701,13 +716,18 @@ impl Daemon {
                     request_seq: None,
                     current,
                 },
-                capabilities: ["block-cache-v1"],
+                capabilities: [if profile == PRIVATE_PROFILE {
+                    PRIVATE_PROFILE
+                } else {
+                    "block-cache-v1"
+                }],
                 limits: self.v2.limits,
             },
             self.v2.limits.v2_response_frame_bytes,
         )?;
         let live = Live {
             session,
+            profile,
             session_epoch: epoch,
             projection_id,
             revision: 0,
@@ -819,13 +839,20 @@ impl Daemon {
                     Ok::<_, Failure>((pipeline, dictionaries))
                 })
                 .transpose()?;
-        let inventory = inventory(r, live, op == "resync", limits)?;
+        let private = live.profile == PRIVATE_PROFILE;
+        let inventory = inventory(r, live, private || op == "resync", limits)?;
+        let parts = if private {
+            private_parts::inventory(r, &inventory)?
+        } else {
+            BTreeMap::new()
+        };
         let context_digest = self
             .v2
             .digest(r.0.get("context").map_or("", |raw| raw.get()));
         // Resync never reuses. A request without any new or changed block runs
         // fully, so each commit invokes the configured models at least once.
-        let reuse = op == "clean_blocks"
+        let reuse = !private
+            && op == "clean_blocks"
             && self.logger.audit.is_none()
             && live.cache_context == context_digest
             && inventory.iter().any(|block| live.cached(block).is_none());
@@ -847,6 +874,25 @@ impl Daemon {
             0,
         )?;
         let mut transaction = live.session.begin_transaction();
+        // Freeze the input interpretation before the first new mapping. Bound
+        // the sum of decoded restore oracles, not just each block separately.
+        let expected = if private {
+            let mut remaining = private_parts::MAX_BYTES;
+            Some(
+                inventory
+                    .iter()
+                    .map(|block| {
+                        let text = transaction
+                            .restore_strict_text_bounded(&block.text, remaining)
+                            .map_err(|_| Failure::RestoreFailed)?;
+                        remaining -= text.len();
+                        Ok(text)
+                    })
+                    .collect::<Result<Vec<_>>>()?,
+            )
+        } else {
+            None
+        };
         transaction
             .set_manifest_byte_limit(transaction_manifest_limit(
                 limits,
@@ -917,7 +963,7 @@ impl Daemon {
                     .map_err(|error| Failure::Protection(DaemonError::Cli(error).variant()))?;
                 pass_audit.push(audit.since(mark).map_err(|_| Failure::Pipeline)?);
                 reports.push(report);
-                pass.push(BlockResult {
+                let mut result = BlockResult {
                     id: block.id.clone(),
                     sha256: block.sha256.clone(),
                     clean_text,
@@ -925,7 +971,11 @@ impl Daemon {
                     tokens: Vec::new(),
                     cache_hit: false,
                     validated_generation: 0,
-                });
+                };
+                if let Some(pieces) = parts.get(&block.id) {
+                    private_parts::protect(pieces, block, &mut result, &mut transaction)?;
+                }
+                pass.push(result);
                 check_stage(
                     limits,
                     live,
@@ -967,10 +1017,30 @@ impl Daemon {
         }
         let (mut results, reports, block_audit) = results.ok_or(Failure::CacheConvergence)?;
         let generation = live.generation + u64::from(initial != transaction.semantic_revision());
-        for ((result, raw), ran) in results.iter_mut().zip(&inventory).zip(&ran) {
+        for (i, ((result, raw), ran)) in results.iter_mut().zip(&inventory).zip(&ran).enumerate() {
             result.cache_hit = !ran;
             result.validated_generation = generation;
             validate_result(&transaction, result, raw)?;
+            if let Some(expected) = &expected {
+                let restored = transaction
+                    .restore_strict_text_bounded(&result.clean_text, expected[i].len())
+                    .map_err(|_| Failure::RestoreFailed)?;
+                if restored != expected[i] {
+                    return Err(Failure::RestoreFailed);
+                }
+                for (extent, _) in parts.get(&raw.id).into_iter().flatten() {
+                    let index = result
+                        .manifest
+                        .partition_point(|span| span.raw_span.end <= extent.start);
+                    if !result.manifest.get(index).is_some_and(|s| {
+                        s.raw_span.start <= extent.start
+                            && s.raw_span.end >= extent.end
+                            && transaction.contains_token(&result.clean_text[s.clean_span.clone()])
+                    }) {
+                        return Err(Failure::RestoreFailed);
+                    }
+                }
+            }
         }
         #[derive(Serialize)]
         struct Cleaned<'a> {
@@ -1064,7 +1134,7 @@ impl Daemon {
         live.revision += 1;
         live.generation = generation;
         // Reuse never runs with an audit database, so keep nothing it cannot use.
-        live.cache = if self.logger.audit.is_none() {
+        live.cache = if !private && self.logger.audit.is_none() {
             cache
         } else {
             HashMap::new()

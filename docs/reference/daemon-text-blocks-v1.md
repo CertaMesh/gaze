@@ -194,3 +194,104 @@ Allocation release does not guarantee physical zeroization or prevent swap/core
 dumps. Resident models, pipeline work buffers, transport/wire buffers, and the
 runtime are separate resources; the v2 state budget is not a total RSS limit.
 Stdio remains a trusted-owner boundary. Session IDs are not authentication.
+
+## Owner-declared private parts
+
+Negotiate `framing_profile: "private-parts-v1"` at `open`, before sending text.
+Check the profile in the reply. Do not downgrade after refusal. Only the owner
+that builds the complete projection may supply declarations, never the model.
+The profile is bound to the session; its envelopes, sequence, commit, retry and
+owner-only restore rules are otherwise those of v2 above.
+
+For `clean_blocks` and `resync`, send **all** raw block bodies and a required
+`private_parts` array (use `[]` for no declarations). For example:
+
+```json
+{"class":"name","join":"concat","pieces":[{"block_id":"prefix","start":5,"end":11},{"block_id":"suffix","start":0,"end":2}]}
+```
+
+One array entry declares one private value in logical order. Each extent is a
+half-open byte range in the **original decoded UTF-8** of the named block. Use
+`concat`, `space` or `newline` to describe the logical join. An inserted separator
+has no source bytes. Protection does not depend on recognizing the joined value:
+every nonempty extent needs a reversible token. An existing detector token can
+cover a whole extent; ambiguous overlaps refuse. An empty extent yields no token.
+Only canonical built-in and shipped class names are accepted. No new rule source
+is inferred from a fragment, and independent blocks are never implicitly joined.
+
+The profile allows at most 16 groups, 256 pieces and 64 KiB of source text per
+group, 1 MiB of encoded declaration array and 2 MiB of decoded block text per
+inventory. Hash-only requests are not supported. A failed request releases no
+blocks, consumes no sequence, and commits no mappings. A successful response
+restores the decoded text and preserves inventory order; it does not reproduce
+JSON escape spellings. This contract does not hold back separate operations.
+
+### Release evidence for this new profile
+
+The following three checks are **all required**. They apply only to introducing
+`private-parts-v1`. The MCP Resolve/Strict dispatch change separately requires
+actual-model gain evidence on the shipped surfaces and the full base/candidate
+C/A/D/R gates under both scored-label contracts.
+
+1. On one immutable specification, compare full C/A/D/R for the exact base and
+   integrated candidate under v2 and v1 separately. Require no layer regression
+   in exposure, false positives, refusals, manifest validity or exact restore.
+   Compare individual source offsets too: no newly exposed span or critical
+   false positive. Identical existing-profile observations suffice.
+2. Before capture, register and hash the inputs, independent owner gold, source
+   offsets, session setup and release boundaries. Require 24/24 valid operations
+   (A8/D8/R8 across EN and DE), exact restore, valid manifests, public twins and
+   structure intact. Require 6/6 malformed operations to refuse without payload
+   and with no partial state on retry. Capture payloads, errors, logs and streams
+   at their untrusted boundaries. Check ownership by source position: a public
+   twin and an authorized owner restore are not disclosures.
+3. Require 24 successful matched pairs on the same candidate binary, policy,
+   initial logical state, inventories and gold. Both arms negotiate `private-parts-v1`:
+   `empty` sends `private_parts: []`; `declared` sends the registered declarations
+   (also empty for benign controls). Only this pair measures declaration gain.
+   Keep the `text-blocks-v1` arm (`compatibility`) separate: it omits the field
+   and has different reuse and restore checks. Publish per-case exposed and
+   false-positive offsets, disposition, manifest validity, exact restore and
+   observed release sinks. Total exposed private bytes must strictly fall on the
+   paired successes. Neither compatibility nor the six refusal cases earn gain
+   credit. Base support for the new profile is N/A.
+
+#### Registered operation inputs (v1)
+
+The [fixture inventory](../../scripts/bench/fixtures/private-parts-v1.jsonl)
+fixes all 30 attempts. Each row has a [SHA-256 commitment](../../scripts/bench/fixtures/private-parts-v1.sha256.json).
+The [offline driver](../../scripts/bench/private_parts_fixtures.py) reproduces
+those commitments. Run it with Python only; it does not start Gaze or produce
+observations. Pin all three files and this contract at the reviewed revision.
+If an input changes after measurement, register a new suite version.
+
+Start each row and arm in a fresh owner session. Use `projection_id: fixture-v1`
+and no caller `context`. If the row has `setup`, clean that email as the whole
+`b0` block with no declarations (empty array on the new profile), then strictly
+restore its token to verify the initial mapping. Bind `$issued` to that actual
+token in its originating session. The other history rows reuse a private email
+fragment in both public and declared positions on the next turn. Setup and
+restore operations do not count as attempts.
+
+`inventory` removes the brackets in `gold` and records the marked UTF-8 byte
+positions. Unmarked positions, including identical public spellings, must stay
+unchanged. `clean_frame` builds the ordered wire inventory and declarations
+from the separate `pieces` indices; give it the session's last success envelope.
+Retain both the registered logical digest and each bound request's byte digest.
+Session-dependent token lengths and epochs need not match across arms.
+
+For each success, feed `clean_offsets` the complete ordered blocks, the observed
+owner restores in order and the separately restored token mappings. It compares
+clean-text and manifest byte ranges against source positions. It does not observe
+the transport. Inspect the full response envelope and token metadata separately;
+record projected payload, errors, stdout (including partial or extra frames),
+stderr and any configured log sink at release. Owner-only restore replies stay
+on the trusted side. A missing sink observation leaves boundary evidence open.
+
+For each `F` row, apply `fault` to its `retry` case on the new profile. Retain
+the exact encoded line: parsing the duplicate-key frame before writing it would
+erase the fault. Require the registered error with no value or partial payload.
+Retry the unmodified case with a new request ID and original sequence. Compare
+its counters, token allocation and strict restore membership with a fresh control
+that never received the bad frame, allowing for different session prefixes.
+Report the six outcomes separately from the 24 paired clean operations.
