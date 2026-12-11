@@ -51,17 +51,22 @@ def inventory(case, issued=None):
     return blocks, gold, restores
 
 
-def clean_frame(case, state, *, request_id='measure', issued=None, fault=None):
+def clean_frame(case, state, *, arm, request_id='measure', issued=None, fault=None):
     """Project an owner-authored case onto a negotiated session. Return exact line bytes."""
     blocks, _, _ = inventory(case, issued)
     req = {key: state[key] for key in IDENTITY}
     req.update(version=2, op='clean_blocks', session_id=state['session_id'], request_id=request_id,
                request_seq=state['next_request_seq'], expected_manifest_generation=state['manifest_generation'],
                expected_conversation_revision=state['conversation_revision'], blocks=blocks)
-    if state['framing_profile'] == 'text-blocks-v1' and fault is None:
+    if arm == 'compatibility' and state['framing_profile'] == 'text-blocks-v1' and fault is None:
         return encode(req) + b'\n'
-    if state['framing_profile'] != 'private-parts-v1':
-        raise ValueError('unexpected profile')
+    if state['framing_profile'] != 'private-parts-v1' or arm not in ('declared', 'empty'):
+        raise ValueError('arm/profile mismatch')
+    if arm == 'empty':
+        if fault is not None:
+            raise ValueError('faults require declared arm')
+        req['private_parts'] = []
+        return encode(req) + b'\n'
     pieces = [{'block_id': f'b{i}', 'start': start, 'end': len(issued.encode()) if end == 'issued-end' else end}
               for i, start, end in case['pieces']]
     group = {'class': 'name', 'join': case.get('join', 'concat'), 'pieces': pieces}

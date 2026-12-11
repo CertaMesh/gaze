@@ -229,8 +229,9 @@ JSON escape spellings. This contract does not hold back separate operations.
 ### Release evidence for this new profile
 
 The following three checks are **all required**. They apply only to introducing
-`private-parts-v1`; changing existing-surface detection still needs the normal
-gain gate.
+`private-parts-v1`. The MCP Resolve/Strict dispatch change separately requires
+actual-model gain evidence on the shipped surfaces and the full base/candidate
+C/A/D/R gates under both scored-label contracts.
 
 1. On one immutable specification, compare full C/A/D/R for the exact base and
    integrated candidate under v2 and v1 separately. Require no layer regression
@@ -244,11 +245,16 @@ gain gate.
    and with no partial state on retry. Capture payloads, errors, logs and streams
    at their untrusted boundaries. Check ownership by source position: a public
    twin and an authorized owner restore are not disclosures.
-3. Run the same candidate binary on matched logical inventories, initial state
-   and gold with declarations on and off. Publish per-case bytes, disposition,
-   restore and manifest results, including benign controls. Exposed private bytes
-   on successful comparable operations must strictly fall. Unsupported requests
-   and refusals earn no gain credit. Base support for the new profile is N/A.
+3. Require 24 successful matched pairs on the same candidate binary, policy,
+   initial logical state, inventories and gold. Both arms negotiate `private-parts-v1`:
+   `empty` sends `private_parts: []`; `declared` sends the registered declarations
+   (also empty for benign controls). Only this pair measures declaration gain.
+   Keep the `text-blocks-v1` arm (`compatibility`) separate: it omits the field
+   and has different reuse and restore checks. Publish per-case exposed and
+   false-positive offsets, disposition, manifest validity, exact restore and
+   observed release sinks. Total exposed private bytes must strictly fall on the
+   paired successes. Neither compatibility nor the six refusal cases earn gain
+   credit. Base support for the new profile is N/A.
 
 #### Registered operation inputs (v1)
 

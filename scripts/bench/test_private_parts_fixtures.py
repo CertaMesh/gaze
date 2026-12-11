@@ -12,7 +12,7 @@ class RegisteredOperations(unittest.TestCase):
                           session_id='fixture', projection_id='fixture-v1', framing_profile='private-parts-v1',
                           next_request_seq=3, conversation_revision=1, manifest_generation=1)
 
-    def test_registered_pairs_share_every_input_except_profile_and_declarations(self):
+    def test_registered_gain_pairs_share_every_input_except_declarations(self):
         self.assertEqual(registration(self.index), json.loads(FIXTURE.with_suffix('.sha256.json').read_bytes()))
         counts = Counter()
         for key, case in self.index.items():
@@ -22,14 +22,19 @@ class RegisteredOperations(unittest.TestCase):
             with self.subTest(case=key):
                 issued = '<fixture-token>' if '$issued' in ''.join(case['gold']) else None
                 _, gold, _ = inventory(case, issued)
-                on = json.loads(clean_frame(case, self.state, issued=issued))
-                off = json.loads(clean_frame(case, dict(self.state, framing_profile='text-blocks-v1'), issued=issued))
+                on = json.loads(clean_frame(case, self.state, arm='declared', issued=issued))
+                off = json.loads(clean_frame(case, self.state, arm='empty', issued=issued))
                 declared = [(int(p['block_id'][1:]), p['start'], p['end']) for g in on.pop('private_parts')
                             for p in g['pieces'] if p['end'] != p['start']]
                 self.assertEqual(sorted(declared), gold)
-                on.pop('framing_profile')
-                off.pop('framing_profile')
+                self.assertEqual(off.pop('private_parts'), [])
                 self.assertEqual(on, off)
+                self.assertEqual(on['framing_profile'], 'private-parts-v1')
+                legacy_state = dict(self.state, framing_profile='text-blocks-v1')
+                legacy = json.loads(clean_frame(case, legacy_state, arm='compatibility', issued=issued))
+                self.assertEqual(legacy, dict(on, framing_profile='text-blocks-v1'))
+                with self.assertRaises(ValueError):
+                    clean_frame(case, legacy_state, arm='empty', issued=issued)
         self.assertEqual(counts, {(layer, lang): 4 for layer in 'ADR' for lang in ('de', 'en')})
 
     def test_malformed_projections_are_distinct_from_the_unconsumed_retry(self):
@@ -40,8 +45,8 @@ class RegisteredOperations(unittest.TestCase):
             case = self.index[row['retry']]
             fault = row['fault']
             faults.add(fault)
-            good = json.loads(clean_frame(case, self.state))
-            frame = clean_frame(case, self.state, fault=fault)
+            good = json.loads(clean_frame(case, self.state, arm='declared'))
+            frame = clean_frame(case, self.state, arm='declared', fault=fault)
             if fault == 'duplicate-join':
                 self.assertEqual(frame.count(b'"join":'), 2)
                 continue
