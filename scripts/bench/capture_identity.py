@@ -84,7 +84,7 @@ def machine_identity() -> dict:
     return {"system": system, "os_build_sha256": digest(os_build), "hardware_sha256": digest(hardware)}
 
 
-def native_runtime(binaries: dict[str, Path]) -> dict:
+def native_runtime(binaries: dict[str, Path], *, fresh_inventory: bool = False) -> dict:
     """Bind the actual loader closure, including OS-shipped shared-cache libraries."""
     native_roots = {Path(sys.executable), *binaries.values()}
 
@@ -127,7 +127,11 @@ def native_runtime(binaries: dict[str, Path]) -> dict:
     unimported = native_roots - loaded_roots
     system, os_build, hardware = _machine()
     libraries = {}
-    if system == "Darwin":
+    if system == "Darwin" and fresh_inventory:
+        import darwin_inventory
+        libraries = darwin_inventory.inventory(native_roots, Path(sys.executable), binaries.values(),
+                                                command=_command, file_digest=file_digest, os_digest=digest(os_build))
+    elif system == "Darwin":
         pending = list(native_roots)
         seen = set()
         while pending:

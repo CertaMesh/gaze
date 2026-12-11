@@ -9,7 +9,9 @@ use crate::model_setup::{
 use clap::ValueEnum;
 use gaze::{CleanDocument, LocaleTag, RawDocument, Rulepack, Session};
 use gaze_recognizers::safety_net::nym::{NYM_SMALL_HF_COMMIT, NYM_SMALL_HF_REPO};
-use gaze_recognizers::{GLINER_DOB_HF_COMMIT, GLINER_DOB_HF_REPO};
+use gaze_recognizers::{
+    DAVLAN_NER_HF_COMMIT, DAVLAN_NER_HF_REPO, GLINER_DOB_HF_COMMIT, GLINER_DOB_HF_REPO,
+};
 use sha2::{Digest, Sha256};
 
 use crate::clean_overrides::CleanOverrides;
@@ -17,6 +19,10 @@ use crate::error::CliError;
 use crate::pipeline::build::resolve_pipeline;
 
 const DEFAULT_POLICY_FILE: &str = "gaze.toml";
+const DAVLAN_NER_BASE_REPO: &str = "Davlan/bert-base-multilingual-cased-ner-hrl";
+const AFL_3_0_URL: &str = "https://opensource.org/license/afl-3-0-php";
+const THIRD_PARTY_ARTIFACTS_URL: &str =
+    "https://github.com/CertaMesh/gaze/blob/main/docs/reference/third-party-artifacts.md";
 const OPF_UNAVAILABLE: &str = "OPF requires the `safety-net-openai` feature and a pinned checkpoint bundle in this build. Reinstall with `cargo install gaze-cli --features safety-net-openai` when a pinned bundle is available, or run `gaze setup` for the default Nym safety net.";
 const DOCTOR_INPUT: &str = "From: Alice Example <alice@example.invalid>\nContact Alice Example about Example Ltd.\nPhone +1-555-0100\nIBAN AT61 1904 3002 3457 3201\nCard 4111 1111 1111 1111\nRouter IP 10.1.2.3"; // fixture-cited(crates/gaze-cli/src/commands/setup.rs:commands::setup::tests::generated_policy_tokenizes_with_clean_pipeline)
 const DOCTOR_NYM_INPUT: &str = "Das Fahrzeug mit dem Kennzeichen M-AB 1234 wurde abgeschleppt."; // fixture-cited(crates/gaze-cli/tests/nym_cli.rs:live_nym_net_tokenizes_a_plate_the_rules_miss)
@@ -743,6 +749,14 @@ fn print_summary(summary: &SetupSummary) {
         "For gaze index: export GAZE_NER_MODEL_DIR={}",
         shell_quote_path(&summary.model_dir)
     );
+    println!(
+        "NER model: {DAVLAN_NER_HF_REPO}, an ONNX conversion of {DAVLAN_NER_BASE_REPO} (both model cards declare AFL-3.0: {AFL_3_0_URL})"
+    );
+    println!(
+        "Source: https://huggingface.co/{DAVLAN_NER_HF_REPO} at revision {DAVLAN_NER_HF_COMMIT}"
+    );
+    println!("Base model: https://huggingface.co/{DAVLAN_NER_BASE_REPO}");
+    println!("Gaze installs it with its own labels.json. Licence questions are open: {THIRD_PARTY_ARTIFACTS_URL}");
     if summary.nym_model_dir.is_some() {
         println!("Nym model: {NYM_SMALL_HF_REPO} (model card licence: MIT)");
         println!(
@@ -752,8 +766,11 @@ fn print_summary(summary: &SetupSummary) {
         println!("Opt out: gaze setup --safety-net none");
     }
     if summary.dob_model_dir.is_some() {
-        println!("GLiNER model: {GLINER_DOB_HF_REPO} (model card licence: Apache-2.0)");
+        println!(
+            "GLiNER model: {GLINER_DOB_HF_REPO}, an ONNX conversion of urchade/gliner_multi_pii-v1 (the conversion's model card declares no licence; the base model card declares Apache-2.0)"
+        );
         println!("Source: https://huggingface.co/{GLINER_DOB_HF_REPO} at revision {GLINER_DOB_HF_COMMIT}");
+        println!("Licence questions are open: {THIRD_PARTY_ARTIFACTS_URL}");
     }
     if let Some(opf_checkpoint) = &summary.opf_checkpoint {
         println!(

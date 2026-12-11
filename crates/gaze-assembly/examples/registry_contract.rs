@@ -140,6 +140,8 @@ fn fallible_build(builder: RecognizerRegistryBuilder) -> Result<RecognizerRegist
     builder.try_build().map_err(|error| match error {
         RegistryBuildError::DuplicateRecognizerId { .. } => "duplicate_id",
         RegistryBuildError::OrphanCollisionMembership { .. } => "orphan_membership",
+        // Any other registration error is still a build failure.
+        _ => "other_build_error",
     })
 }
 

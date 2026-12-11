@@ -542,6 +542,14 @@ impl PiiClass {
         }
     }
 
+    /// Whether this is a shipped or adopter-defined `*_id` class, not a collision family.
+    pub fn is_identifier_class(&self) -> bool {
+        self.as_family_name().is_none()
+            && self
+                .legacy_custom_name()
+                .is_some_and(|name| name.ends_with("_id"))
+    }
+
     /// Returns `true` for every class spelled `custom:<name>` on the wire:
     /// first-class variants, families and adopter classes.
     pub fn is_custom_like(&self) -> bool {
@@ -2661,8 +2669,11 @@ pub enum LeakReportTelemetry {
     },
 }
 
-/// Closed reasons for refusing a validated safety-net model span.
+/// Reasons for refusing a validated safety-net model span.
+///
+/// Non-exhaustive: a minor release may add a reason. Treat an unknown reason as a refusal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SafetyNetRefusalReason {
     /// Nym BUILDING_NUMBER on an ASCII-digit pagination/count field from key table v1.
     NymPaginationKeyV1,
@@ -5295,6 +5306,12 @@ pub trait Recognizer: Send + Sync {
         false
     }
 
+    /// A post-floor recognizer which derives new evidence from a prior match must
+    /// see its guard and validator verdict, not a raw window offered for audit.
+    fn requires_validated_prior(&self) -> bool {
+        false
+    }
+
     /// Whether this recognizer binds values through structured field labels. A repeat of
     /// such a value may not become a token inside a JSON number or object key; the pipeline
     /// refuses an exact repeat there instead of corrupting the carrier.
@@ -5389,6 +5406,9 @@ pub struct Candidate {
     pub labelled_value_capture_end: Option<usize>,
     /// The recognizer's match guard vetoed the original capture.
     pub regex_guard_rejected: bool,
+    /// This whole identifier binds the policy of its enclosed evidence and exact copies.
+    /// A detector claim, not a policy decision; resolution must not rewrite its class.
+    pub complete_record_id: bool,
 }
 
 impl Candidate {
@@ -5427,6 +5447,7 @@ impl Candidate {
             labelled_value_scan_reason: None,
             labelled_value_capture_end: None,
             regex_guard_rejected: false,
+            complete_record_id: false,
         }
     }
 
@@ -5469,6 +5490,22 @@ impl Candidate {
     }
 }
 
+/// Source ranges of CR/LF delimited rows containing an interior tab. Leading
+/// and trailing whitespace alone do not turn prose into a tabular record. The
+/// edge flags retain the whole leaf's classification in a clipped window.
+pub fn tabular_rows(text: &str, edges: (bool, bool)) -> impl Iterator<Item = Range<usize>> + '_ {
+    text.split_inclusive(['\n', '\r'])
+        .scan(0, move |start, line| {
+            let range = *start..*start + line.len();
+            *start = range.end;
+            let tabular = line.trim().contains('\t')
+                || (edges.0 && range.start == 0)
+                || (edges.1 && range.end == text.len());
+            Some(tabular.then_some(range))
+        })
+        .flatten()
+}
+
 /// Context supplied to recognizers during detection.
 #[non_exhaustive]
 pub struct DetectContext<'a> {
@@ -5478,6 +5515,12 @@ pub struct DetectContext<'a> {
     pub dictionaries: &'a DictionaryBundle,
     /// Structured-field context. Hint alone can never yield Protected or NonSensitive.
     pub fields: Option<FieldContext<'a>>,
+    /// The caller is scanning a structured document or one of its typed leaves,
+    /// rather than free prose. Does not declare any field public or non-sensitive.
+    pub structured_carrier: bool,
+    /// The first and last row of this window, respectively, are known to be
+    /// tabular from the complete leaf (an owned token can hide the tab).
+    pub tabular_edges: (bool, bool),
     /// Whether a recognizer degraded due to unavailable optional capability.
     pub degraded: Cell<bool>,
     /// For each byte of the detection input, the byte range of the caller's source text it
@@ -5497,6 +5540,8 @@ impl<'a> DetectContext<'a> {
             locale_chain,
             dictionaries,
             fields: None,
+            structured_carrier: false,
+            tabular_edges: (false, false),
             degraded: Cell::new(false),
             source_spans: None,
             prior_candidates: None,

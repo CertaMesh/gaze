@@ -245,7 +245,7 @@ fn decode_logits(
 
     // `input` is the text the tokenizer offsets index into; the merge reads
     // joiner bytes between tokens from it. Provenance (`ner/ort`) is attached
-    // later by `NerRecognizer` / `NerDetector::try_detect`, never here.
+    // later by `NerRecognizer`, never here.
     Ok(NerDetector::merge_bio_span_results(
         labels,
         offsets,
@@ -441,22 +441,24 @@ mod tests {
             detector: NerDetector {
                 backend_kind: crate::ner::NerBackendKind::Ort,
                 recognizer_version_id: "ner.synthetic.v1".into(),
-                locale: None,
-                threshold: 0.99,
                 backend: std::sync::Arc::new(SyntheticLogitsBackend { invalid }),
             },
+            threshold: 0.99,
         }
     }
 
     #[test]
     fn invalid_output_reaches_fallible_callers_before_filtering() {
-        use gaze_types::{DetectContext, Detector, DictionaryBundle, Recognizer};
+        use gaze_types::{DetectContext, DictionaryBundle, Recognizer};
         let dictionaries = DictionaryBundle::default();
         let ctx = DetectContext::new(&[], &dictionaries);
         for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
             let recognizer = corrupt_recognizer(invalid);
             assert!(
-                recognizer.detector.try_detect("Anna Beta").is_err(),
+                recognizer
+                    .detector
+                    .detect_span_results("Anna Beta")
+                    .is_err(),
                 "corrupt logits must fail the whole chunked detection"
             );
             assert!(
@@ -480,13 +482,6 @@ mod tests {
                 gaze_types::DetectError::Backend { .. }
             ))
         ));
-    }
-
-    #[test]
-    #[should_panic(expected = "ner detector backend failure is fail-closed")]
-    fn invalid_output_infallible_detector_panics() {
-        use gaze_types::Detector;
-        corrupt_recognizer(f32::NAN).detector.detect("Anna Beta");
     }
 
     #[test]

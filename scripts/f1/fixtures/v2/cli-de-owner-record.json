@@ -1,0 +1,29 @@
+{
+  "id": "cli-de-owner-record",
+  "surface": "cli",
+  "carrier": "text",
+  "language": "de",
+  "context": "owner-record",
+  "input": {
+    "text": "Bitte rufen Sie Quirin Falkenhorst morgen unter +49 171 3920077 zurück.",
+    "context": {
+      "record": {
+        "vorname": "Quirin",
+        "nachname": "Falkenhorst",
+        "telefon": "+49 171 3920077"
+      }
+    }
+  },
+  "sensitive": [
+    "171 3920077",
+    "1713920077",
+    "3920077",
+    "Falkenhorst",
+    "Quirin"
+  ],
+  "expect": {
+    "kind": "protected",
+    "restore": "exact"
+  },
+  "asserts": []
+}

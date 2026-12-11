@@ -20,7 +20,72 @@ permissions:
   contents: read
 
 jobs:
+  # Crates ship only after release.yml's fresh-install check passed on every
+  # target for this exact commit. A tag push waits for the release run of the
+  # same tag; a dispatch that publishes needs a passing run to exist already.
+  # Dry-run dispatches skip the wait. Publishing stays in this file because
+  # crates.io matches its trusted publishers against the top-level workflow.
+  fresh-install-gate:
+    if: github.event_name == 'push' || !inputs.dry_run
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    permissions:
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      SHA: ${{ github.sha }}
+      WAIT: ${{ github.event_name == 'push' && '1' || '0' }}
+      TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
+    steps:
+      - name: Wait for fresh-install on every target
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected=3
+          # Several tags can point at one commit. A tag push matches its own
+          # tag's run; a dispatch accepts any successful tag run of the commit.
+          # gh encodes the fields, so a tag such as v1.0.0+build.1 still matches.
+          filter=(-f event=push -f head_sha="$SHA" -f per_page=1)
+          if [ -n "$TAG" ]; then
+            filter+=(-f branch="$TAG")
+          else
+            filter+=(-f status=success)
+          fi
+          while true; do
+            run_id="$(gh api -X GET "repos/$REPO/actions/workflows/release.yml/runs" "${filter[@]}" --jq '.workflow_runs[0].id // empty')"
+            if [ -n "$run_id" ]; then
+              jobs="$(gh api --paginate "repos/$REPO/actions/runs/$run_id/jobs?per_page=100" \
+                --jq '.jobs[] | select(.name | startswith("fresh-install (")) | "\(.status) \(.conclusion) \(.name)"')"
+              echo "release.yml run $run_id fresh-install jobs:"
+              echo "${jobs:-  (none yet)}"
+              total="$(printf '%s\n' "$jobs" | grep -c . || true)"
+              passed="$(printf '%s\n' "$jobs" | grep -c '^completed success ' || true)"
+              finished="$(printf '%s\n' "$jobs" | grep -c '^completed ' || true)"
+              if [ "$total" -eq "$expected" ] && [ "$passed" -eq "$expected" ]; then
+                echo "fresh-install passed on all $expected targets"
+                exit 0
+              fi
+              if [ "$finished" -gt "$passed" ]; then
+                echo "::error::fresh-install failed for $SHA; crates are not published"
+                exit 1
+              fi
+              run_state="$(gh api "repos/$REPO/actions/runs/$run_id" --jq .status)"
+              if [ "$run_state" = completed ]; then
+                echo "::error::release.yml run $run_id finished without $expected passing fresh-install jobs"
+                exit 1
+              fi
+            fi
+            if [ "$WAIT" != 1 ]; then
+              echo "::error::no passing release.yml fresh-install run for $SHA; publish from the release tag"
+              exit 1
+            fi
+            sleep 60
+          done
+
   publish:
+    needs: fresh-install-gate
+    if: ${{ !cancelled() && (needs.fresh-install-gate.result == 'success' || needs.fresh-install-gate.result == 'skipped') }}
     runs-on: ubuntu-latest
     environment: crates-io-publish
     steps:

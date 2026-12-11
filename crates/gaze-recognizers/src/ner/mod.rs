@@ -65,10 +65,9 @@ mod tests {
             detector: NerDetector {
                 backend_kind: NerBackendKind::Ort,
                 recognizer_version_id: "ner.fixed.v1".to_string(),
-                locale: None,
-                threshold: 0.5,
                 backend: Arc::new(TestBackend { spans }),
             },
+            threshold: 0.5,
         }
     }
 
@@ -616,8 +615,6 @@ mod tests {
             detector: NerDetector {
                 backend_kind: NerBackendKind::Ort,
                 recognizer_version_id: "ner.fixed.v1".to_string(),
-                locale: None,
-                threshold: 0.5,
                 backend: Arc::new(FixedBackend {
                     spans: vec![
                         NerSpanResult {
@@ -633,6 +630,7 @@ mod tests {
                     ],
                 }),
             },
+            threshold: 0.5,
         };
         let dictionaries = DictionaryBundle::default();
         let ctx = DetectContext::new(&[LocaleTag::Global], &dictionaries);
@@ -662,10 +660,9 @@ mod tests {
             detector: NerDetector {
                 backend_kind: NerBackendKind::Ort,
                 recognizer_version_id: "ner.fixed.v1".to_string(),
-                locale: None,
-                threshold: 0.5,
                 backend: Arc::new(FailingBackend),
             },
+            threshold: 0.5,
         };
         let dictionaries = DictionaryBundle::default();
         let ctx = DetectContext::new(&[LocaleTag::Global], &dictionaries);
@@ -689,13 +686,12 @@ mod tests {
             detector: NerDetector {
                 backend_kind: NerBackendKind::Ort,
                 recognizer_version_id: "ner.fixed.v1".to_string(),
-                locale: None,
-                threshold: 0.5,
                 backend: Arc::new(WordPieceFixtureBackend {
                     entity: "Dr. Schmidt",
                     fail_on_oversized_window: true,
                 }),
             },
+            threshold: 0.5,
         };
         let dense_prefix = "x".repeat(NER_CHUNK_TOKEN_BUDGET + NER_CHUNK_TOKEN_OVERLAP + 80);
         let input = format!("{dense_prefix}~/Workspace/Artistfy Dr. Schmidt");
@@ -719,13 +715,12 @@ mod tests {
             detector: NerDetector {
                 backend_kind: NerBackendKind::Ort,
                 recognizer_version_id: "ner.fixed.v1".to_string(),
-                locale: None,
-                threshold: 0.5,
                 backend: Arc::new(WordPieceFixtureBackend {
                     entity: "Alice Example",
                     fail_on_oversized_window: false,
                 }),
             },
+            threshold: 0.5,
         };
         let prefix = "x".repeat(NER_CHUNK_TOKEN_BUDGET - NER_CHUNK_TOKEN_OVERLAP + 5);
         let input = format!("{prefix} Alice Example met the team.");
@@ -750,13 +745,12 @@ mod tests {
             detector: NerDetector {
                 backend_kind: NerBackendKind::Ort,
                 recognizer_version_id: "ner.fixed.v1".to_string(),
-                locale: None,
-                threshold: 0.5,
                 backend: Arc::new(WordPieceFixtureBackend {
                     entity: "Alice Example",
                     fail_on_oversized_window: false,
                 }),
             },
+            threshold: 0.5,
         };
         // Whitespace is not a fixture token, so the space keeps the straddle
         // and stops the padding from being part of the name's word.
@@ -803,19 +797,17 @@ mod tests {
             detector: NerDetector {
                 backend_kind: NerBackendKind::Ort,
                 recognizer_version_id: "ner.fixed.v1".to_string(),
-                locale: Some("de".to_string()),
-                threshold: 0.3,
                 backend: backend.clone(),
             },
+            threshold: 0.3,
         };
         let stricter_threshold = NerRecognizer {
             detector: NerDetector {
                 backend_kind: NerBackendKind::Ort,
                 recognizer_version_id: "ner.fixed.v1".to_string(),
-                locale: Some("de".to_string()),
-                threshold: 0.5,
                 backend,
             },
+            threshold: 0.5,
         };
 
         let default_candidates = Recognizer::detect(&default_threshold, input, &ctx).unwrap();

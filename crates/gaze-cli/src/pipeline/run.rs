@@ -95,6 +95,13 @@ fn selected_safety_nets(
         match policy.safety_net.backend {
             gaze::SafetyNetPolicyBackend::None => Vec::new(),
             gaze::SafetyNetPolicyBackend::Nym => vec![SafetyNetBackend::Nym],
+            // A backend this build cannot run is still a configured safety net: refuse rather
+            // than run without one.
+            _ => {
+                return Err(CliError::SafetyNetPolicyConfigDetail(
+                    "policy selects a safety-net backend this gaze build cannot run".into(),
+                ));
+            }
         }
     } else if let Some(backend) = options.safety_net_backend {
         vec![backend]
@@ -592,7 +599,7 @@ pub(crate) fn map_safety_net_pipeline_error(err: gaze::Error) -> CliError {
     }
 }
 
-fn map_safety_net_error(err: gaze::SafetyNetError) -> CliError {
+pub(crate) fn map_safety_net_error(err: gaze::SafetyNetError) -> CliError {
     match err {
         gaze::SafetyNetError::Unavailable { .. } => CliError::SafetyNetFailure {
             variant: "Unavailable",

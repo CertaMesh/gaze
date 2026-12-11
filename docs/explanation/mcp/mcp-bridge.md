@@ -17,6 +17,14 @@ side effect, so bridge egress is stricter than core redaction. Missing auth or
 session identity, unknown tokens, unsupported blocks, oversized responses,
 and audit failure all deny.
 
+Restore is not the first point where data can leave the application. A client
+can send library or daemon clean output to a provider without calling restore.
+The bridge can also forward literal text to a tool without substituting a token
+if its raw-PII scan and other egress checks allow the call. For private record
+IDs, verify protection on the actual outbound arguments, including arguments
+serialized as JSON text. If protection cannot be established, refuse the call
+before dispatch. A successful restore does not establish what the recipient saw.
+
 ## Dispatch order
 
 `BridgeHost` implements `gaze_mcp_core::DispatchHost`, so it does not inherit
