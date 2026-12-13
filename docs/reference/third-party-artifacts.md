@@ -77,6 +77,8 @@ not contain the OpenAI Privacy Filter safety net, `index` or `dashboard`.
   `crates/gaze-recognizers/src/dob_judge.rs`. Setup and runtime both verify the
   pinned bundle digest; a `[dob_judge]` policy with a missing or tampered bundle
   fails to build.
+- **Training data:** LLM-annotated Pile text with mixed source terms; see
+  question 5 under [Rights questions](#rights-questions).
 
 ### OpenAI Privacy Filter
 
@@ -168,6 +170,14 @@ The project decided these on 2026-12-03, except where an entry gives its own dat
   who the licensor is. Decision (2026-12-12): the judge stays opt-in
   (`gaze setup --dob-judge`), and this page discloses that the pinned
   conversion declares no licence.
+- **Question 5: GLiNER training lineage.** Affects: GLiNER judge. The base model was
+  fine-tuned on `urchade/synthetic-pii-ner-mistral-v1` from
+  `urchade/gliner_multi-v2.1`, trained on `urchade/pile-mistral-v0.1` (all cards:
+  Apache-2.0). That data is LLM-annotated Pile text, whose sources have mixed
+  terms, and earlier GLiNER releases were CC-BY-NC-4.0. Gaze states no
+  conclusion on whether those terms reach the weights. Decision (2026-12-13):
+  the declared Apache-2.0 lineage is sufficient for an opt-in model; the judge
+  stays opt-in and this page discloses its training lineage.
 - **Question 6: OPF checkpoint revision.** Affects: OPF. The checkpoint was downloaded from
   Hugging Face without a revision. Decision: pin the Hugging Face revision as
   well as the checkpoint digest, and enforce the digest at runtime. Not yet
@@ -188,14 +198,8 @@ The project decided these on 2026-12-03, except where an entry gives its own dat
 
 ### Open
 
-Gaze has recorded no decision on these.
+No question on this page is open.
 
-- **Question 5: GLiNER training lineage.** Affects: GLiNER judge. The base model was
-  fine-tuned on `urchade/synthetic-pii-ner-mistral-v1` from
-  `urchade/gliner_multi-v2.1`, trained on `urchade/pile-mistral-v0.1` (all cards:
-  Apache-2.0). That data is LLM-annotated Pile text, whose sources have mixed
-  terms, and earlier GLiNER releases were CC-BY-NC-4.0. Decision needed: whether
-  the declared Apache-2.0 lineage is sufficient for an opt-in model.
 
 The Nym training-data question is tracked in
 [Safety nets](../explanation/safety-net/safety-nets.md#licence-review-open).
