@@ -136,6 +136,22 @@ Questions keep the numbers they were first recorded with. This page states no le
 
 The project decided these on 2026-12-03, except where an entry gives its own date.
 
+- **Question 1: Davlan NER training data.** Affects: Davlan NER. The
+  [Davlan card](https://huggingface.co/Davlan/bert-base-multilingual-cased-ner-hrl)
+  lists CoNLL-2003, whose English text is Reuters RCV1 distributed by NIST under
+  [research agreements](https://trec.nist.gov/data/reuters/reuters.html) and
+  whose German text is from the ECI/MCI corpus,
+  [for research purposes only](https://catalog.ldc.upenn.edu/license/eci-slash-mci-user-agreement.pdf).
+  It also lists [I-CAB](https://ontotext.fbk.eu/icab.html), available for
+  research under a licence agreement. Gaze states no conclusion on whether these
+  terms reach weights trained on that data. Decision (2026-12-04): keep Davlan
+  NER as the default model and disclose its training data here. A search found
+  no better fit. The multilingual NER models found that avoid research-only
+  training data are trained on WikiANN, whose labels are generated from
+  Wikipedia links rather than annotated by people, and are individual uploads
+  without a maintained source. Changing the default model changes detection, so a
+  replacement must also pass the benchmark gain gate. Evaluating one stays open
+  for a later release.
 - **Question 2: AFL-3.0 attribution.** Affects: Davlan NER. AFL-3.0 §6 asks derivative
   works to retain copyright, licensing and Attribution Notices; the upstream
   cards carry a licence tag and no copyright line or Attribution Notice.
@@ -174,16 +190,6 @@ The project decided these on 2026-12-03, except where an entry gives its own dat
 
 Gaze has recorded no decision on these.
 
-- **Question 1: Davlan NER training data.** Affects: Davlan NER. The
-  [Davlan card](https://huggingface.co/Davlan/bert-base-multilingual-cased-ner-hrl)
-  lists CoNLL-2003, whose English text is Reuters RCV1 distributed by NIST under
-  [research agreements](https://trec.nist.gov/data/reuters/reuters.html) and
-  whose German text is from the ECI/MCI corpus,
-  [for research purposes only](https://catalog.ldc.upenn.edu/license/eci-slash-mci-user-agreement.pdf).
-  It also lists [I-CAB](https://ontotext.fbk.eu/icab.html), available for
-  research under a licence agreement. Decision needed: whether these terms affect
-  use of weights trained on that data, and whether Gaze keeps Davlan NER as the
-  default model.
 - **Question 5: GLiNER training lineage.** Affects: GLiNER judge. The base model was
   fine-tuned on `urchade/synthetic-pii-ner-mistral-v1` from
   `urchade/gliner_multi-v2.1`, trained on `urchade/pile-mistral-v0.1` (all cards:
