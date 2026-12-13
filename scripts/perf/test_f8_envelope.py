@@ -98,6 +98,22 @@ def test_gaps_stalls_short_coverage_and_sampler_failures_fail():
         assert foreign_failures(record), record
 
 
+def test_non_finite_or_negative_values_fail():
+    # A NaN workload end skips the coverage check, and a NaN CPU value can make
+    # the busiest window compare as quiet; a negative own time inflates nothing.
+    nan_end = dict(foreign_record(cores=(0.7,)), workload_end_s=float("nan"))
+    nan_busy = foreign_record()
+    nan_busy["samples"][2]["busy_s"] = float("nan")
+    inf_busy = foreign_record()
+    inf_busy["samples"][2]["busy_s"] = float("inf")
+    negative = foreign_record()
+    negative["samples"][2]["own_s"] = -1.0
+    text = foreign_record()
+    text["samples"][2]["busy_s"] = "3.0"
+    for record in (nan_end, nan_busy, inf_busy, negative, text):
+        assert foreign_failures(record), record
+
+
 def test_windows_aligned_to_either_boundary_are_checked():
     # 10 s at 0, 3 and 1.5 cores, then 13 s at 1.7: no window ending at a boundary
     # reaches 2.0, but 10-40 s averages (30 + 15 + 17) / 30 = 2.07 cores.

@@ -446,12 +446,32 @@ def preflight_failures(pre: dict | None) -> list[str]:
     return []
 
 
+def malformed_foreign_cpu(record: dict) -> str | None:
+    """A NaN or infinity makes every comparison false, so it could skip a coverage or
+    window check: every time and CPU value must be a finite number, CPU never negative."""
+    def number(value) -> bool:
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    intervals = ([record["preflight"]] if record.get("preflight") else []) + list(record.get("samples") or [])
+    for t in intervals:
+        if not isinstance(t, dict) or not all(number(t.get(k)) for k in ("start_s", "end_s", "busy_s", "own_s")):
+            return "foreign CPU record has a missing or non-finite interval value"
+        if t["busy_s"] < 0 or t["own_s"] < 0:
+            return "foreign CPU record has negative CPU time"
+    end = record.get("workload_end_s")
+    if end is not None and not number(end):
+        return "foreign CPU record has a non-finite workload end"
+    return None
+
+
 def foreign_cpu_failures(record: dict | None) -> list[str]:
     """Why a `foreign-cpu-v1` record is not quiet; empty when it is."""
     if not record or record.get("rule") != "foreign-cpu-v1":
         return ["no foreign CPU record"]
     if record.get("error"):
         return [f"foreign CPU sampler failed: {record['error']}"]
+    malformed = malformed_foreign_cpu(record)
+    if malformed:
+        return [malformed]
     pre, samples, end = record.get("preflight"), record.get("samples") or [], record.get("workload_end_s")
     failures = preflight_failures(pre)
     if not pre:
