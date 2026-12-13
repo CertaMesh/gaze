@@ -114,6 +114,15 @@ def test_non_finite_or_negative_values_fail():
         assert foreign_failures(record), record
 
 
+def test_workload_end_must_fall_after_the_preflight_and_within_coverage():
+    record = foreign_record()
+    pre_end, last = record["preflight"]["end_s"], record["samples"][-1]["end_s"]
+    for end in (-1.0, 0.0, pre_end, last + 0.001):
+        assert foreign_failures(dict(record, workload_end_s=end)), end
+    for end in (pre_end + 0.001, last):
+        assert foreign_failures(dict(record, workload_end_s=end)) == [], end
+
+
 def test_windows_aligned_to_either_boundary_are_checked():
     # 10 s at 0, 3 and 1.5 cores, then 13 s at 1.7: no window ending at a boundary
     # reaches 2.0, but 10-40 s averages (30 + 15 + 17) / 30 = 2.07 cores.

@@ -486,7 +486,9 @@ def foreign_cpu_failures(record: dict | None) -> list[str]:
         if not isinstance(s.get("foreign"), list):
             return failures + [f"no process census in the interval at {s['start_s']:.1f} s"]
         cursor = s["end_s"]
-    if cursor < end:
+    if not pre["end_s"] < end:
+        failures.append(f"workload end {end:.1f} s is not after the preflight end {pre['end_s']:.1f} s")
+    elif cursor < end:
         failures.append(f"sampling stops at {cursor:.1f} s, before the workload ended at {end:.1f} s")
     if any(s["foreign"] for s in samples):
         failures.append("foreign build or benchmark process during the run")
