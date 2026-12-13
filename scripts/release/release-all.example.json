@@ -1,0 +1,91 @@
+{
+  "schema_version": 1,
+  "dataset": null,
+  "models": {
+    "ner_dir": "target/EXAMPLE-models/davlan-mbert-ner-hrl",
+    "ner_manifest_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+    "nym_dir": "target/EXAMPLE-models/nym-small-int8",
+    "nym_manifest_sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+  },
+  "history": {
+    "plan": {
+      "path": "target/EXAMPLE-release-inputs/history-plan.json",
+      "sha256": "3333333333333333333333333333333333333333333333333333333333333333"
+    },
+    "output": "target/EXAMPLE-history/spec-placeholder"
+  },
+  "external": {
+    "sealed": {
+      "python": "target/EXAMPLE-venvs/sealed/bin/python",
+      "driver": {
+        "path": "target/EXAMPLE-release-inputs/sealed/driver.py",
+        "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+      },
+      "data": "target/EXAMPLE-release-inputs/sealed/data",
+      "data_files": {
+        "openpii_validation.jsonl": "6666666666666666666666666666666666666666666666666666666666666666",
+        "gretel_English.parquet": "6666666666666666666666666666666666666666666666666666666666666667",
+        "gretel_German.parquet": "6666666666666666666666666666666666666666666666666666666666666668",
+        "gretel_France.parquet": "6666666666666666666666666666666666666666666666666666666666666669"
+      },
+      "predictions_dir": null,
+      "previous_scores": {
+        "path": "target/EXAMPLE-release-inputs/sealed/previous-scores.json",
+        "sha256": "7777777777777777777777777777777777777777777777777777777777777777"
+      },
+      "previous_quality": {
+        "path": "target/EXAMPLE-release-inputs/sealed/previous-quality.json",
+        "sha256": "8888888888888888888888888888888888888888888888888888888888888888"
+      }
+    },
+    "piibench-commercial": {
+      "python": "target/EXAMPLE-venvs/compare/bin/python",
+      "driver": {
+        "path": "target/EXAMPLE-release-inputs/theirbench/driver.py",
+        "sha256": "9999999999999999999999999999999999999999999999999999999999999999"
+      },
+      "data": "target/EXAMPLE-release-inputs/piibench-commercial/data",
+      "data_files": {
+        "manifest.json": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0",
+        "data/test_5k.jsonl": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1",
+        "data/val.jsonl": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa2",
+        "data/test.jsonl": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa3",
+        "data/label_mapping.json": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa4"
+      },
+      "predictions_dir": "target/EXAMPLE-private/predictions-piibench",
+      "previous_scores": {
+        "path": "target/EXAMPLE-release-inputs/piibench-commercial/previous-scores.json",
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "previous_quality": {
+        "path": "target/EXAMPLE-release-inputs/piibench-commercial/previous-quality.json",
+        "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      }
+    },
+    "pii-trace": {
+      "python": "target/EXAMPLE-venvs/compare/bin/python",
+      "driver": {
+        "path": "target/EXAMPLE-release-inputs/theirbench/driver.py",
+        "sha256": "9999999999999999999999999999999999999999999999999999999999999999"
+      },
+      "data": "target/EXAMPLE-release-inputs/pii-trace/data",
+      "data_files": {
+        "train.parquet": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      "predictions_dir": "target/EXAMPLE-private/predictions-pii-trace",
+      "previous_scores": {
+        "path": "target/EXAMPLE-release-inputs/pii-trace/previous-scores.json",
+        "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      "previous_quality": {
+        "path": "target/EXAMPLE-release-inputs/pii-trace/previous-quality.json",
+        "sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      }
+    }
+  },
+  "presidio_research": {
+    "python": "target/EXAMPLE-venvs/theirbench/bin/python",
+    "checkout": "target/EXAMPLE-checkouts/presidio-research",
+    "openmed_model": "target/EXAMPLE-models/openmed-pii-superclinical"
+  }
+}

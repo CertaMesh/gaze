@@ -83,6 +83,12 @@ pub enum RawMatch {
         /// four groups. Other values under the label are possibly sensitive.
         value_shape: String,
     },
+    /// One opaque token after a same-line prose cue, outside structured carriers.
+    ProseRecordId {
+        cue_pattern: String,
+        #[serde(default)]
+        complete_joined: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -282,7 +288,9 @@ pub enum RulepackError {
     #[error("unknown pattern_template placeholder '{placeholder}' in recognizer '{id}'")]
     UnknownPatternTemplatePlaceholder { id: String, placeholder: String },
     #[error(
-        "context class_map override for dictionary '{dict}' changes {old_class:?} to {new_class:?}, but {uncovered_rule}"
+        "context class_map override for dictionary '{dict}' changes {} to {}, but {uncovered_rule}",
+        .old_class.legacy_debug_label(),
+        .new_class.legacy_debug_label()
     )]
     ClassMapOverrideClash {
         dict: String,
@@ -291,7 +299,8 @@ pub enum RulepackError {
         uncovered_rule: String,
     },
     #[error(
-        "same-class recognizers '{recognizer_a}' and '{recognizer_b}' both emit {class:?} but neither declares cooperates_with"
+        "same-class recognizers '{recognizer_a}' and '{recognizer_b}' both emit {} but neither declares cooperates_with",
+        .class.legacy_debug_label()
     )]
     SameClassWithoutCooperation {
         class: PiiClass,
@@ -299,7 +308,8 @@ pub enum RulepackError {
         recognizer_b: String,
     },
     #[error(
-        "recognizers {recognizer_ids:?} share class {class:?} with equivalent regex shape and overlapping locale projection {locale_overlap:?}"
+        "recognizers {recognizer_ids:?} share class {} with equivalent regex shape and overlapping locale projection {locale_overlap:?}",
+        .class.legacy_debug_label()
     )]
     ConflictingLocaleProjection {
         class: PiiClass,
@@ -978,7 +988,7 @@ fn validate_matcher(raw: &RawRecognizerSpec) -> Result<(), RulepackError> {
                 return Err(RulepackError::DictionarySourceConflict { id: raw.id.clone() });
             }
         }
-        RawMatch::Ner { .. } => {}
+        RawMatch::Ner { .. } | RawMatch::ProseRecordId { .. } => {}
         RawMatch::FieldLabelled {
             field_labels,
             value_shape,
@@ -1623,7 +1633,7 @@ window_chars = 48
             .filter(|recognizer| recognizer.class == PiiClass::Name)
             .collect::<Vec<_>>();
 
-        assert_eq!(name_recognizers.len(), 5);
+        assert_eq!(name_recognizers.len(), 6);
         for recognizer in &name_recognizers {
             for peer in &name_recognizers {
                 if recognizer.id == peer.id {

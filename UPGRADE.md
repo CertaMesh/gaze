@@ -11,8 +11,10 @@ Releases run newest first. Read “Action required” entries in full;
 ## Pre-1.0 promise
 
 Before 1.0, [minor versions may break APIs][semver-pre1]. Breaking changes also
-appear in CHANGELOG. Closed non-exhaustive enums and typed errors prevent
-silent runtime mismatches.
+appear in CHANGELOG. Non-exhaustive enums and typed errors prevent
+silent runtime mismatches. The
+[API stability and semver policy](docs/reference/api-stability.md) lists what
+stays stable from 1.0.
 
 Upgrades must preserve reliability, reversibility, agentic fit, trust and
 integration ease. Older minor-version manifests must restore on newer minors;
@@ -29,6 +31,145 @@ This is a critical defect. Never re-tokenize stored manifests to migrate.
 
 ## v0.17.x → unreleased
 
+### Action required: match the first-class `PiiClass` variants
+
+Every class a shipped rulepack emits is now its own `PiiClass` variant, for
+example `PiiClass::Phone`, `PiiClass::Iban` and `PiiClass::PostalCode`.
+Collision-family classes are `PiiClass::Ambiguous(family)`, holding the family
+name without the `family:` prefix. `PiiClass::Custom(String)` remains for
+classes that Gaze does not ship.
+
+- `PiiClass` is now `#[non_exhaustive]`. A `match` on it outside `gaze-types`
+  needs a wildcard arm, for example `_ if class.is_custom_like() => ...`.
+  Minor releases may add a variant for each newly shipped class; the
+  `shipped-class-coverage` gate makes every shipped class a variant.
+- `PiiClass::custom("phone")`, `from_policy_name("custom:phone")`,
+  `from_canonical_str("custom:phone")` and serde all return `PiiClass::Phone`.
+  A hand-built `PiiClass::Custom("phone".into())` compares, orders and hashes
+  equal to `PiiClass::Phone`, but a pattern `PiiClass::Custom(name) if name ==
+  "phone"` no longer matches parsed classes. Match the variant instead, or
+  compare `class.to_canonical_str()` with `"custom:phone"`.
+- `as_custom_name()` returns `None` for first-class and family variants. Use
+  `legacy_custom_name()` for the name after `custom:`, `as_family_name()` for
+  a family, and `is_custom_like()` to test for every non-built-in class.
+- Equal values can differ on `as_custom_name()`: `Custom("family:x")` equals
+  `Ambiguous("x")`, but only the first returns a custom name. Constructors and
+  parsers normalize, so read classes through `as_family_name()` and
+  `legacy_custom_name()` rather than matching on the `Custom` or `Ambiguous`
+  variant.
+- `Debug` output of `PiiClass` changed. A class that printed `Custom("phone")`
+  now prints `Phone`, and a family prints `Ambiguous("x")`. Update `{:?}`
+  assertions and any code that matches error messages built with `Debug`. Use
+  `legacy_debug_label()` for the old spelling.
+
+The wire format is unchanged. Tokens stay `Custom:phone_1`, audit and policy
+names stay `custom:phone`, serde stays `{"Custom":"phone"}`, and stored
+manifests restore as before. Safety-net `raw_label` audit values and the
+rulepack and class-map error messages keep the old `Custom("phone")` spelling.
+
+### Action required: add a wildcard arm to five growing enums
+
+These public enums are now `#[non_exhaustive]`, so a 1.x minor release can
+add a variant. A `match` on them outside their defining crate needs a wildcard
+arm. Make that arm fail closed:
+
+- `gaze_types::SafetyNetRefusalReason`: an unknown reason is still a refusal.
+  Record `as_str()` and keep the span refused; never treat it as allowed.
+- `gaze_types::nym::NymLabel`: an unknown label is still a detection. Protect
+  the span (tokenize or refuse); never drop it. `NymLabel::ALL` and
+  `NymLabel::parse` are unchanged.
+- `gaze::SafetyNetPolicyBackend`: an unknown backend is still a configured
+  safety net. Refuse to run without it; never treat it as `None`.
+- `gaze::RegistryBuildError`: an unknown variant is still a build failure.
+- `gaze::ManifestSweepError`: an unknown variant means the sweep refused, so
+  fail the request.
+
+Constructing and comparing these values is unchanged, as are serde, wire and
+audit spellings. Detection output does not change. `RecordMatchKind`,
+`EvidenceKind`, `JsonKind`, `FieldPiece`, `PrefixCacheWriteMode` and the
+versioned `*V1` wire enums stay exhaustive; see the
+[API stability policy](docs/reference/api-stability.md#growing-enums).
+
+### Action required: match typed `gaze index ingest` refusals
+
+`gaze index ingest` no longer reports refusals as free text. Scripts that read
+its stderr see the same errors as `gaze clean`:
+
+- An untransformable value exits `8` with `{"error":"Untransformable",...}`
+  instead of `PolicyConfig` (exit `2`) with a `detail` string.
+- A failing safety net exits `3` with
+  `{"error":"SafetyNet","exit":3,"variant":"<variant>"}`, such as
+  `InvalidOutput` or `Timeout`, instead of `SafetyNetConfig` with a `detail`
+  string.
+
+Rust callers of `gaze-token-bridge`: `BridgeError` is now `#[non_exhaustive]`
+and gains `Untransformable(UntransformableReason)`, `SafetyNet(SafetyNetError)`
+and `SafetyNetSuspects { count }`. They replace the `Session` strings
+"failed to clean corpus text: …" for those errors and
+"safety net reported N possible ingest leak(s)". Match the variants instead of
+the message, and add a wildcard arm that treats an unknown variant as a refusal:
+nothing was ingested. Detection output and the index format do not change.
+
+### Action required: expect refusals where the safety net used to redact
+
+The default safety-net fallback changed from `redact` to `refuse`. Output is
+now either fully restorable or refused: where Gaze used to write a one-way
+`[REDACTED:<class>]` marker, `gaze clean`, `gaze eval` and `gaze index ingest`
+exit `3` with
+`{"error":"SafetyNetFallback","exit":3,"reason":"safety_net_fallback_<reason>"}`,
+`gaze daemon` answers `"error":"SafetyNetFallback"` with the same `reason`, and
+Rust callers of `SafetyNetPolicy::default()` or `clean_with_safety_net*` get
+`Error::SafetyNetFallback(reason)`. A residual that used to ship raw in the leak
+report, such as a sub-word, is now refused too. Suspects the resolve pass can
+tokenize are unaffected.
+
+- To keep the old behavior, pass `--safety-net-fallback redact` (index ingest:
+  `--on-residual redact`) or `SafetyNetPolicy::new(SafetyNetMode::Resolve,
+  SafetyNetFallback::Redact)`. Markers remain one-way and never restore.
+- Handle the refusal like any other typed refusal: retry without the flagged
+  content, or route it to a human. Scripts that matched `"error":"Pipeline"` for
+  a `--safety-net-fallback strict` refusal now see `"SafetyNetFallback"`.
+- `match` on `SafetyNetFallback` needs an arm for the new `Refuse` variant if it
+  does not already have a wildcard (the enum is `#[non_exhaustive]`).
+
+Manifests and snapshots are unchanged; older manifests still restore.
+
+### Action required: declare the tools whose proxy arguments restore
+
+Proxy restore is now sink-scoped, like the MCP bridge. Before, the proxy restored
+originals into every tool call's arguments (Anthropic `tool_use.input`, OpenAI
+`tool_calls[].function.arguments` and Responses `function_call`/`mcp_call`
+arguments, Gemini `functionCall.args`), so originals reached any tool or
+external service the model chose. Tool results, documents, reasoning and
+Gemini thought summaries also restored.
+
+Now only the assistant text the client shows its user restores by default.
+Tool arguments restore only for tools you declare; everything else keeps its
+tokens. An agent that must act on original values in a tool call needs that
+tool declared:
+
+```toml
+[proxy]
+restore_tools = ["save_contact"]
+```
+
+Library users call `ProxyConfig::with_restore_tools(["save_contact"])`. Names
+match exactly. Custom `ProviderAdapter` implementations must classify each
+response surface with `PiiSurface::with_sink`; an unclassified surface is
+`RestoreSink::Withheld` and keeps its tokens. Code that builds `PiiSurface` with
+a struct literal must add `sink` or use `PiiSurface::new`. Adapters whose
+streamed tool arguments do not name their tool implement
+`ProviderAdapter::sse_event_tool_calls`.
+
+Two streamed positions keep their tokens even for a declared tool, because they
+cannot be tied to one tool name: OpenAI Responses `*_arguments.done` events
+(read the restored arguments from the deltas, `output_item.done`, or
+`response.completed`) and tool input streamed through the legacy Anthropic
+adapter. The direct Anthropic profile that `gaze proxy serve` uses restores
+streamed input for declared tools. A tool-call stream renamed by a later chunk,
+including a chunk whose call index cannot be read, keeps its tokens. `gaze proxy serve` rejects
+empty or padded `restore_tools` names at startup.
+
 ### Action required: stop depending on `gaze-model-setup`
 
 The `gaze-model-setup` crate is no longer published; its code moved into
@@ -39,6 +180,25 @@ keep the last published `gaze-model-setup` 0.17 release pinned. The bundle
 pins and verification (`gaze_recognizers::verify_davlan_ner_bundle`,
 `gaze_recognizers::verify_gliner_dob_bundle` and
 `gaze_recognizers::safety_net::nym::verify_nym_bundle`) are unchanged.
+
+### Action required: detect NER through `NerRecognizer`
+
+`gaze_recognizers::NerDetector` no longer implements `gaze_types::Detector`.
+Its `detect` panicked on a backend failure, and both `detect` and `try_detect`
+ignored the configured score threshold and returned spans without a score or
+recognizer version. `NerDetector::load`, `load_with_options`, `locale`,
+`backend_kind` and `recognizer_version_id` are no longer public, and the
+detector holds no threshold or locale. Each NER candidate still carries the
+recognizer version id.
+
+Load NER with `NerRecognizer::load_with_options` (or
+`NerRecognizer::load_pinned_davlan` for the pinned Davlan bundle) and register
+it with `Pipeline::builder().recognizer(..)`. It applies `NerOptions::threshold`,
+records the score and recognizer version on each candidate, and returns a
+backend failure as `DetectError::Backend` instead of panicking. Policy
+`[ner].locale` is still accepted and logged; NER detection never depended on
+it. `NerDetector::verify_artifacts`, `merge_bio_spans` and
+`merge_bio_span_results` are unchanged.
 
 ### Action required: expect strict restore to refuse malformed token spellings
 
@@ -62,6 +222,20 @@ value is accepted. Policy assembly also refuses by default through
 Observer-only tools must explicitly inspect `Context::untransformable_reason()`,
 warn without caller values, and clear `record_value_rejections` before conversion
 or assembly. Owner-side `gaze eval` makes this choice explicitly.
+
+### Behavior change: declared spellings satisfy looser record kinds
+
+An occurrence closer to a declared record value now satisfies every looser
+enabled kind in `record_match_kinds`. By default, an unlisted single name such
+as `Qorvex` is protected in its declared spelling as well as in other letter
+cases, and a same-case full name with extra spaces is protected like its
+upper-case copy. Before, these spellings could stay raw. Common single names
+still need corroboration, and that set now includes English given names that
+are also ordinary words (`Summer`, `Dawn`): a declared `Summer` that appears
+alone, without a neighbouring record name or NER person evidence, stays raw in
+every letter case. Restore is unchanged. A list such as
+`{"name_single": ["case_folded"]}` now also protects exact occurrences; to
+protect only one spelling, list only the stricter kind.
 
 ### Action required: update proxy adapters and field-path readers
 

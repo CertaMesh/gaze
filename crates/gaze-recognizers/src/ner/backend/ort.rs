@@ -13,6 +13,7 @@ use crate::ner::types::{LabelMap, NerSpanResult, MODEL_FILE, TOKENIZER_FILE};
 #[cfg(test)]
 use super::preparation::ENCODE_CALLS;
 use super::preparation::{encode_input, planning_encoding, prepare_windows};
+use super::reuse;
 
 /// BERT-family token-classification backend. Owns its tokenizer, ONNX session,
 /// label map, and `id2label` vocab. BIO/IOB2 subword tags are merged via
@@ -23,6 +24,7 @@ pub(crate) struct OrtBackend {
     labels: LabelMap,
     id2label: Vec<String>,
     has_token_type_ids: bool,
+    generation: u64,
 }
 
 impl OrtBackend {
@@ -51,6 +53,7 @@ impl OrtBackend {
             labels,
             id2label,
             has_token_type_ids,
+            generation: reuse::model_generation(),
         })
     }
 }
@@ -105,6 +108,16 @@ impl OrtBackend {
             return Ok(Vec::new());
         }
 
+        let key = reuse::WindowKey::new(self.generation, ids, attention);
+        if let Some(logits) = reuse::get(&key) {
+            return decode_output(
+                labels,
+                id2label,
+                offsets,
+                Some((&logits.0, &logits.1)),
+                input,
+            );
+        }
         let seq_len = ids.len();
         let input_ids: Vec<i64> = ids.iter().map(|&v| v as i64).collect();
         let attn_mask: Vec<i64> = attention.iter().map(|&v| v as i64).collect();
@@ -148,7 +161,9 @@ impl OrtBackend {
         let (shape, flat) = value
             .try_extract_tensor::<f32>()
             .map_err(|_| NerRuntimeError::Output("expected a float32 logits tensor".into()))?;
-        decode_output(labels, id2label, offsets, Some((shape, flat)), input)
+        let decoded = decode_output(labels, id2label, offsets, Some((shape, flat)), input)?;
+        reuse::insert(key, std::sync::Arc::new((shape.to_vec(), flat.to_vec())));
+        Ok(decoded)
     }
 }
 
@@ -230,7 +245,7 @@ fn decode_logits(
 
     // `input` is the text the tokenizer offsets index into; the merge reads
     // joiner bytes between tokens from it. Provenance (`ner/ort`) is attached
-    // later by `NerRecognizer` / `NerDetector::try_detect`, never here.
+    // later by `NerRecognizer`, never here.
     Ok(NerDetector::merge_bio_span_results(
         labels,
         offsets,
@@ -426,22 +441,24 @@ mod tests {
             detector: NerDetector {
                 backend_kind: crate::ner::NerBackendKind::Ort,
                 recognizer_version_id: "ner.synthetic.v1".into(),
-                locale: None,
-                threshold: 0.99,
                 backend: std::sync::Arc::new(SyntheticLogitsBackend { invalid }),
             },
+            threshold: 0.99,
         }
     }
 
     #[test]
     fn invalid_output_reaches_fallible_callers_before_filtering() {
-        use gaze_types::{DetectContext, Detector, DictionaryBundle, Recognizer};
+        use gaze_types::{DetectContext, DictionaryBundle, Recognizer};
         let dictionaries = DictionaryBundle::default();
         let ctx = DetectContext::new(&[], &dictionaries);
         for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
             let recognizer = corrupt_recognizer(invalid);
             assert!(
-                recognizer.detector.try_detect("Anna Beta").is_err(),
+                recognizer
+                    .detector
+                    .detect_span_results("Anna Beta")
+                    .is_err(),
                 "corrupt logits must fail the whole chunked detection"
             );
             assert!(
@@ -465,13 +482,6 @@ mod tests {
                 gaze_types::DetectError::Backend { .. }
             ))
         ));
-    }
-
-    #[test]
-    #[should_panic(expected = "ner detector backend failure is fail-closed")]
-    fn invalid_output_infallible_detector_panics() {
-        use gaze_types::Detector;
-        corrupt_recognizer(f32::NAN).detector.detect("Anna Beta");
     }
 
     #[test]

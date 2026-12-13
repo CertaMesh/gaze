@@ -1,0 +1,38 @@
+[
+  {
+    "cell": "proxy-anthropic-email-as-json-key",
+    "issue": 994,
+    "observed": {
+      "kind": "refusal",
+      "error": "InvalidToken",
+      "status": 502
+    }
+  },
+  {
+    "cell": "proxy-anthropic-phone-as-json-number",
+    "issue": 994,
+    "observed": {
+      "kind": "refusal",
+      "error": "InvalidToken",
+      "status": 502
+    }
+  },
+  {
+    "cell": "proxy-anthropic-tool-result-en",
+    "issue": 994,
+    "observed": {
+      "kind": "refusal",
+      "error": "InvalidToken",
+      "status": 502
+    }
+  },
+  {
+    "cell": "proxy-anthropic-tool-use-input-de",
+    "issue": 994,
+    "observed": {
+      "kind": "refusal",
+      "error": "InvalidToken",
+      "status": 502
+    }
+  }
+]

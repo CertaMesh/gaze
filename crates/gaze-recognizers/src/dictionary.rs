@@ -241,6 +241,7 @@ impl Recognizer for DictionaryRecognizer {
                 text: folded,
                 starts,
                 ends,
+                case_folded: self.unicode_case_insensitive,
             });
             hits
         } else {
@@ -267,19 +268,22 @@ impl Recognizer for DictionaryRecognizer {
                 } else {
                     record_match_kind(matched, term)
                 };
-                entry
-                    .record_allowed_kinds()
-                    .unwrap_or(&self.record_allowed_kinds)
-                    .contains(&kind)
-                    && (!corroborate_single_name
-                        || corroborated_record_name(
+                record_kind_allowed(
+                    kind,
+                    entry
+                        .record_allowed_kinds()
+                        .unwrap_or(&self.record_allowed_kinds),
+                ) && (!corroborate_single_name
+                    || normalized_text.as_ref().is_some_and(|view| {
+                        corroborated_record_name(
                             input,
-                            normalized_text.as_ref(),
+                            view,
                             *start,
                             *end,
                             ctx,
                             &self.dictionary_name,
-                        ))
+                        )
+                    }))
             })
             .filter(|(start, end, _)| emitted_spans.insert((*start, *end)))
             .map(|(start, end, index)| {
@@ -327,6 +331,26 @@ fn record_match_kind(matched: &str, term: &str) -> RecordMatchKind {
     })
 }
 
+/// A spelling closer to the declared value satisfies every looser kind: an
+/// exact occurrence passes `case_folded`, and an exact or case-only variant
+/// passes `whitespace_case_folded`. For names, letter case alone never decides
+/// whether a declared value is protected; identifiers cannot enable case kinds,
+/// and common single names keep their own `corroborated_single` rule.
+pub(crate) fn record_kind_allowed(
+    kind: RecordMatchKind,
+    allowed: &BTreeSet<RecordMatchKind>,
+) -> bool {
+    use RecordMatchKind::*;
+    let satisfies: &[RecordMatchKind] = match kind {
+        Exact => &[Exact, WhitespaceFlexible, CaseFolded, WhitespaceCaseFolded],
+        WhitespaceFlexible => &[WhitespaceFlexible, WhitespaceCaseFolded],
+        CaseFolded => &[CaseFolded, WhitespaceCaseFolded],
+        WhitespaceCaseFolded => &[WhitespaceCaseFolded],
+        CorroboratedSingle => &[CorroboratedSingle],
+    };
+    satisfies.iter().any(|looser| allowed.contains(looser))
+}
+
 pub(crate) fn record_match_kind_with_folded(
     matched: &str,
     term: &str,
@@ -346,8 +370,10 @@ pub(crate) fn record_match_kind_with_folded(
     }
 }
 
-/// A versioned common-word dictionary, compiled once through Aho–Corasick.
-/// Full-span checks prevent a substring such as `may` from gating `Mayer`.
+/// Versioned common-word dictionaries, compiled once through Aho–Corasick: the
+/// curated multilingual list and the generated English name∩word list
+/// (`scripts/fetch/build_record_common_name_words.py`). Full-span checks prevent
+/// a substring such as `may` from gating `Mayer`.
 fn record_name_is_common(name: &str) -> bool {
     record_name_is_common_folded(&name.case_fold().collect::<String>())
 }
@@ -355,11 +381,15 @@ fn record_name_is_common(name: &str) -> bool {
 pub(crate) fn record_name_is_common_folded(folded: &str) -> bool {
     static COMMON: OnceLock<AhoCorasick> = OnceLock::new();
     let dictionary = COMMON.get_or_init(|| {
-        let terms = include_str!("../assets/record-common-names-v1.txt")
-            .lines()
-            .filter(|line| !line.is_empty() && !line.starts_with('#'))
-            .map(|line| line.case_fold().collect::<String>())
-            .collect::<BTreeSet<_>>();
+        let terms = [
+            include_str!("../assets/record-common-names-v1.txt"),
+            include_str!("../assets/record-common-name-words-en-v1.txt"),
+        ]
+        .into_iter()
+        .flat_map(str::lines)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|line| line.case_fold().collect::<String>())
+        .collect::<BTreeSet<_>>();
         AhoCorasickBuilder::new()
             .build(terms)
             .expect("static common-word dictionary")
@@ -413,32 +443,17 @@ struct FoldedInput {
     text: String,
     starts: HashMap<usize, usize>,
     ends: HashMap<usize, usize>,
+    case_folded: bool,
 }
 
 fn corroborated_record_name(
     input: &str,
-    folded: Option<&FoldedInput>,
+    view: &FoldedInput,
     start: usize,
     end: usize,
     ctx: &DetectContext<'_>,
     own_name: &str,
 ) -> bool {
-    let normalized_input = folded.map_or(input, |view| view.text.as_str());
-    let matched = &input[start..end];
-    let Some(first) = matched.chars().next() else {
-        return false;
-    };
-    // A single-token dictionary hit must keep the record's capitalization.
-    let Some(own) = ctx
-        .dictionaries
-        .get(own_name)
-        .and_then(|entry| entry.terms().first())
-    else {
-        return false;
-    };
-    if first != own.chars().next().unwrap_or_default() {
-        return false;
-    }
     if ctx.prior_candidates.is_some_and(|prior| {
         prior.iter().any(|candidate| {
             candidate.class == PiiClass::Name
@@ -458,43 +473,39 @@ fn corroborated_record_name(
         .filter(|(name, _)| *name != own_name && name.starts_with(own_prefix))
         .any(|(_, entry)| {
             entry.terms().iter().any(|term| {
-                if term.split_whitespace().count() > 1 {
-                    let folded_own = own.case_fold().collect::<String>();
-                    let contains_own = term
-                        .split_whitespace()
-                        .any(|piece| piece.case_fold().collect::<String>() == folded_own);
-                    let folded_term = term.case_fold().collect::<String>();
-                    return contains_own
-                        && normalized_input
-                            .match_indices(&folded_term)
-                            .any(|(span_start, _)| {
-                                let span_end = span_start + folded_term.len();
-                                // Preserve folded lexical rules; translate only the extra
-                                // source-gap evidence through length-changing case folds.
-                                let before_gap = folded
-                                    .and_then(|view| view.starts.get(&span_start))
-                                    .is_some_and(|&at| {
-                                        crate::source_regex::is_gap(ctx.source_spans, at)
-                                    });
-                                let after_gap = folded
-                                    .and_then(|view| view.ends.get(&span_end))
-                                    .is_some_and(|&at| {
-                                        crate::source_regex::is_gap(ctx.source_spans, at)
-                                    });
-                                token_boundaries_allow(
-                                    normalized_input,
-                                    span_start,
-                                    span_end,
-                                    before_gap,
-                                    after_gap,
-                                )
-                            })
-                        && name_position(input, start, end);
+                let folded_term;
+                let needle = if view.case_folded {
+                    folded_term = term.case_fold().collect::<String>();
+                    &folded_term
+                } else {
+                    term
+                };
+                let full_name = needle.split_whitespace().count() > 1;
+                if full_name {
+                    let own = &input[start..end];
+                    if !name_position(input, start, end)
+                        || !needle.split_whitespace().any(|piece| {
+                            if view.case_folded {
+                                piece.chars().eq(own.case_fold())
+                            } else {
+                                piece == own
+                            }
+                        })
+                    {
+                        return false;
+                    }
                 }
-                input.match_indices(term).any(|(peer_start, _)| {
-                    let peer_end = peer_start + term.len();
+                view.text.match_indices(needle).any(|(at, hit)| {
+                    let (Some(&peer_start), Some(&peer_end)) =
+                        (view.starts.get(&at), view.ends.get(&(at + hit.len())))
+                    else {
+                        return false;
+                    };
                     if !is_token_boundary_match(input, peer_start, peer_end, ctx.source_spans) {
                         return false;
+                    }
+                    if full_name {
+                        return true;
                     }
                     let between = if peer_end <= start {
                         &input[peer_end..start]
@@ -955,8 +966,25 @@ mod tests {
                 .len(),
             1
         );
+        // The exact spelling satisfies the looser kind, so case alone never leaves it raw.
+        assert_eq!(
+            recognizer
+                .detect("Maren Okafor", &detect_context)
+                .unwrap()
+                .len(),
+            1
+        );
+        let recognizer = recognizer
+            .with_record_allowed_kinds([RecordMatchKind::CaseFolded].into_iter().collect());
+        assert_eq!(
+            recognizer
+                .detect("Maren Okafor", &detect_context)
+                .unwrap()
+                .len(),
+            1
+        );
         assert!(recognizer
-            .detect("Maren Okafor", &detect_context)
+            .detect("Maren  Okafor", &detect_context)
             .unwrap()
             .is_empty());
     }
@@ -1025,10 +1053,10 @@ mod tests {
         let flagged = DetectContext::new(&[LocaleTag::Global], &bundle)
             .with_prior_candidates(std::slice::from_ref(&person));
         assert_eq!(recognizer.detect("Will called", &flagged).unwrap().len(), 1);
-        assert!(recognizer
-            .detect("will called", &flagged)
-            .unwrap()
-            .is_empty());
+        assert_eq!(
+            recognizer.detect("will called", &flagged).unwrap()[0].span,
+            0..4
+        );
     }
 
     #[test]
@@ -1074,8 +1102,21 @@ mod tests {
         let ctx = DetectContext::new(&[LocaleTag::Global], &bundle).with_source_spans(&spans);
         let recognizer =
             DictionaryRecognizer::new("context/name", PiiClass::Name, &own, true, "counter")
-                .with_record_matching()
-                .with_unicode_case_insensitive();
+                .with_record_matching();
+        let literal_ctx = DetectContext::new(&[LocaleTag::Global], &bundle);
+        let literal_hits = recognizer
+            .detect("Dear May, May  Schmidt.", &literal_ctx)
+            .unwrap();
+        assert_eq!(literal_hits[0].span, 5..8);
+        assert!(recognizer
+            .detect("Dear May, may  schmidt.", &literal_ctx)
+            .unwrap()
+            .is_empty());
+        let recognizer = recognizer.with_unicode_case_insensitive();
+        assert!(recognizer
+            .detect("Dear May, May Schmidẗ.", &literal_ctx)
+            .unwrap()
+            .is_empty());
         let hits = recognizer.detect(input, &ctx).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(&input[hits[0].span.clone()], "May");
@@ -1125,6 +1166,10 @@ mod tests {
     fn uncommon_single_record_name_matches_without_corroboration() {
         assert!(record_name_is_common("Will"));
         assert!(record_name_is_common("GRACE"));
+        // From the generated English name∩word list.
+        assert!(record_name_is_common("Summer"));
+        assert!(record_name_is_common("dawn"));
+        assert!(!record_name_is_common("Summers"));
         assert!(!record_name_is_common("Maren"));
         assert!(!record_name_is_common("Okafor"));
         let key = gaze::record_dictionary_name(&PiiClass::Name, 0);
@@ -1494,7 +1539,10 @@ mod normalized_duplicate_tests {
     fn ineligible_duplicate_cannot_hide_an_eligible_match_kind() {
         let entry = DictionaryEntry::new(
             "tag",
-            vec!["ＱORVEX".into(), "qorvex".into()],
+            // The earlier term is only a case-folded match here; exact-only must not
+            // let it shadow the exact duplicate. (An exact occurrence satisfies every
+            // looser kind, so the ineligible duplicate has to be the looser spelling.)
+            vec!["qorvex".into(), "ＱORVEX".into()],
             true,
             DictionarySource::Cli,
         )
@@ -1503,7 +1551,7 @@ mod normalized_duplicate_tests {
         let context = DetectContext::new(&[LocaleTag::Global], &dictionaries);
         let recognizer = DictionaryRecognizer::new("tag", PiiClass::Name, "tag", true, "counter")
             .with_unicode_case_insensitive()
-            .with_record_allowed_kinds([RecordMatchKind::CaseFolded].into_iter().collect());
+            .with_record_allowed_kinds([RecordMatchKind::Exact].into_iter().collect());
         let hits = recognizer.detect("QORVEX", &context).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].span, 0..6);

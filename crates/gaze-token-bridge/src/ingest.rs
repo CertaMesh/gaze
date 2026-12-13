@@ -68,7 +68,7 @@ impl<'a> CorpusIngestor<'a> {
     }
 
     pub fn with_safety_net_resolution(self) -> Self {
-        self.with_safety_net_resolution_fallback(SafetyNetFallback::Redact)
+        self.with_safety_net_resolution_fallback(SafetyNetFallback::Refuse)
     }
 
     pub fn with_safety_net_resolution_fallback(mut self, fallback: SafetyNetFallback) -> Self {
@@ -100,13 +100,19 @@ impl<'a> CorpusIngestor<'a> {
                 &self.dictionaries,
                 self.safety_net_policy,
             )
-            .map_err(|err| BridgeError::Session(format!("failed to clean corpus text: {err}")))?;
+            .map_err(|err| match err {
+                gaze::Error::SafetyNetFallback(reason) => BridgeError::SafetyNetFallback(reason),
+                gaze::Error::Protection(gaze::ProtectionError::Untransformable {
+                    reason, ..
+                }) => BridgeError::Untransformable(reason),
+                gaze::Error::SafetyNet(err) => BridgeError::SafetyNet(err),
+                err => BridgeError::Session(format!("failed to clean corpus text: {err}")),
+            })?;
 
         if self.reject_safety_net_suspects && leak_report.stats.suspect_count > 0 {
-            return Err(BridgeError::Session(format!(
-                "safety net reported {} possible ingest leak(s)",
-                leak_report.stats.suspect_count
-            )));
+            return Err(BridgeError::SafetyNetSuspects {
+                count: leak_report.stats.suspect_count,
+            });
         }
 
         let CleanDocument::Text(clean_text) = clean_doc else {

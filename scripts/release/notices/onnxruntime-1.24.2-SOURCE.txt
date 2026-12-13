@@ -1,0 +1,14 @@
+Every release binary statically links the prebuilt ONNX Runtime 1.24.2 library
+that ort-sys 2.0.0-rc.12 downloads from
+https://cdn.pyke.io/0/pyke:ort-rs/ms@1.24.2/<target>.tar.lzma2 and checks against
+a pinned SHA-256.
+
+ONNX Runtime 1.24.2 source: published at https://github.com/microsoft/onnxruntime
+under tag v1.24.2. Since 2026-11-17 that repository returns 404. The licence and
+third-party notices above come from the onnxruntime 1.24.2 package on PyPI,
+https://pypi.org/project/onnxruntime/1.24.2/.
+
+Eigen (MPL-2.0) source: https://gitlab.com/libeigen/eigen, mirrored at
+https://github.com/eigen-mirror/eigen. The cmake/deps.txt of ONNX Runtime 1.24.4
+and later pins Eigen commit 1d8b82b0740839c0de7f1242a3585e3390ff5f33. The 1.24.2
+file could not be re-read while the upstream repository is unavailable.

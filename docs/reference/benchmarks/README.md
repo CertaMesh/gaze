@@ -836,6 +836,22 @@ and a metadata-only audit row; address fields and other Nym labels remain
 eligible. The measured Nym rows below identify the source revision of each
 guard version.
 
+Nym's plate digit-run guard v1 refuses a `LICENSE_PLATE` span that is a
+standalone run of more than eight ASCII digits. All-digit plates exist; the
+longest standard scheme we know of, Israel's `123-45-678`, has eight digits.
+Decode takes the argmax over all labels, so such a span reaches the guard only
+when the model already ranked the identifier labels lower than plate. The
+guard costs recall only where a real identifier is mislabelled as a plate and
+no primary recognizer covers it. The refusal is typed
+`nym_license_plate_digit_run_v1` telemetry with a metadata-only audit row.
+Plates with letters or separators, runs of eight digits or fewer, runs cut out
+of a longer token, and other Nym labels on the same digits stay eligible. In a
+counterfactual over the v0.17.0 generator-v30 record, which predates the guard,
+this shape covers no gold bytes in any layer. It covers 27 false-positive
+bytes in layer D: two nine-digit `deviceSerial` values on the BSN benign twin
+`ref_number_9`, which caused that twin's 0 → 18 Nym credit-guard failure, and
+one nine-digit vehicle ID in a government log.
+
 The retained v0.17 candidate ablations use byte-quality measurements, including concurrent runs; they establish no latency or RSS comparison. The GLiNER DOB cost figures below retain their separately pinned historical quiet-host evidence and were not re-measured for that candidate.
 
 The retained v0.17 Nym safety-net ablation **fails both v2 and v1 credit guards**: enabling Nym adds 18 false-positive bytes on the benign BSN counterweight (0 → 18). The fresh v0.16.0 → v0.17.0 release comparison has 18 bytes on both sides for that counterweight, and its numeric gain gates pass. The other five retained v0.17 candidate mechanism ablations pass both contracts. The failed component verdict remains in [`mechanism-arms.json`](mechanism-arms.json).
@@ -1312,13 +1328,21 @@ v1, v2, v3 and v4. Contract v4 is the headline; v1 and v2 remain the release gat
 Never repeat inference for a scoring contract. Independent equivalence checks
 require the runner's explicit `--cross-check` flag.
 
-Release evidence must be measured with `--no-cache`. Reusable base captures
-carry `capture_cache`, which links their exact input key to `run-evidence.json`;
+Run every release benchmark with one command,
+[`scripts/release/release_all.py`](../../../scripts/release/release_all.py).
+It plans, runs and gates the candidate against the previous release; the
+[release skill](../../../.claude/skills/release/SKILL.md) lists the benchmarks
+and the gate rule. The commands below are the steps it runs for the own corpus.
+
+The release candidate is captured fresh, with `--no-cache`. Past releases and
+competitors are admitted only by verified reuse whose full key matches; a miss
+recomputes and never falls back to a nearby entry. Reusable captures carry
+`capture_cache`, which links their exact input key to `run-evidence.json`;
 the original scorecard bytes and measurement timestamps remain unchanged.
 That sidecar identifies the current execution as a hit or miss and records stage
 wall/CPU times. The release-history renderer cannot validate this local sidecar
-and refuses reusable base scorecards, as well as legacy `cache_replay: true`
-scorecards. See [capture reuse and timing](../../../scripts/bench/README.md#capture-reuse-and-timing)
+and refuses reusable scorecards for the candidate row, as well as legacy
+`cache_replay: true` scorecards. See [capture reuse and timing](../../../scripts/bench/README.md#capture-reuse-and-timing)
 for the input key and integrity checks.
 
 ```bash
@@ -2006,7 +2030,19 @@ every exact-restore or valid-manifest count drop fails. This option does not
 change scored-label contracts. Generator v30 keeps the same corpus; the
 versioned semantics live in `scripts/bench/benchmark-protocol.json`, which is
 part of the immutable measuring specification. The [refusal contract v2 specification](specifications/8ac741d84038b62a6e7fe6d89fd47195d44eb66d954ceb9bee4ada41070c0742.json) pins these inputs; the [pipeline-producer specification](specifications/c34bc8b6e52ecf1aabf37041d901742a508a506e68ba0e9789ba00f67b3770e2.json) adds the pipeline producer pin; the [field-labelled record-ID specification](specifications/46e98b98074e3ae9735fbd6b46990ed6f34b39ec01346e56f6d15fac64599ce1.json) adds the field-labelled record-ID rules to the validation vocabulary; the [generator v31 specification](specifications/f40ee93555008dd3c722e80f72112da50f21415a5bdbad7ed0d7973860f32068.json) adds generator v31's prose credential cells; the [JSON structure census specification](specifications/009210b045af6d35139d7f8a5961316d852c136335641ddd5dae6ed55ffc9f10.json) differs from it only by adding the JSON structure census to the measuring closure; the [known-record specification](specifications/50cbff0d4b72e27443a0821d24f3e52abfe10f76e1461120e06c84df3460b71f.json) differs from that only in the known-record cell and arm harness digests (cell generator v7); and the [capture-closure specification](specifications/0ab3d4fd1c56b40e6248fd718aa4838327dc551c50351cacb80a1b116855cbf0.json) adds per-layer sub-specifications and the capture closure, which let the gate and the capture cache ignore harness files that cannot reach C, A, D or R.
-On that basis, the [current specification](specifications/135d115a6e04073b766111d3f0b2355164883e1d1ed8b412a16484422e83dd44.json) adds German clinical dates and telephone numbers to the generated layers.
+The [comma-address specification](specifications/bf210cfc9d84d50a740b0536992466edd593237ab61b548d9207ce03892aa609.json) adds comma-separated address and benign table cells.
+Following that, the [prose record-ID specification](specifications/b75c0525a54b518f896f859c850f5ef075fa7455002529e4cc93e0911e2c1a12.json) adds the complete prose ID cells and their counterweights; the [core-profile specification](specifications/6f19bc591b57cc328a818d609eb8e250002cf8627cde2f2d2fcd951f929438bb.json) differs from it only in the `known_record_cells.py` digest (cell generator v8, with the `core` capture profile).
+In the [panel specification](specifications/84c078c16b5fe64ec8cd6f3a2357bdb29bb049302d3dad1737a5a421fd79ee9e.json), the only additions are the report-only `report_metrics.py` and `heldout_panels.py` digests. Neither script changes a capture or layer sub-specification.
+Relative to the panel specification, the [identity-checker specification](specifications/6f2f8158ea957b4a6c7c6eec45abd0f0b9a02747e2e9b1afb8e4b6b944aaf2a6.json) changes only the identity checker's handling of missing clean timings. The capture closure and compared fields are unchanged.
+Relative to that specification, the [K v9 specification](specifications/e0a171dc1281049687dd0c12ce9c9cacc76500b9671dfde98ce67da6a10f2dfd.json) changes only `known_record_cells.py` for K v9. C/A/D/R capture inputs and layer IDs are unchanged.
+Relative to K v9, the [Linux reuse specification](specifications/10370312be79e9cac1520f1dd6df77023f18b0e0de45a878d383d703d6930cc0.json) updates Linux cache resolution and cache diagnostics. All four layer IDs change because they bind the capture code; the populations and scoring contracts do not change.
+Relative to Linux reuse, the [built-in rule certification specification](specifications/f18c03a980243ab1a107d3c772c29c14a03157ce9c224f72028f99b717f91e53.json) adds certification for isolated built-in rule changes measured against the exact main predecessor. Only the certifier digest changes; all four layer IDs bind it.
+
+The chat branch's [v32 cells](specifications/75331b401559d44ee4aeb1530f625b1231df256be989028b21293250d2cbdffd.json), [rule vocabulary](specifications/a1573ead260cc4e07852bc92a4514bc7c3e09d1697f0218a0b7904f8a5eb5d62.json), [v33 boundary cells](specifications/b12892ef5bd7ae7fcec863583fc3943b9e2e0717222c5f0ada3811ae02a92875.json), [corrected controls](specifications/6344230f48555654e039e7a401e3eef72768eae3a1da32a06128e87b2700fb4d.json) and [per-layer identities](specifications/e89688e904336bc3a4e8de8e90c5c199a1a295f13f9cc5d1d50cc9f2f10ed9ce.json) predate their integration with main's [comma-address](specifications/19722b334c63c29d707352bd4955e71101c71a0f7480d6bda62e4231dbdd6417.json) and [prose-ID populations](specifications/f2680df580d999cb7363c3f4f245bf7acbc5a4a4a0e92517a8cb51c69ba75bd2.json).
+
+For generator v35, the [Darwin specification](specifications/db362ba5e402ff9ae9b9025df7333063fad6b1a3ba0240e263404986b7a24ad8.json) measures those populations with the current harness.
+
+For this clinical branch, the [current specification](specifications/f9fc198db8eb5fd06c7ed8610b880db7908b855388d0d78bdf877793ceafd882.json) adds the [clinical branch v32 cells](specifications/135d115a6e04073b766111d3f0b2355164883e1d1ed8b412a16484422e83dd44.json) to v35. Both v35 partitions reconstruct byte-for-byte.
 
 Final protection evidence optionally carries `protection_outcome`, serialized
 from `ProtectionOutcome`. `PossiblySensitive(reason)` protection counts
@@ -2559,9 +2595,9 @@ byte-for-byte; its contract is frozen as
 | --- | ---: | ---: | ---: | ---: |
 | v30 | 19,687 | 8,832 | 12,611 | 41,130 |
 | v31 | 19,917 | 9,032 | 12,801 | 41,750 |
-| v32 | 19,977 | 9,082 | 12,801 | 41,860 |
+| clinical branch v32 | 19,977 | 9,082 | 12,801 | 41,860 |
 
-Generator v32 adds German clinical birth markers and national telephone formats,
+The clinical branch’s v32 adds German clinical birth markers and national telephone formats,
 with dated list items, encounter dates, lab ranges and dosing schedules as
 counterweights. Gold covers the date or telephone value alone. Telephone gold
 uses valid BNetzA media numbers; it does not measure parser-invalid phone recall.
@@ -2569,6 +2605,86 @@ uses valid BNetzA media numbers; it does not measure parser-invalid phone recall
 No release has been measured on generator v31 yet. The v30 history rows above
 stay bound to the v30 specification; the v31 backfill runs outside the PR
 critical path.
+
+### Names in chat (chat branch v32)
+
+The [chat name generator](../../../scripts/bench/chat_name_cells.py) adds 126 A and
+18 D documents per partition. Each message stands alone. A includes single and
+two-part names in EN/DE introductions, after `ask`, `cc` or `frag`, and in
+messages to automated accounts. It pairs established given names and surnames
+from the partition's synthetic people with invented, uncommon names. Given
+names and surnames are separately gold even in lowercase or mixed case;
+intervening spaces are not. Handles refer only to bots, not people: these
+cells measure the name following a mention, not personal handle detection.
+
+D prices ordinary prose under those cues, including requests to service queues
+and commands to bots. Some names are also dictionary words: for example, the
+English cells give the same word a personal reading in an introduction and a
+non-personal reading as a season or colour. The English examples occur in the
+generated name-word asset. D also places name-words immediately after weak cues
+(`ask amber suppliers`) and bot mentions (`@guestlistbot mark completed items`).
+None of the labels depend on a dictionary lookup
+or recognizer output. Dev and test use distinct names, handles and messages.
+
+Each v32 partition has **41,894 documents**: 20,043 A, 9,050 D and 12,801 R.
+Both v31 partitions rebuild byte-for-byte with the [frozen v31 contract](scored-labels-agentic-generator-v31.json).
+No release has been measured here under v32; existing results retain their original specification.
+
+### Chat name boundaries (chat branch v33)
+
+The `chat_boundaries_` cells add 14 A and 6 D messages per partition. A
+separates a person's name from the following ordinary word: a bot may be told
+who *will* attend, for example, without `will` being that person's surname.
+Other A messages introduce a name such as `amber` and later use the same
+spelling for a colour. Only the first occurrence is gold. Colons, English
+possessive `'s` or `’s`, and German genitive `s` or `’` after a name ending in
+`s` are outside the single or paired name. D puts month names, demonyms, and
+ordinary name-words after weak cues; no person is identified by those words.
+In `Please ask German galleries whether they lend paintings.`, `German`
+describes the galleries even though it occurs in the pinned SSA given-name list.
+
+The v33 partition totals are 20,057 A, 9,056 D and 12,801 R (41,914 documents).
+The [chat v32](scored-labels-agentic-chat-prerelease-v32.json) and
+[chat v33](scored-labels-agentic-chat-prerelease-v33.json) contracts are archived
+under their branch names. Rebuild the original chat v32 at `dd5b9ab1`, the
+first v33 at `3167f01b` and the corrected v33 at `afd56bea`. Use `6c1f20eb`
+for the corrected corpus with the per-layer capture closure. None of these
+specifications denotes main's v32; compare only identical specifications.
+
+### Integrated addresses and chat names (generator v34)
+
+Generator v34 extends main's `59891a50` v32 corpus without modifying its
+address or inventory cells. It adds all 140 A and 24 D chat cells described
+above, for **41,948 documents per partition**: 20,075 A, 9,072 D and 12,801 R.
+Reconstructing version 32 selects the original address/inventory corpus and
+its [canonical contract](scored-labels-agentic-generator-v32.json).
+
+### Prose record IDs (generator v33)
+
+The [record-ID cells](../../../scripts/bench/prose_record_id_cells.py) add 800 A
+and 605 D documents per partition. Layer A scores the whole identifier, not
+just the first digit run. It covers personal case, claim, member, medical,
+customer and employee records in English and German, including a numeric case
+and `Fall-Nr.` immediately followed by digits. Employee and account keys also
+appear in running text without a field cue. Dev and test use different wording
+and value pools. Layer D reuses the exact uncued keys as public release or
+reference codes and tool selectors. Ten login values per partition are also
+used unchanged as plain release names, backtick-quoted release tags, and build
+tags. Another ten lowercase and ten title-case logins per partition pair a word
+with an underscore and five digits. The exact same spellings name software
+counters in D; only their use as a person's login is gold. Each personal numeric `case` value also
+appears in a benign switch arm and in prose naming a software test case.
+Dotted tool names, public paths and field
+cues with no value carry no gold. Layer R is unchanged. The v32 corpus
+rebuilds byte-for-byte under its [frozen contract](scored-labels-agentic-generator-v32.json).
+No detector or release has been measured as part of this addition.
+
+### Chat names on the prose record-ID corpus (generator v35)
+
+Generator v35 adds 140 A and 24 D chat messages to main's v33, for **43,353
+documents per partition**: 20,875 A, 9,677 D and 12,801 R. Both parent
+corpora rebuild byte-for-byte: v33 selects [main's prose-ID contract](scored-labels-agentic-generator-v33.json),
+and v34 selects the [chat branch contract](scored-labels-agentic-chat-prerelease-v34.json).
 
 ### Measured adjacency layer history
 

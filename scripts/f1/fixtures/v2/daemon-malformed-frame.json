@@ -1,0 +1,22 @@
+{
+  "id": "daemon-malformed-frame",
+  "surface": "daemon",
+  "carrier": "jsonl-v1",
+  "language": "en",
+  "context": "none",
+  "input": {
+    "raw_frame": "{\"version\":1,\"op\":\"clean\",\"session_id\":\"f1\",\"text\":\"alice@example.invalid\""
+  },
+  "sensitive": [
+    "alice@example.invalid",
+    "example.invalid"
+  ],
+  "expect": {
+    "kind": "refusal",
+    "error": "JsonMalformed",
+    "reason": null,
+    "status": null,
+    "exit": null
+  },
+  "asserts": []
+}

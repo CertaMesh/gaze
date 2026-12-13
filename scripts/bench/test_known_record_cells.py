@@ -16,8 +16,8 @@ import known_record_cells as cells
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # A generator change must bump GENERATOR_VERSION and this hash together.
-PINNED_CORPUS_SHA256 = "9b2534a956edccb5d761db52d5eb6324c33b466576a436131eac27db3b4ab2d0"
-PAIRS = 120
+PINNED_CORPUS_SHA256 = "b6876e99a34c116fe49f81fa460462902d15ca808a49819bc9263bda173b3dc2"
+PAIRS = 138
 
 
 def recorder_kind(text: str, raw: str) -> str:
@@ -92,11 +92,12 @@ class KnownRecordCellTests(unittest.TestCase):
     def test_preexisting_v5_pairs_keep_identical_bytes_kinds_and_buckets(self) -> None:
         import hashlib
         # v7 rebuilt the unlisted-name pairs and added the word-name control;
-        # every other v5 pair keeps its bytes.
+        # v8 added the field-name control; every other v5 pair keeps its bytes.
         legacy = [
             p for p in self.pairs
             if not p.positive.variant.startswith("term_")
-            and p.positive.variant not in {"unlisted_alone", "word_name_alone"}
+            and p.positive.bucket is not cells.ControlKind.CASE_VARIED_WORD_NAME
+            and p.positive.variant not in {"unlisted_alone", "word_name_alone", "unlisted_field"}
         ]
         self.assertEqual(len(legacy), 80)
         self.assertEqual(
@@ -109,7 +110,19 @@ class KnownRecordCellTests(unittest.TestCase):
             expected = positive.probe_kind.value if positive.probe_kind else cells.CONTROL_MEASURED_KIND[positive.control_kind]
             self.assertEqual(positive.measured_kind(), expected)
 
+    def test_v7_pairs_keep_identical_bytes(self) -> None:
+        import hashlib
+        v7 = [p for p in self.pairs[:122] if p.positive.variant != "unlisted_field"]
+        self.assertEqual(len(v7), 120)
+        self.assertEqual(
+            hashlib.sha256(cells.corpus_bytes(v7)).hexdigest(),
+            "9b2534a956edccb5d761db52d5eb6324c33b466576a436131eac27db3b4ab2d0",
+        )
+
     def test_generation_is_deterministic_and_pinned(self) -> None:
+        import hashlib
+        self.assertEqual(hashlib.sha256(cells.corpus_bytes(self.pairs[:122])).hexdigest(),
+                         "61a56f5ea2c7cf920500aa587c84adb2cb1c4029c6ca7bcc90d7f167f4c78dc1")
         again = cells.generate()
         self.assertEqual(cells.corpus_bytes(again), cells.corpus_bytes(self.pairs))
         manifest = cells.manifest(self.pairs)
@@ -210,20 +223,61 @@ class KnownRecordCellTests(unittest.TestCase):
                 else:
                     self.assertEqual(hits, [], positive.uid)
 
-    def test_counterweights_never_match_a_record_value(self) -> None:
+    def test_only_mutual_word_counterweights_can_match_record_values(self) -> None:
         for pair in self.pairs:
             twin = pair.counterweight
-            self.assertEqual(cells.model_matches(twin.text, twin.record), [], twin.uid)
+            mutual = twin.bucket is cells.ControlKind.CASE_VARIED_WORD_NAME and twin.record[0].raw == "Will"
+            expected = [(t.slot, t.start, t.end) for t in twin.targets] if mutual else []
+            self.assertEqual(cells.model_matches(twin.text, twin.record), expected, twin.uid)
+            if mutual:
+                self.assertEqual([target_text(twin, t).lower() for t in twin.targets], ["will", "park"])
+                self.assertEqual(twin.to_document().spans, ())
+
+    def test_word_name_case_matrix_is_independent_on_each_surface(self) -> None:
+        for surface in cells.SURFACES:
+            cases = [p.positive for p in self.pairs if p.positive.surface == surface
+                     and p.positive.bucket is cells.ControlKind.CASE_VARIED_WORD_NAME]
+            self.assertEqual(len({c.record for c in cases}), 1)
+            self.assertEqual({tuple(g.value != f.raw for g, f in zip(c.gold, c.record, strict=True)) for c in cases},
+                             {(False, False), (True, False), (False, True), (True, True)})
 
     def test_name_controls_follow_the_common_name_dictionaries(self) -> None:
-        for name in cells.UNLISTED_NAMES:
+        for name in (*cells.UNLISTED_NAMES, *cells.FIELD_NAMES, *cells.FIELD_NAME_TWINS.values()):
             self.assertNotIn(name.casefold(), cells.COMMON_NAMES)
         for name in (*cells.WORD_NAMES, *cells.LISTED_COMMON_NAMES):
             self.assertIn(name.casefold(), cells.COMMON_NAMES)
         rare = pair_of(self.pairs, "unlisted_alone").positive
         self.assertEqual(len(cells.model_matches(rare.text, rare.record)), 1)
+        field = pair_of(self.pairs, "unlisted_field").positive
+        self.assertIn(f'contact="{field.record[0].raw}"', field.text.replace('": "', '="'))
+        self.assertEqual(len(cells.model_matches(field.text, field.record)), 1)
         word = pair_of(self.pairs, "word_name_alone").positive
         self.assertEqual(cells.model_matches(word.text, word.record), [])
+
+    def test_word_veto_rejects_one_benign_byte_even_when_total_leaks_fall(self) -> None:
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as tmp:
+            base, candidate = (Path(tmp) / side for side in ("base", "candidate"))
+            for side in (base, candidate):
+                for profile in cells.CAPTURE_PROFILES:
+                    directory = side if profile == "default" else side / profile
+                    directory.mkdir()
+                    for version in (1, 2):
+                        per_cell = {p.counterweight.cell: {"documents": 1, "utf8_bytes": {"pii": 0, "false_positive": 0}}
+                                    for p in self.pairs}
+                        if (side, profile, version) == (candidate, "core", 2):
+                            lure = pair_of(self.pairs, "case_both", 1).counterweight
+                            per_cell[lure.cell]["utf8_bytes"]["false_positive"] = 1
+                        card = {"arm": {"layer": "K", "profile": profile, "generator": cells.manifest(self.pairs)},
+                                "scoring": {"scored_label_contract": {"version": version}},
+                                "runs": [{"metrics": {"utf8_bytes": {"leaked": 20 if side == base else 0}}, "per_cell": per_cell}]}
+                        (directory / f"scorecard-v{version}.json").write_text(json.dumps(card))
+            self.assertEqual([(r['profile'], r['contract'], r['bucket']) for r in cells.word_veto(base, candidate) if r['veto']],
+                             [("core", 2, "control_case_varied_word_name")])
+            del card["runs"][0]["per_cell"][lure.cell]
+            (candidate / "core" / "scorecard-v2.json").write_text(json.dumps(card))
+            with self.assertRaises(KeyError):
+                cells.word_veto(base, candidate)
 
     def test_corroborated_lure_fails_generation(self) -> None:
         twin = pair_of(self.pairs, "listed_adjacent_peer").counterweight
@@ -233,10 +287,10 @@ class KnownRecordCellTests(unittest.TestCase):
         with self.assertRaisesRegex(cells.CellError, "match is True, expected False"):
             cells._check_cell(corroborated)
 
-    def test_listed_name_needs_corroboration_and_its_capital(self) -> None:
+    def test_listed_name_needs_corroboration_regardless_of_case(self) -> None:
         record = (cells.RecordField("Name", "Mark"), cells.RecordField("Name", "Okafor"))
         self.assertEqual(cells.model_matches("Mark the date.", record), [])
-        self.assertEqual(cells.model_matches("mark Okafor", record), [(1, 5, 11)])
+        self.assertEqual(cells.model_matches("mark Okafor", record), [(0, 0, 4), (1, 5, 11)])
         self.assertEqual(cells.model_matches("Mark Okafor", record), [(0, 0, 4), (1, 5, 11)])
         full = (cells.RecordField("Name", "Mark"), cells.RecordField("Name", "Mark Okafor"))
         self.assertEqual(cells.model_matches("Mark Okafor left. Hi Mark, ok", full), [(0, 21, 25), (1, 0, 11)])

@@ -30,8 +30,12 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # generator_version and these hashes together: a silent corpus change would
 # make base and candidate scorecards measure different documents.
 PINNED_CORPUS_SHA256 = {
-    "dev": "1d2a79e22d2b92bff2d3b293b16d20ec681440057327fa950d0c78cea1e4c854",
-    "test": "5f242f9d076ffe36c800d596c6b9cf9650819fd333cd4411a00fb7fc3f63685e",
+    "dev": "4d3bf8950fcc391963e6b21ac0592ada8ef2bd6f4430af41f04590163c4df78c",
+    "test": "bb9963abc63555ea3e5f034c7f9d6e0f0e1791174b68650149ecd1403bf79ac3",
+}
+V35_CORPUS_SHA256 = {
+    "dev": "dac621a1653051a6d5bc1f4119be8c067af9e497864fbe2263801b80e900bb4e",
+    "test": "e445df218b207b06da9b677c0bf2da0a30327f0b6b3127576881fb43c9a62ea6",
 }
 V31_CORPUS_SHA256 = {
     "dev": "1a4d44deff1a09c5020ee80db548698de292bc7ca25524206fe66a846feaf27b",
@@ -153,6 +157,8 @@ class GeneratorTests(unittest.TestCase):
 
     def test_previous_partition_documents_are_byte_identical(self) -> None:
         for partition, records in self.corpora.items():
+            v35 = agentic.records_as_of(35, records)
+            self.assertEqual(hashlib.sha256(agentic.corpus_bytes(v35)).hexdigest(), V35_CORPUS_SHA256[partition])
             v31 = agentic.records_as_of(31, records)
             self.assertEqual(hashlib.sha256(agentic.corpus_bytes(v31)).hexdigest(), V31_CORPUS_SHA256[partition])
             v9 = agentic.records_as_of(9, records)
@@ -323,6 +329,10 @@ class GeneratorTests(unittest.TestCase):
             for gold in record.gold:
                 encoded[gold.start : gold.end] = b" " * (gold.end - gold.start)
             rest = encoded.decode("utf-8", errors="replace")
+            if (record.surface.startswith(("chat_names_en_after_handle_", "chat_names_de_after_handle_"))
+                    or record.surface in {"chat_boundaries_en_handle_verb", "chat_boundaries_de_handle_verb"}):
+                # These two automated addressees are source text, not personal handles.
+                rest = re.sub(r"(?<!\S)@(?:rosterbot|planungsbot)(?=[: ])", "", rest, count=1)
             self.assertNotIn("@", rest, record.uid)
             for name in agentic.GIVEN_NAMES["test"] + agentic.SURNAMES["test"]:
                 self.assertNotRegex(rest, rf"\b{name}\b", record.uid)
@@ -475,7 +485,11 @@ class RepeatSliceTests(unittest.TestCase):
     def test_layer_a_and_d_records_carry_no_decoy_key(self) -> None:
         # Address cells record their benign designators as decoys.
         for record in agentic.generate("test"):
-            if record.layer != agentic.LAYER_REPEATS and not record.surface.startswith(("address_", "tel_", "cue_", "block_", "url_", "gov_", "zipage_", "coverage_", "recordids_", "fullnames_", "structured_")):
+            if record.surface == "inventory_count_csv":
+                (count,) = record.decoys
+                self.assertEqual(record.gold, ())
+                self.assertEqual(count.value, record.text.splitlines()[1].split(",")[1].strip())
+            elif record.layer != agentic.LAYER_REPEATS and not record.surface.startswith(("address_", "tel_", "cue_", "block_", "url_", "gov_", "zipage_", "coverage_", "recordids_", "fullnames_", "structured_")):
                 self.assertNotIn("decoys", record.to_json())
 
 

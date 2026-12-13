@@ -1,0 +1,1 @@
+- Add an opt-in static Mach-O dependency inventory for fresh macOS benchmark runs. Cache reuse still requires the existing runtime checks.

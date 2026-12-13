@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -25,8 +25,8 @@ use tokio::sync::RwLock;
 use url::{Host, Url};
 
 use crate::adapter::{
-    CoveragePolicy, ProtocolContract, ProviderAdapter, SessionPolicy, SseEvent, SseStreamKey,
-    SurfaceSyntax,
+    CoveragePolicy, ProtocolContract, ProviderAdapter, RestoreSink, SessionPolicy, SseEvent,
+    SseStreamKey, SurfaceSyntax,
 };
 use crate::adapters::anthropic::{AnthropicAdapter, DEFAULT_ANTHROPIC_VERSION};
 use crate::codec::{
@@ -1331,6 +1331,15 @@ struct PipelineRequestPseudonymizer<'pipeline, 'context, 'transaction, 'session>
     dictionaries: &'context DictionaryBundle,
     /// Why protection refused, kept aside because the codec carries only a closed code.
     refusal: Option<BoundaryRefusal>,
+    token_gap_pass: TokenGapPass,
+    numeric_probe_remaining: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TokenGapPass {
+    Initial,
+    ChangedField,
+    Reprotect,
 }
 
 impl<'pipeline, 'context, 'transaction, 'session>
@@ -1348,6 +1357,8 @@ impl<'pipeline, 'context, 'transaction, 'session>
             locale_chain,
             dictionaries,
             refusal: None,
+            token_gap_pass: TokenGapPass::Initial,
+            numeric_probe_remaining: DEFAULT_MAX_REQUEST_BYTES,
         }
     }
 
@@ -1421,7 +1432,15 @@ impl RequestPseudonymizer for PipelineRequestPseudonymizer<'_, '_, '_, '_> {
         input: &str,
         field: &gaze_types::FieldProvenance,
     ) -> Result<String, CodecErrorCode> {
-        self.protect_leaf(input, PrefixCacheWriteMode::Allow, Some(field))
+        let protected = self.protect_leaf(input, PrefixCacheWriteMode::Allow, Some(field))?;
+        if protected != input {
+            if self.token_gap_pass == TokenGapPass::Reprotect {
+                // Match the proof's token-gap context while the field is still writable.
+                return self.protect_leaf(&protected, PrefixCacheWriteMode::Suppress, None);
+            }
+            self.token_gap_pass = TokenGapPass::ChangedField;
+        }
+        Ok(protected)
     }
 
     fn protect_with_prefix_cache_write_mode(
@@ -1459,6 +1478,32 @@ impl PipelineRequestPseudonymizer<'_, '_, '_, '_> {
             input,
             &field.map(|field| field.path.clone()).unwrap_or_default(),
         );
+        for (range, number) in &embedded {
+            if number.json_type == gaze_types::JsonScalarType::Number {
+                let result = admit_numeric_member(
+                    self.pipeline,
+                    self.transaction,
+                    self.locale_chain,
+                    self.dictionaries,
+                    &number.path,
+                    &input[range.clone()],
+                    &mut self.numeric_probe_remaining,
+                );
+                self.refused(result)?;
+            }
+        }
+        if let Some(number) = field.filter(|f| f.json_type == gaze_types::JsonScalarType::Number) {
+            let result = admit_numeric_member(
+                self.pipeline,
+                self.transaction,
+                self.locale_chain,
+                self.dictionaries,
+                &number.path,
+                input,
+                &mut self.numeric_probe_remaining,
+            );
+            self.refused(result)?;
+        }
         let field = if embedded.is_empty() { field } else { None };
         let output =
             self.protect_preserving_tokens(input, prefix_cache_write_mode, field, &embedded)?;
@@ -1990,15 +2035,19 @@ fn prepare_and_commit_direct_request_with_hook(
     max_request_bytes: usize,
     mut before_commit: impl FnMut(u8, &Session, &SessionTransaction<'_>) -> Result<(), DirectProxyError>,
 ) -> Result<CommittedDirectRequest, DirectProxyError> {
+    let mut numeric_probe_remaining = max_request_bytes;
     for attempt in 0..=1 {
-        let mut transaction = session.begin_transaction();
-        let proved_body = {
+        let mut pass = TokenGapPass::Initial;
+        let (proved_body, transaction) = loop {
+            let mut transaction = session.begin_transaction();
             let mut pseudonymizer = PipelineRequestPseudonymizer::new(
                 pipeline,
                 locale_chain,
                 dictionaries,
                 &mut transaction,
             );
+            pseudonymizer.token_gap_pass = pass;
+            pseudonymizer.numeric_probe_remaining = numeric_probe_remaining;
             let protected = {
                 let mut context =
                     RequestTransformContext::new(&mut pseudonymizer, WireFormat::Json, limits);
@@ -2007,14 +2056,26 @@ fn prepare_and_commit_direct_request_with_hook(
                 }
                 codec.protect_request(original_body, &mut context)
             };
-            protected.map_err(|error| match pseudonymizer.refusal.take() {
+            numeric_probe_remaining = pseudonymizer.numeric_probe_remaining;
+            if pseudonymizer.token_gap_pass == TokenGapPass::ChangedField
+                && protected.as_ref().is_err_and(|error| {
+                    error.phase() == CodecPhase::RequestProof
+                        && error.code() == CodecErrorCode::ControlWouldMutate
+                })
+            {
+                // Discard all speculative mappings. One fresh attempt must pass the same proof.
+                pass = TokenGapPass::Reprotect;
+                continue;
+            }
+            let body = protected.map_err(|error| match pseudonymizer.refusal.take() {
                 Some(refusal) if error.code() == CodecErrorCode::ProtectionFailedClosed => {
                     ProxyErrorCode::ProtectionRefused
                         .error(ProxyErrorPhase::RequestTransform)
                         .with_refusal(refusal)
                 }
                 _ => map_codec_error(error),
-            })?
+            })?;
+            break (body, transaction);
         };
         let request = DirectRequest::from_proved(
             endpoint.clone(),
@@ -2431,6 +2492,7 @@ async fn proxy_inner(
     let locale_chain = state.config.locale_chain();
     let dictionaries = state.config.dictionaries();
     let redacted = redact_surfaces(
+        state.config.residual_expansion_limit(),
         &state.pipeline,
         &session,
         adapter.request_pii_surfaces(&mut json),
@@ -2465,13 +2527,13 @@ async fn proxy_inner(
                 RequestResidualScan {
                     pipeline: &state.pipeline,
                     transaction: &redacted.transaction,
-                    expansion_limit_bytes: state.config.residual_expansion_limit(),
+                    expansion_limit_bytes: redacted.numeric_probe_remaining,
                     surfaced: &redacted.field_paths,
                     locale_chain,
                     dictionaries,
                 },
                 &json,
-                adapter.name() == "openai",
+                LegacyRoute::from_endpoint(adapter.name(), path),
             )?;
         }
         // A codec-proved adapter must have been routed to the codec branch above. Reaching this
@@ -2515,16 +2577,24 @@ async fn proxy_inner(
 
     let is_sse = content_type.contains("text/event-stream");
     let body = if is_sse {
-        transform_sse(&adapter, &session, &bytes, json_output, &mut |body| {
-            validate_legacy_response_models(
-                &state.pipeline,
-                &session,
-                body,
-                adapter.name(),
-                locale_chain,
-                dictionaries,
-            )
-        })?
+        let restore_tools = state.config.restore_tools.clone();
+        transform_sse(
+            &adapter,
+            &session,
+            &bytes,
+            json_output,
+            &restore_tools,
+            &mut |body| {
+                validate_legacy_response_models(
+                    &state.pipeline,
+                    &session,
+                    body,
+                    adapter.name(),
+                    locale_chain,
+                    dictionaries,
+                )
+            },
+        )?
     } else {
         let mut response_json: Value =
             serde_json::from_slice(&bytes).map_err(|source| ProxyError::InvalidJson { source })?;
@@ -2540,6 +2610,7 @@ async fn proxy_inner(
             &session,
             adapter.response_pii_surfaces(&mut response_json),
             json_output,
+            &state.config.restore_tools,
         );
         serde_json::to_vec(&response_json).map_err(|source| ProxyError::InvalidJson { source })?
     };
@@ -2708,6 +2779,7 @@ async fn direct_proxy_inner(
             Arc::clone(&state.pipeline),
             state.config.locale_chain.clone(),
             state.config.dictionaries().clone(),
+            Arc::clone(&state.config.restore_tools),
             opened,
             runtime.codec_limits,
             runtime.client_config.max_response_bytes,
@@ -2721,6 +2793,7 @@ async fn direct_proxy_inner(
         &state.pipeline,
         state.config.locale_chain(),
         state.config.dictionaries(),
+        &state.config.restore_tools,
         codec,
         executed,
         runtime.codec_limits,
@@ -2735,6 +2808,7 @@ fn stage_and_replay_direct_sse(
     pipeline: Arc<Pipeline>,
     locale_chain: gaze::LocaleChain,
     dictionaries: DictionaryBundle,
+    restore_tools: Arc<BTreeSet<String>>,
     opened: CommittedDirectSse,
     limits: CodecLimits,
     max_response_bytes: usize,
@@ -2774,6 +2848,7 @@ fn stage_and_replay_direct_sse(
             )?;
             let mut context =
                 ResponseTransformContext::new(&snapshot, &mut residual, WireFormat::Sse, limits);
+            context.set_restore_tools(&restore_tools);
             if inspection
                 .as_ref()
                 .is_some_and(ProxyInspectionLogicalV1::owner_restored_response_projection_selected)
@@ -2974,10 +3049,12 @@ fn canonical_session_identifier(headers: &HeaderMap) -> Result<&str, DirectProxy
     Ok(value)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn restore_direct_response(
     pipeline: &Pipeline,
     locale_chain: &[LocaleTag],
     dictionaries: &DictionaryBundle,
+    restore_tools: &BTreeSet<String>,
     codec: &dyn BodyCodec,
     mut executed: CommittedDirectResponse,
     limits: CodecLimits,
@@ -2988,6 +3065,7 @@ fn restore_direct_response(
         PipelineResponseResidualValidator::new(pipeline, locale_chain, dictionaries)?;
     let mut context =
         ResponseTransformContext::new(&executed.snapshot, &mut residual, head.format(), limits);
+    context.set_restore_tools(restore_tools);
     if inspection
         .as_deref()
         .is_some_and(ProxyInspectionLogicalV1::owner_restored_response_projection_selected)
@@ -3216,62 +3294,66 @@ async fn session_for(state: &AppState, headers: &HeaderMap) -> Result<Arc<Sessio
     }
 }
 
-/// Numeric request positions that are caller-authored generation controls rather than data
-/// supplied by the data owner.
-///
-/// [`residual_scan_request`] treats every JSON number in a legacy request as a potential PII
-/// carrier EXCEPT numbers whose immediate key appears here. Each entry is a sampling or
-/// generation knob: the CALLER picks the value to shape decoding, a data owner's identifier
-/// can never arrive in it, and probing it would reject ordinary traffic — `max_tokens: 20000`
-/// is a five-digit numeral indistinguishable from a postal code to a digit recognizer.
-///
-/// Schema BOUNDS (`minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`)
-/// are deliberately absent: they remain carriers and fail closed. That matches the Anthropic
-/// codec's ruling on numeric schema literals, and a proxy that answered differently from the
-/// codec for the same input shape would be an axis-4 determinism and traceability regression.
-///
-/// The list is exact and exhaustive — no wildcards, no prefix or suffix matching — so every
-/// position exempt from probing is visible to a reviewer. Entries cover both the snake_case
-/// (OpenAI, Anthropic) and lowerCamelCase (Gemini) spellings of the same control.
-const NON_CARRIER_NUMERIC_KEYS: &[&str] = &[
-    "budget_tokens",
-    "candidateCount",
-    "frequencyPenalty",
-    "frequency_penalty",
-    "logprobs",
-    "maxOutputTokens",
-    "max_completion_tokens",
-    "max_tokens",
-    "n",
-    "presencePenalty",
-    "presence_penalty",
-    "seed",
-    "temperature",
-    "topK",
-    "topP",
-    "top_k",
-    "top_logprobs",
-    "top_p",
-];
+#[derive(Clone, Copy)]
+enum LegacyRoute {
+    Chat,
+    Completions,
+    Responses,
+    GeminiGenerate,
+    Other,
+}
 
-/// Path segments whose subtrees keep numeric-carrier status even when a leaf key name collides
-/// with [`NON_CARRIER_NUMERIC_KEYS`].
-///
-/// A tool's JSON Schema may legitimately declare a property named `seed`, `n`, or
-/// `temperature`; a numeric literal in that position is tool-declared DATA, not a sampling
-/// control, and must stay probed. Without this guard the non-carrier list would punch holes in
-/// exactly the schema positions the Anthropic `const` finding proved exploitable.
-const CARRIER_SUBTREE_KEYS: &[&str] = &[
-    "functionDeclarations",
-    "functions",
-    "input_schema",
-    "json_schema",
-    "parameters",
-    "properties",
-    "response_format",
-    "schema",
-    "tools",
-];
+impl LegacyRoute {
+    fn from_endpoint(provider: &str, path: &str) -> Self {
+        match (provider, path) {
+            ("openai", "/v1/chat/completions") => Self::Chat,
+            ("openai", "/v1/completions") => Self::Completions,
+            ("openai", "/v1/responses") => Self::Responses,
+            ("gemini", path)
+                if path.starts_with("/v1beta/models/")
+                    && (path.ends_with(":generateContent")
+                        || path.ends_with(":streamGenerateContent")) =>
+            {
+                Self::GeminiGenerate
+            }
+            _ => Self::Other,
+        }
+    }
+
+    fn numeric_control(self, path: &gaze_types::FieldPath) -> bool {
+        use LegacyRoute::*;
+        matches!(
+            (self, path.segments().as_slice()),
+            (Chat | Completions | Responses, ["temperature" | "top_p"])
+                | (
+                    Chat | Completions,
+                    ["frequency_penalty" | "presence_penalty" | "seed" | "n" | "max_tokens"]
+                )
+                | (Chat, ["max_completion_tokens" | "top_logprobs"])
+                | (Completions, ["logprobs"])
+                | (
+                    GeminiGenerate,
+                    [
+                        "generationConfig" | "generation_config",
+                        "candidateCount"
+                            | "candidate_count"
+                            | "maxOutputTokens"
+                            | "max_output_tokens"
+                            | "topP"
+                            | "top_p"
+                            | "topK"
+                            | "top_k"
+                            | "frequencyPenalty"
+                            | "frequency_penalty"
+                            | "presencePenalty"
+                            | "presence_penalty"
+                            | "temperature"
+                            | "seed"
+                    ]
+                )
+        )
+    }
+}
 
 /// Redacts every surface an adapter claims and returns the field paths it covered.
 ///
@@ -3287,6 +3369,7 @@ const CARRIER_SUBTREE_KEYS: &[&str] = &[
 /// (`postal.de`, `postal.us`, the national phone recognizers) run on proxied traffic at all.
 /// [`residual_scan_request`] MUST be given the same slice.
 fn redact_surfaces<'session>(
+    numeric_probe_limit: usize,
     pipeline: &Pipeline,
     session: &'session Session,
     surfaces: crate::adapter::RequestSurfaces<'_>,
@@ -3298,6 +3381,7 @@ fn redact_surfaces<'session>(
     let mut texts = Vec::with_capacity(surfaces.len());
     let mut pseudonymizer =
         PipelineRequestPseudonymizer::new(pipeline, locale_chain, dictionaries, &mut transaction);
+    pseudonymizer.numeric_probe_remaining = numeric_probe_limit;
     // Discovery expands owned tokens but runs no learned detectors or nets.
     for surface in &surfaces {
         pseudonymizer
@@ -3338,12 +3422,14 @@ fn redact_surfaces<'session>(
         field_paths.insert(surface.field_path);
     }
     Ok(RedactedSurfaces {
+        numeric_probe_remaining: pseudonymizer.numeric_probe_remaining,
         field_paths,
         transaction,
     })
 }
 
 struct RedactedSurfaces<'session> {
+    numeric_probe_remaining: usize,
     /// Every redacted surface's field path, which the residual re-scan skips.
     field_paths: HashSet<crate::adapter::CoveragePath>,
     /// Published only after the whole request's residual proof succeeds.
@@ -3368,36 +3454,33 @@ struct RedactedSurfaces<'session> {
 fn residual_scan_request(
     scan: RequestResidualScan<'_, '_>,
     body: &Value,
-    model_is_routing_control: bool,
+    route: LegacyRoute,
 ) -> Result<(), ProxyError> {
     let limit_bytes = scan.expansion_limit_bytes;
     let mut remaining_bytes = limit_bytes;
     // Charge every expanded leaf before any expansion, normalization or matching.
-    scan.visit_request(body, model_is_routing_control, &mut |_, text, control| {
-        if !control {
+    scan.visit_request(body, route, &mut |_, text, kind| {
+        if !matches!(kind, ResidualKind::Model) {
             remaining_bytes = remaining_bytes
                 .checked_sub(scan.expanded_len(text)?)
                 .ok_or(ProxyError::ResidualExpansionLimitExceeded { limit_bytes })?;
         }
         Ok(())
     })?;
-    scan.visit_request(
-        body,
-        model_is_routing_control,
-        &mut |path, text, control| {
-            if control {
-                residual_scan_model_control(
-                    scan.pipeline,
-                    scan.transaction,
-                    text,
-                    scan.locale_chain,
-                    scan.dictionaries,
-                )
-            } else {
-                scan.probe(path, text)
-            }
-        },
-    )
+    scan.visit_request(body, route, &mut |path, text, kind| match kind {
+        ResidualKind::Model => residual_scan_model_control(
+            scan.pipeline,
+            scan.transaction,
+            text,
+            scan.locale_chain,
+            scan.dictionaries,
+        ),
+        ResidualKind::Text => scan.probe(path, text),
+        ResidualKind::Number(field) => {
+            scan.admit_labelled_number(field, text, &mut remaining_bytes)?;
+            scan.probe(path, text)
+        }
+    })
 }
 
 fn residual_scan_model_control(
@@ -3445,6 +3528,60 @@ fn rule_hit_is_covered(text: &str, covered: &[bool], span: std::ops::Range<usize
         bytes.iter().all(|byte| *byte)
             || (character.is_whitespace() && bytes.iter().all(|byte| !*byte))
     })
+}
+
+/// Probe the member as text as well as binding its parsed path. Text rules can require the
+/// member name beside the digits; the number itself cannot contain a reversible text token.
+fn admit_numeric_member(
+    pipeline: &Pipeline,
+    transaction: &SessionTransaction<'_>,
+    locales: &[LocaleTag],
+    dictionaries: &DictionaryBundle,
+    path: &gaze_types::FieldPath,
+    spelling: &str,
+    remaining: &mut usize,
+) -> Result<(), BoundaryRefusal> {
+    let segments = path.segments();
+    let name = segments
+        .iter()
+        .rev()
+        .find(|key| key.len() > 20 || !key.bytes().all(|b| b.is_ascii_digit()));
+    // Up to six JSON-escaped bytes per source byte, two quotes and a colon. Charge both
+    // inputs before serializing a name or invoking either probe, even on repeated labels.
+    let cost = name.map_or(spelling.len(), |key| {
+        key.len()
+            .saturating_mul(6)
+            .saturating_add(3)
+            .saturating_add(spelling.len().saturating_mul(2))
+    });
+    *remaining = remaining
+        .checked_sub(cost)
+        .ok_or(gaze::ProtectionError::UnsupportedCoverage)?;
+    let member = name.map(|key| format!("{}:{spelling}", Value::from(*key)));
+    for text in std::iter::once(spelling).chain(member.as_deref()) {
+        if !pipeline
+            .control_would_mutate(transaction, text, locales, dictionaries)
+            .map_err(|error| match error {
+                gaze::Error::Protection(error) => BoundaryRefusal::from(error),
+                _ => BoundaryRefusal::from(gaze::ProtectionError::Primary),
+            })?
+        {
+            continue;
+        }
+        return Err(gaze::ProtectionError::Untransformable {
+            reason: gaze_types::UntransformableReason::JsonNumberNoTextOnlyPath,
+            field_path: path.clone(),
+            others: Vec::new(),
+        }
+        .into());
+    }
+    Ok(())
+}
+
+enum ResidualKind<'a> {
+    Model,
+    Text,
+    Number(&'a gaze_types::FieldPath),
 }
 
 /// Walk state for the outbound request residual re-scan.
@@ -3530,7 +3667,18 @@ impl RequestResidualScan<'_, '_> {
         &self,
         field: &gaze_types::FieldPath,
         spelling: &str,
+        remaining: &mut usize,
     ) -> Result<(), ProxyError> {
+        admit_numeric_member(
+            self.pipeline,
+            self.transaction,
+            self.locale_chain,
+            self.dictionaries,
+            field,
+            spelling,
+            remaining,
+        )
+        .map_err(|refusal| ProxyError::Refused { refusal })?;
         let provenance = gaze_types::FieldProvenance::new(
             field.clone(),
             gaze_types::JsonScalarType::Number,
@@ -3545,12 +3693,16 @@ impl RequestResidualScan<'_, '_> {
             gaze::ProtectionContext::strict(self.locale_chain, self.dictionaries)
                 .with_field(&provenance),
         ) {
-            Err(refusal)
-                if matches!(refusal.error, gaze::ProtectionError::Untransformable { .. }) =>
-            {
-                Err(ProxyError::Refused { refusal })
-            }
-            _ => Ok(()),
+            Err(refusal) => Err(ProxyError::Refused { refusal }),
+            Ok(protected) if protected != spelling => Err(ProxyError::Refused {
+                refusal: gaze::ProtectionError::Untransformable {
+                    reason: gaze_types::UntransformableReason::JsonNumberNoTextOnlyPath,
+                    field_path: field.clone(),
+                    others: Vec::new(),
+                }
+                .into(),
+            }),
+            Ok(_) => Ok(()),
         }
     }
 
@@ -3586,31 +3738,42 @@ impl RequestResidualScan<'_, '_> {
     fn visit_request(
         &self,
         body: &Value,
-        model_is_routing_control: bool,
-        visit: &mut dyn FnMut(&crate::adapter::CoveragePath, &str, bool) -> Result<(), ProxyError>,
+        route: LegacyRoute,
+        visit: &mut impl FnMut(
+            &crate::adapter::CoveragePath,
+            &str,
+            ResidualKind<'_>,
+        ) -> Result<(), ProxyError>,
     ) -> Result<(), ProxyError> {
+        let mut visit =
+            |path: &crate::adapter::CoveragePath, text: &str, kind: ResidualKind<'_>| {
+                if matches!(kind, ResidualKind::Number(field) if route.numeric_control(field)) {
+                    return Ok(());
+                }
+                visit(path, text, kind)
+            };
         let Value::Object(root) = body else {
             return self.walk(
                 &crate::adapter::CoveragePath::default(),
                 &gaze_types::FieldPath::default(),
-                "",
                 body,
-                false,
                 true,
-                visit,
+                &mut visit,
             );
         };
         for (key, value) in root {
-            match (model_is_routing_control, key.as_str(), value) {
-                (true, "model", Value::String(text)) => visit(&key.as_str().into(), text, true)?,
+            match (route, key.as_str(), value) {
+                (
+                    LegacyRoute::Chat | LegacyRoute::Completions | LegacyRoute::Responses,
+                    "model",
+                    Value::String(text),
+                ) => visit(&key.as_str().into(), text, ResidualKind::Model)?,
                 _ => self.walk(
                     &key.as_str().into(),
                     &gaze_types::FieldPath::default().child(key.clone()),
-                    key,
                     value,
-                    CARRIER_SUBTREE_KEYS.contains(&key.as_str()),
                     !key.is_empty() && !key.contains('.') && !key.contains('['),
-                    visit,
+                    &mut visit,
                 )?,
             }
         }
@@ -3623,38 +3786,33 @@ impl RequestResidualScan<'_, '_> {
     /// field paths. An empty JSON key or one containing `.` or `[` can make distinct nodes
     /// render the same path string. Such subtrees stop trusting path equality and are probed
     /// unconditionally. Extra probing is safe: a surfaced position is already clean.
-    #[allow(clippy::too_many_arguments)]
     fn walk(
         &self,
         path: &crate::adapter::CoveragePath,
         field: &gaze_types::FieldPath,
-        leaf_key: &str,
         value: &Value,
-        in_carrier_subtree: bool,
         unambiguous: bool,
-        visit: &mut dyn FnMut(&crate::adapter::CoveragePath, &str, bool) -> Result<(), ProxyError>,
+        visit: &mut impl FnMut(
+            &crate::adapter::CoveragePath,
+            &str,
+            ResidualKind<'_>,
+        ) -> Result<(), ProxyError>,
     ) -> Result<(), ProxyError> {
         match value {
             Value::String(text) => {
                 if !(unambiguous && self.surfaced.contains(path)) {
-                    visit(path, text, false)?;
+                    visit(path, text, ResidualKind::Text)?;
                 }
             }
             Value::Number(number) => {
-                if in_carrier_subtree || !NON_CARRIER_NUMERIC_KEYS.contains(&leaf_key) {
-                    let spelling = number.to_string();
-                    self.admit_labelled_number(field, &spelling)?;
-                    visit(path, &spelling, false)?;
-                }
+                visit(path, &number.to_string(), ResidualKind::Number(field))?;
             }
             Value::Array(items) => {
                 for (index, item) in items.iter().enumerate() {
                     self.walk(
                         &path.index(index),
                         &field.child(index.to_string()),
-                        leaf_key,
                         item,
-                        in_carrier_subtree,
                         unambiguous,
                         visit,
                     )?;
@@ -3666,9 +3824,7 @@ impl RequestResidualScan<'_, '_> {
                     self.walk(
                         &child_path,
                         &field.child(key.clone()),
-                        key,
                         child,
-                        in_carrier_subtree || CARRIER_SUBTREE_KEYS.contains(&key.as_str()),
                         unambiguous && !key.is_empty() && !key.contains('.') && !key.contains('['),
                         visit,
                     )?;
@@ -3733,21 +3889,68 @@ fn validate_legacy_response_models(
     Ok(())
 }
 
-/// Restores every surface in its own syntax. `json_output` is the request's
-/// [`ProviderAdapter::requests_json_output`] answer, which resolves
+/// Restores every surface whose sink restores, in its own syntax. `json_output` is the
+/// request's [`ProviderAdapter::requests_json_output`] answer, which resolves
 /// [`SurfaceSyntax::ModelOutput`].
 fn restore_surfaces(
     session: &Session,
     surfaces: Vec<crate::adapter::PiiSurface<'_>>,
     json_output: bool,
+    restore_tools: &BTreeSet<String>,
 ) {
     for surface in surfaces {
+        if !sink_restores(&surface.sink, restore_tools) {
+            continue;
+        }
         *surface.text = restore_text(
             session,
             surface.text,
             restores_into_json_string(surface.syntax, json_output),
         );
     }
+}
+
+/// Whether a surface going to `sink` restores: assistant text does, a tool's arguments only for
+/// a declared tool, and everything else keeps its tokens.
+fn sink_restores(sink: &RestoreSink, restore_tools: &BTreeSet<String>) -> bool {
+    match sink {
+        RestoreSink::Display => true,
+        RestoreSink::ToolInput(Some(tool)) => restore_tools.contains(tool),
+        _ => false,
+    }
+}
+
+/// The sink of a joined stream, from the sinks of its fragments: one kind throughout, with at
+/// most one tool name. Anything else keeps the stream's tokens.
+fn merge_stream_sink(current: Option<RestoreSink>, next: &RestoreSink) -> RestoreSink {
+    match (current, next) {
+        (None, next) => next.clone(),
+        (Some(RestoreSink::Display), RestoreSink::Display) => RestoreSink::Display,
+        (Some(RestoreSink::ToolInput(a)), RestoreSink::ToolInput(b)) => match (a, b) {
+            (None, b) => RestoreSink::ToolInput(b.clone()),
+            (Some(a), None) => RestoreSink::ToolInput(Some(a)),
+            (Some(a), Some(b)) if a == *b => RestoreSink::ToolInput(Some(a)),
+            _ => RestoreSink::Withheld,
+        },
+        _ => RestoreSink::Withheld,
+    }
+}
+
+/// Binds `key` to `value` the first time, and to nothing once a second, different value
+/// arrives.
+fn bind_once<K: std::hash::Hash + Eq>(
+    bindings: &mut HashMap<K, Option<String>>,
+    key: K,
+    value: &str,
+) {
+    bindings
+        .entry(key)
+        .and_modify(|bound| {
+            if bound.as_deref() != Some(value) {
+                *bound = None;
+            }
+        })
+        .or_insert_with(|| Some(value.to_owned()));
 }
 
 /// Whether a surface of `syntax` holds serialized JSON, given the request's
@@ -3824,6 +4027,7 @@ fn transform_sse(
     session: &Session,
     bytes: &[u8],
     json_output: bool,
+    restore_tools: &BTreeSet<String>,
     validate_models: &mut impl FnMut(&Value) -> Result<(), ProxyError>,
 ) -> Result<Vec<u8>, ProxyError> {
     let text = std::str::from_utf8(bytes).map_err(|err| ProxyError::SsePartialFrame {
@@ -3868,15 +4072,54 @@ fn transform_sse(
         validate_models(&event.data)?;
     }
 
-    // Pass 1: the logical text of every stream, in event order.
+    // Pass 1: the logical text and sink of every stream, in event order, and the tool name
+    // each stream and each provider call id is bound to. A stream or id bound to two names is
+    // bound to none. A client may join a fragment to its call by either field, so a stream
+    // also records the one call id its fragments carry; two different ids record none.
     let mut streams = HashMap::<SseStreamKey, String>::new();
+    let mut stream_sinks = HashMap::<SseStreamKey, RestoreSink>::new();
+    let mut tool_names = HashMap::<SseStreamKey, Option<String>>::new();
+    let mut call_names = HashMap::<String, Option<String>>::new();
+    let mut stream_calls = HashMap::<SseStreamKey, Option<String>>::new();
     let mut ambiguous = HashSet::new();
     for event in frames.iter_mut().filter_map(|frame| frame.event.as_mut()) {
+        // A name whose call cannot be identified may rename any compatible stream.
+        for (key, tool) in adapter.sse_event_tool_calls(event) {
+            if let Some(call) = key.call_id() {
+                bind_once(&mut call_names, call.to_owned(), &tool);
+            }
+            let stream = key.joined();
+            if stream.is_ambiguous() {
+                ambiguous.insert(stream);
+            } else {
+                // The id a naming event gives the call is the stream's id too: a client may
+                // join the stream's id-less fragments to the call by it.
+                if let Some(call) = key.call_id() {
+                    bind_once(&mut stream_calls, stream.clone(), call);
+                }
+                bind_once(&mut tool_names, stream, &tool);
+            }
+        }
         for fragment in adapter.sse_event_stream_surfaces(event) {
-            if let Some(stream) = fragment.stream {
+            if let Some(key) = fragment.stream {
+                let stream = key.joined();
+                if let RestoreSink::ToolInput(Some(tool)) = &fragment.surface.sink {
+                    if let Some(call) = key.call_id() {
+                        bind_once(&mut call_names, call.to_owned(), tool);
+                    }
+                }
                 if stream.is_ambiguous() {
                     ambiguous.insert(stream);
                 } else {
+                    if let RestoreSink::ToolInput(Some(tool)) = &fragment.surface.sink {
+                        bind_once(&mut tool_names, stream.clone(), tool);
+                    }
+                    if let Some(call) = key.call_id() {
+                        bind_once(&mut stream_calls, stream.clone(), call);
+                    }
+                    let sink =
+                        merge_stream_sink(stream_sinks.remove(&stream), &fragment.surface.sink);
+                    stream_sinks.insert(stream.clone(), sink);
                     streams
                         .entry(stream)
                         .or_default()
@@ -3885,6 +4128,29 @@ fn transform_sse(
             }
         }
     }
+    // A joined stream restores when its sink does, with a tool call named by its binding. A
+    // call id its fragments carry must be bound to that same name, or the stream keeps its
+    // tokens: a client joining by the id could hand the input to another tool.
+    let restoring_streams: HashSet<SseStreamKey> = stream_sinks
+        .into_iter()
+        .filter_map(|(stream, sink)| {
+            let sink = match sink {
+                RestoreSink::ToolInput(_) => {
+                    let tool = tool_names.get(&stream).cloned().flatten();
+                    let agrees = match stream_calls.get(&stream) {
+                        None => true,
+                        Some(call) => call
+                            .as_ref()
+                            .and_then(|call| call_names.get(call).cloned().flatten())
+                            .is_some_and(|named| tool.as_deref() == Some(named.as_str())),
+                    };
+                    RestoreSink::ToolInput(tool.filter(|_| agrees))
+                }
+                sink => sink,
+            };
+            sink_restores(&sink, restore_tools).then_some(stream)
+        })
+        .collect();
 
     // An unidentified fragment may belong to any compatible stream, including streams not
     // seen until later. Fall back for the whole affected stream, never bridge across it.
@@ -3897,18 +4163,34 @@ fn transform_sse(
         })
         .cloned()
         .collect();
-    streams.retain(|stream, _| !ambiguous_streams.contains(stream));
+    streams.retain(|stream, _| {
+        !ambiguous_streams.contains(stream) && restoring_streams.contains(stream)
+    });
 
-    // Pass 2: restore complete/ambiguous surfaces in place, and trusted streams once.
+    // Pass 2: restore complete/ambiguous surfaces in place, and trusted streams once. A
+    // surface or stream whose sink does not restore keeps its text, tokens included.
     for event in frames.iter_mut().filter_map(|frame| frame.event.as_mut()) {
         for fragment in adapter.sse_event_stream_surfaces(event) {
             let surface = fragment.surface;
             let into_json_string = restores_into_json_string(surface.syntax, json_output);
-            let logical = match fragment.stream {
+            let streamed = fragment.stream.is_some();
+            let logical = match fragment.stream.as_ref().map(SseStreamKey::joined) {
                 Some(stream) if !stream.is_ambiguous() && !ambiguous_streams.contains(&stream) => {
+                    if !restoring_streams.contains(&stream) {
+                        continue;
+                    }
                     streams.remove(&stream)
                 }
-                _ => Some(std::mem::take(surface.text)),
+                _ => {
+                    // A tool-call fragment restores only through its stream's name binding,
+                    // which an ambiguous stream does not have.
+                    let unbound_tool_fragment =
+                        streamed && matches!(surface.sink, RestoreSink::ToolInput(_));
+                    if unbound_tool_fragment || !sink_restores(&surface.sink, restore_tools) {
+                        continue;
+                    }
+                    Some(std::mem::take(surface.text))
+                }
             };
             *surface.text = match logical {
                 Some(logical) => restore_text(session, &logical, into_json_string),
@@ -4114,6 +4396,7 @@ mod tests {
             let session = Session::new(Scope::Ephemeral).unwrap();
             let surfaces = adapter.request_pii_surfaces(&mut body);
             let _staged = redact_surfaces(
+                DEFAULT_MAX_REQUEST_BYTES,
                 &pipeline,
                 &session,
                 surfaces,
@@ -4190,6 +4473,7 @@ mod tests {
                 .unwrap();
             let mut body = original.clone();
             let staged = redact_surfaces(
+                DEFAULT_MAX_REQUEST_BYTES,
                 &pipeline,
                 &session,
                 adapter.request_pii_surfaces(&mut body),
@@ -4456,22 +4740,13 @@ mod tests {
         let mut first = SYNTHETIC_EMAIL.to_owned();
         let mut second = "reject-this".to_owned();
         assert!(redact_surfaces(
+            DEFAULT_MAX_REQUEST_BYTES,
             &pipeline,
             &session,
             crate::RequestSurfaces {
                 strings: vec![
-                    crate::adapter::PiiSurface {
-                        field_path: "$.first".into(),
-                        field: None,
-                        text: &mut first,
-                        syntax: SurfaceSyntax::Text,
-                    },
-                    crate::adapter::PiiSurface {
-                        field_path: "$.second".into(),
-                        field: None,
-                        text: &mut second,
-                        syntax: SurfaceSyntax::Text,
-                    },
+                    crate::adapter::PiiSurface::new("$.first", &mut first, SurfaceSyntax::Text),
+                    crate::adapter::PiiSurface::new("$.second", &mut second, SurfaceSyntax::Text),
                 ],
             },
             &[LocaleTag::Global],
@@ -4500,6 +4775,7 @@ mod tests {
             "unsupported_carrier":"outside@example.invalid"
         });
         let staged = redact_surfaces(
+            DEFAULT_MAX_REQUEST_BYTES,
             &pipeline,
             &session,
             adapter.request_pii_surfaces(&mut body),
@@ -4517,7 +4793,7 @@ mod tests {
                 dictionaries: &DictionaryBundle::default(),
             },
             &body,
-            false
+            LegacyRoute::Other
         )
         .is_err());
         drop(staged);
@@ -4550,6 +4826,7 @@ mod tests {
         });
         let dictionaries = DictionaryBundle::default();
         let staged = redact_surfaces(
+            DEFAULT_MAX_REQUEST_BYTES,
             &pipeline,
             &session,
             adapter.request_pii_surfaces(&mut body),
@@ -4561,7 +4838,7 @@ mod tests {
         assert!(matches!(residual_scan_request(RequestResidualScan {
         pipeline: &pipeline, transaction: &staged.transaction, expansion_limit_bytes: 32 * 1024 * 1024,
         surfaced: &staged.field_paths, locale_chain: &[LocaleTag::Global], dictionaries: &dictionaries,
-    }, &body, true), Err(ProxyError::UnsurfacedPii { field_path }) if field_path == "unsupported_carrier"));
+    }, &body, LegacyRoute::Chat), Err(ProxyError::UnsurfacedPii { field_path }) if field_path == "unsupported_carrier"));
         assert_eq!(body["unsupported_carrier"], "synthetic person");
         assert_eq!(staged.transaction.snapshot_entries(), staged_before);
         drop(staged);
@@ -4622,6 +4899,7 @@ mod tests {
         });
         let dictionaries = DictionaryBundle::default();
         let staged = redact_surfaces(
+            DEFAULT_MAX_REQUEST_BYTES,
             &pipeline,
             &session,
             adapter.request_pii_surfaces(&mut body),
@@ -4639,7 +4917,7 @@ mod tests {
                 dictionaries: &dictionaries,
             },
             &body,
-            true,
+            LegacyRoute::Chat,
         );
         assert!(
             result.is_ok(),
@@ -4721,7 +4999,7 @@ mod tests {
                 dictionaries: &DictionaryBundle::default(),
             },
             &body,
-            false,
+            LegacyRoute::Other,
         );
         assert!(matches!(
             result,
@@ -6130,6 +6408,7 @@ mod tests {
             &pipeline,
             &[LocaleTag::Global],
             &DictionaryBundle::default(),
+            &BTreeSet::new(),
             &crate::codecs::anthropic::AnthropicMessagesCodec,
             executed,
             CodecLimits::default(),

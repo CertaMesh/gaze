@@ -55,9 +55,11 @@ import structured_input_cells as structured_input
 import invisible_separator_cells as invisible_separators
 import issuer_credential_cells as issuer_credentials
 import prose_credential_cells as prose_credentials
+import chat_name_cells as chat_names
+import prose_record_id_cells as prose_record_ids
 
 
-GENERATOR_VERSION = 32
+GENERATOR_VERSION = 36
 PARTITIONS = ("dev", "test")
 PUBLISHED_PARTITION = "test"
 PARTITION_SEEDS = {"dev": 2026092601, "test": 2026092602}
@@ -1844,7 +1846,8 @@ def check_lookalike_pairs(records: Sequence[Record]) -> None:
 # unassigned `00xxx` range and GB postcodes in the unused `ZZ` area. Every
 # number range, like every name pool, is split between the partitions.
 
-ADDRESS_SURFACES = ("address_prose", "address_block", "address_log_kv", "address_csv", "address_tool_json")
+ADDRESS_SURFACES = ("address_prose", "address_block", "address_log_kv", "address_csv", "address_tool_json",
+                    "address_gap_prose")
 DOCS_PER_ADDRESS_CELL = {LAYER_IDENTIFIERS: 6, LAYER_LOOKALIKES: 4}
 ADDRESS_LABELS = frozenset({"BUILDINGNUM", "CITY", "STATE", "STREET", "ZIPCODE"})
 
@@ -2058,6 +2061,15 @@ ADDRESS_CELLS = (
              "Lieferung an {ST} {HN}, {ZP} {CI}. Die Rückmeldung liegt in {X} des Teams.",
              "Zustellung: {ST} {HN}, {ZP} {CI}\nDie Antwort liegt in {X} der Buchhaltung.",
              decoy=D_.POSTFACH),
+    _address("address_comma_suite", D_.SUITE, "US", "gap_prose",
+             "Forward my mail to {HN} {ST}, {UN}, {CI}, {SA} {ZP}.",
+             "The tenant lives at {HN} {ST}, {UN}, {CI}, {SA} {ZP}."),
+    _address("address_comma_wohnung", D_.WOHNUNG, "DE", "gap_prose",
+             "Neue Lieferadresse: {ST} {HN}, {UN}, {ZP} {CI}.",
+             "Die Mieterin wohnt in der {ST} {HN}, {UN}, {ZP} {CI}."),
+    _address("address_comma_hausnummer", None, "DE", "gap_prose",
+             "Anschrift (Straße, Hausnummer, Ort): {ST}, {HN}, {ZP} {CI}.",
+             "Versand an: {ST}, {HN}, {ZP} {CI}."),
 )
 
 # Layer D. {X} is the benign designator; no street, city or postcode anywhere.
@@ -2090,6 +2102,15 @@ ADDRESS_TWINS = (
     _designator_twin("designator_postfach_log", D_.POSTFACH, "log_kv", "DE",
                      'level=warn event=mailbox.full target="{X}"',
                      'svc=mail op=sync folder="{X}" result=ok'),
+    _designator_twin("designator_comma_table", D_.SUITE, "gap_table", "US",
+                     "Region | Regression | Mirror\nTrelling | {X} | Lindmar",
+                     "Site\tTests\tReplica\nBrinmoor\t{X}\tKornhelm"),
+    _designator_twin("designator_comma_list", D_.WOHNUNG, "gap_list", "DE",
+                     "Filter: Halbruck; {X}; Lindmar",
+                     "Suchbegriffe: Tervelau, {X}; Kornhelm"),
+    _designator_twin("designator_comma_quantity", D_.UNIT, "gap_list", "US",
+                     "Scoreboard (team, units, rival): Trelling, {X}, Ashvale Point",
+                     "Team inventory (home, count, away): Brinmoor, {X}, Calder Rise"),
 )
 del D_
 
@@ -4527,12 +4548,19 @@ GENERATOR_ADDITIONS = {
     28: ("invisible_bom_", "invisible_joined_", "invisible_boundary_"),
     29: "issuer_credentials_",
     31: prose_credentials.SURFACE_PREFIX,
-    32: "clinical_de_",
+    32: ("address_gap_", "inventory_count_"),
+    33: prose_record_ids.SURFACE_PREFIX,
+    35: (chat_names.SURFACE_PREFIX, chat_names.BOUNDARY_PREFIX),
+    36: "clinical_de_",
 }
 
 
 def records_as_of(version: int, records: Iterable[Record]) -> list[Record]:
     """The documents of generator `version`, from the current generator's output."""
+    if version == 34:
+        # Chat v34 branched from main's v32 before the prose-ID cells landed.
+        records = (record for record in records if not record.surface.startswith(prose_record_ids.SURFACE_PREFIX))
+        version = 35
     if not 3 <= version <= GENERATOR_VERSION:
         raise LayerError(f"generator version {version} cannot be rebuilt from version {GENERATOR_VERSION}")
     later = tuple(prefix for added, prefixes in GENERATOR_ADDITIONS.items() if added > version
@@ -4573,6 +4601,10 @@ def records_as_of(version: int, records: Iterable[Record]) -> list[Record]:
 
 # The committed contract each older generator version was scored under.
 HISTORICAL_CONTRACTS = {
+    35: Path("docs/reference/benchmarks/scored-labels-agentic-generator-v35.json"),
+    34: Path("docs/reference/benchmarks/scored-labels-agentic-chat-prerelease-v34.json"),
+    33: Path("docs/reference/benchmarks/scored-labels-agentic-generator-v33.json"),
+    32: Path("docs/reference/benchmarks/scored-labels-agentic-generator-v32.json"),
     31: Path("docs/reference/benchmarks/scored-labels-agentic-generator-v31.json"),
     30: Path("docs/reference/benchmarks/scored-labels-agentic-generator-v30.json"),
     29: Path("docs/reference/benchmarks/scored-labels-agentic-generator-v29.json"),
@@ -4836,6 +4868,11 @@ def generate(partition: str) -> list[Record]:
         + _labelled_lookalike_records(LOOKALIKE_TWINS, partition, LAYER_LOOKALIKES)
         + _address_records(ADDRESS_CELLS, partition, LAYER_IDENTIFIERS)
         + _address_records(ADDRESS_TWINS, partition, LAYER_LOOKALIKES)
+        + [_coverage_record(partition, LAYER_LOOKALIKES, "public_parking_count", "inventory_count_csv", i,
+                            "Road, vacancies, zone\nKalvik Lane, {N}, 00043" if partition == "dev" else
+                            "Street, available spaces, district\nDrusk Street, {N}, 00076",
+                            {"N": (str((12 if partition == "dev" else 27) + i), DECOY_PREFIX + "benign")},
+                            "en", "US") for i in range(DOCS_PER_ADDRESS_CELL[LAYER_LOOKALIKES])]
         + _phone_records(PHONE_CELLS, partition, LAYER_IDENTIFIERS)
         + _phone_records(PHONE_TWINS, partition, LAYER_LOOKALIKES)
         + _cue_records(CUE_CELLS, partition, LAYER_IDENTIFIERS)
@@ -4861,6 +4898,9 @@ def generate(partition: str) -> list[Record]:
         + invisible_separators.records(sys.modules[__name__], partition)
         + issuer_credentials.records(sys.modules[__name__], partition)
         + prose_credentials.records(sys.modules[__name__], partition)
+        + prose_record_ids.records(sys.modules[__name__], partition)
+        + chat_names.records(sys.modules[__name__], partition)
+        + chat_names.boundary_records(sys.modules[__name__], partition)
         + _clinical_de_records(partition)
     )
     check_lookalike_pairs(records)

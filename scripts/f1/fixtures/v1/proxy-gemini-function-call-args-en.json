@@ -1,0 +1,64 @@
+{
+  "id": "proxy-gemini-function-call-args-en",
+  "surface": "proxy-serve",
+  "carrier": "gemini-function-call",
+  "language": "en",
+  "context": "none",
+  "input": {
+    "requests": [
+      {
+        "body": {
+          "contents": [
+            {
+              "role": "user",
+              "parts": [
+                {
+                  "text": "Send the confirmation."
+                }
+              ]
+            },
+            {
+              "role": "model",
+              "parts": [
+                {
+                  "functionCall": {
+                    "name": "send_mail",
+                    "args": {
+                      "to": "alice@example.invalid",
+                      "phone": "+1-202-555-0142"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "role": "user",
+              "parts": [
+                {
+                  "functionResponse": {
+                    "name": "send_mail",
+                    "response": {
+                      "status": "queued"
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "sensitive": [
+    "202-555-0142",
+    "2025550142",
+    "555-0142",
+    "alice@example.invalid",
+    "example.invalid"
+  ],
+  "expect": {
+    "kind": "protected",
+    "restore": "exact"
+  },
+  "asserts": []
+}

@@ -1,0 +1,1 @@
+- The live detection identity checker now compares refused documents even when one or both builds omit `timing.clean_ms`. Only the paired latency summary excludes those documents.

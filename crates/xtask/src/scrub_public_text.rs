@@ -246,6 +246,18 @@ const PUBLIC_URL_ALLOWLIST: &[(&str, &str)] = &[
         r"^/number_resource_info/555_numbers\.html$",
     ),
     ("huggingface.co", r"^/Wismut/nym-pii-multilingual-small$"),
+    // Upstream sources cited by docs/reference/third-party-artifacts.md.
+    (
+        "huggingface.co",
+        r"^/(Davlan/bert-base-multilingual-cased-ner-hrl|onnx-community/bert-base-multilingual-cased-ner-hrl-ONNX|onnx-community/gliner_multi_pii-v1|urchade/gliner_multi_pii-v1)$",
+    ),
+    ("opensource.org", r"^/license/afl-3-0-php$"),
+    ("trec.nist.gov", r"^/data/reuters/reuters\.html$"),
+    (
+        "catalog.ldc.upenn.edu",
+        r"^/license/eci-slash-mci-user-agreement\.pdf$",
+    ),
+    ("ontotext.fbk.eu", r"^/icab\.html$"),
     (
         "huggingface.co",
         r"^/datasets/DataikuNLP/kiji-pii-training-data$",
@@ -588,6 +600,8 @@ mod tests {
             "https://api.anthropic.com",
             "https://nationalnanpa.com/number_resource_info/555_numbers.html",
             "https://huggingface.co/Wismut/nym-pii-multilingual-small",
+            "https://huggingface.co/onnx-community/gliner_multi_pii-v1",
+            "https://opensource.org/license/afl-3-0-php",
             "https://collectables.auspost.com.au/community-and-events/articles/postcodes-turn-50",
             "https://huggingface.co/datasets/DataikuNLP/kiji-pii-training-data",
             "https://diataxis.fr/",

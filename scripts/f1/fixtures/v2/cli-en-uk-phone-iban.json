@@ -1,0 +1,23 @@
+{
+  "id": "cli-en-uk-phone-iban",
+  "surface": "cli",
+  "carrier": "text",
+  "language": "en",
+  "context": "none",
+  "input": {
+    "text": "Please call the London desk on +44 7700 900123 and settle the invoice from GB82 WEST 1234 5698 7654 32."
+  },
+  "sensitive": [
+    "1234 5698 7654 32",
+    "12345698765432",
+    "7700 900123",
+    "7700900123",
+    "GB82 WEST",
+    "GB82WEST"
+  ],
+  "expect": {
+    "kind": "protected",
+    "restore": "exact"
+  },
+  "asserts": []
+}

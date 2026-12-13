@@ -1,0 +1,1 @@
+- The crates.io publish workflow now waits for the release's fresh-install check to pass on every target before it publishes, so crates can no longer ship ahead of a failing packaged install.

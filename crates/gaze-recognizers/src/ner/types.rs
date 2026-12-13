@@ -67,7 +67,10 @@ impl LabelMap {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct NerOptions {
+    /// Policy `[ner].locale`, recorded in the load log only. NER inference is
+    /// locale-invariant, so the locale never filters detections.
     pub locale: Option<String>,
+    /// Minimum backend score for a span to become a candidate.
     pub threshold: f32,
 }
 
@@ -89,9 +92,9 @@ pub struct NerSpanResult {
 
 /// Driver-style enum for NER backends. Backends are swappable under a common
 /// `NerBackend` trait; each owns its own model-specific state. Multiple
-/// `NerDetector` instances (e.g. a BERT token-classifier plus a GLiNER
-/// zero-shot model) can be stacked in the same `Pipeline` — span-conflict
-/// resolution picks winners across all detectors.
+/// `NerRecognizer` instances (e.g. a BERT token-classifier plus a GLiNER
+/// zero-shot model) can be registered in the same `Pipeline` — span-conflict
+/// resolution picks winners across all recognizers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NerBackendKind {
     /// Standard BERT-family token classifier: fixed label vocabulary, BIO/IOB2

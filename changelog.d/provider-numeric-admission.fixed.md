@@ -1,0 +1,1 @@
+- Provider requests apply the configured protection policy to numeric fields before dispatch, including when the client requests a streaming response.
