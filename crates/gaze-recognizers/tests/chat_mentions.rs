@@ -34,7 +34,7 @@ fn clean_and_usernames(raw: &str) -> (String, Vec<String>) {
     );
     let usernames = spans
         .iter()
-        .filter(|span| matches!(&span.class, gaze::PiiClass::Custom(class) if class == "username"))
+        .filter(|span| matches!(&span.class, gaze::PiiClass::Username))
         .map(|span| raw[span.raw_span.clone()].to_string())
         .collect();
     (clean, usernames)
