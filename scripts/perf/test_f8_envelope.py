@@ -132,6 +132,23 @@ def test_load_in_the_middle_of_a_run_fails_even_if_the_stored_flag_says_quiet():
     assert "steady_rss_bytes: missing measurement (not a pass)" in failures
 
 
+def test_nonpositive_or_inverted_rss_is_invalid_on_either_side():
+    # Each would sit under the RSS ceilings and pass; the boundary cases next to them stay valid.
+    for bad in ({"steady": 0, "peak": 1_000_000_000}, {"steady": -1, "peak": 1_000_000_000},
+                {"steady": 800_000_000, "peak": 0}, {"steady": 800_000_001, "peak": 800_000_000}):
+        failures = f8.check(receipt([100.0] * 100, rss_bytes=bad), BUDGETS)
+        assert failures and all("not a pass" in f for f in failures), bad
+        assert f8.gate(side("b", [3_000.0] * 100, rss_bytes=bad), side("c", [2_900.0] * 100), BUDGETS)["failures"]
+        assert f8.gate(side("b", [3_000.0] * 100), side("c", [2_900.0] * 100, rss_bytes=bad), BUDGETS)["failures"]
+    for good in ({"steady": 1, "peak": 1}, {"steady": 800_000_000, "peak": 800_000_000}):
+        assert f8.check(receipt([100.0] * 100, rss_bytes=good), BUDGETS) == [], good
+
+
+def test_laptop_budget_label_names_the_foreign_cpu_rule():
+    assert "load1" not in BUDGETS["envelopes"]["laptop"]["machine"]
+    assert "foreign CPU" in BUDGETS["envelopes"]["laptop"]["machine"]
+
+
 def test_receipt_must_match_the_decided_configuration():
     cases = {
         "daemon flags": {"workload": {"seed": 20261126, "samples": 100, "turns_per_sample": 1,

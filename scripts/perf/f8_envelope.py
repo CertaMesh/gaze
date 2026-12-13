@@ -895,6 +895,14 @@ def evaluate(receipt: dict, budgets: dict) -> dict[str, list[str]]:
     if len(receipt["samples_ms"]["cold_start"]) < COLD_RUNS_MIN:
         invalid.append(f"cold_start: fewer than {COLD_RUNS_MIN} runs (not a pass)")
     observed = metrics(receipt)
+    steady, peak = observed["steady_rss_bytes"], observed["peak_rss_bytes"]
+    rss = [f"{name}: {value} is not positive (not a pass)"
+           for name, value in (("steady_rss_bytes", steady), ("peak_rss_bytes", peak)) if finite(value) and value <= 0]
+    if finite(steady) and finite(peak) and peak < steady:
+        rss.append(f"peak_rss_bytes {peak} is below steady_rss_bytes {steady} (not a pass)")
+    if rss:
+        # A zero, negative or inverted RSS would pass a ceiling: judge no budget on it.
+        return {"invalid": invalid + rss, "misses": [], "reports": []}
     report_only = envelope.get("report_only", {})
     for name, limit in envelope["budgets"].items():
         value = observed.get(name)

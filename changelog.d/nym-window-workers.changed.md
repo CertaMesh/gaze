@@ -15,3 +15,6 @@
   unchanged 2,000 ms target, which every measured build misses; the gate
   instead requires the candidate's re-clean p95 to be no worse than the base's.
   Every other laptop budget still gates the candidate on its own.
+- The F8 gate now rejects a receipt with a zero or negative steady or peak RSS, or
+  a peak below steady, on either side of a pair, before judging any budget. The
+  laptop envelope's machine description names the foreign CPU quiet rule.
