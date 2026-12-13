@@ -222,6 +222,36 @@ fn audit_accessor_accepts_only_matching_outcome_reason_pairs() {
 }
 
 #[test]
+fn audit_reports_depth_without_serializing_field_keys() {
+    use crate::{Action, ConflictTier, DocumentKind, PiiClass, RedactionEntry};
+    let entry = RedactionEntry::new(
+        "synthetic",
+        PiiClass::Name,
+        Action::Tokenize,
+        None,
+        DocumentKind::Structured,
+        false,
+        ConflictTier::None,
+        0,
+        None,
+    );
+    let mut path = FieldPath::default();
+    for depth in 0..=3 {
+        let field = FieldProvenance::new(
+            path.clone(),
+            JsonScalarType::String,
+            FieldEvidence::CallerDeclared,
+        );
+        let audit = entry.clone().with_field_provenance(&field);
+        assert_eq!(audit.field_path_depth, Some(depth));
+        assert!(!serde_json::to_string(&audit)
+            .unwrap()
+            .contains("private-key"));
+        path = path.child("private-key".into());
+    }
+}
+
+#[test]
 fn field_path_children_borrow_ancestors_and_drop_deep_paths_safely() {
     let parent = FieldPath::new(["k".repeat(1024 * 1024)]);
     let child = parent.child("0".into());
