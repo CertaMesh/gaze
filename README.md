@@ -94,11 +94,11 @@ jq '{session_blob, text: (.clean_text | sub("^From:"; "Reply to:"))}' <<< "$resu
 ```
 
 You should see `Reply to: Ada Example <ada [at] example.invalid>` with a real
-`@`. Try an unknown token instead. `gaze restore` rejects it with `UnknownToken`
-(exit 3) and prints no reply:
+`@`. Now change the email token’s number to one the session never issued.
+`gaze restore` rejects it with `UnknownToken` (exit 3) and prints no reply:
 
 ```sh
-jq '{session_blob, text: "<deadbeef:Email_999>"}' <<< "$result" | gaze restore
+jq '{session_blob, text: (.clean_text | sub("Email_[0-9]+"; "Email_999"))}' <<< "$result" | gaze restore
 ```
 
 `gaze setup` verifies pinned NER and Nym bundles, writes `gaze.toml` with Nym on,
