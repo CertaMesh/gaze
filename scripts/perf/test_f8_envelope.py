@@ -123,6 +123,18 @@ def test_workload_end_must_fall_after_the_preflight_and_within_coverage():
         assert foreign_failures(dict(record, workload_end_s=end)) == [], end
 
 
+def test_a_negative_preflight_start_cannot_dilute_the_preflight():
+    # 63 busy and 3 own CPU-seconds is 2.0 foreign cores over [0, 30] but 1.94 over [-1, 30].
+    record = foreign_record()
+    record["preflight"].update(busy_s=63.0, own_s=3.0)
+    assert foreign_failures(record)
+    record["preflight"]["start_s"] = -1.0
+    assert foreign_failures(record)
+    quiet = foreign_record()
+    quiet["preflight"]["start_s"] = -1.0
+    assert foreign_failures(quiet)
+
+
 def test_windows_aligned_to_either_boundary_are_checked():
     # 10 s at 0, 3 and 1.5 cores, then 13 s at 1.7: no window ending at a boundary
     # reaches 2.0, but 10-40 s averages (30 + 15 + 17) / 30 = 2.07 cores.

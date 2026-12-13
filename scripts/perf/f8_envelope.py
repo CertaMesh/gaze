@@ -457,6 +457,9 @@ def malformed_foreign_cpu(record: dict) -> str | None:
             return "foreign CPU record has a missing or non-finite interval value"
         if t["busy_s"] < 0 or t["own_s"] < 0:
             return "foreign CPU record has negative CPU time"
+    if record.get("preflight") and record["preflight"]["start_s"] < 0:
+        # The sampler's clock is elapsed time from 0: an earlier start only dilutes the preflight.
+        return "foreign CPU record has a negative preflight start"
     end = record.get("workload_end_s")
     if end is not None and not number(end):
         return "foreign CPU record has a non-finite workload end"
