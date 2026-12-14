@@ -85,8 +85,8 @@ The browser-MITM project is separate (formerly in-tree `debug-proxy`).
   `gaze_recognizers::verify_davlan_ner_bundle`). `gaze index ingest` requires that pinned bundle via
   `--ner-model-dir` / `GAZE_NER_MODEL_DIR` and otherwise fails closed with `IndexNerModelMissing`.
 - Audit-sink protected-path enforcer (canonical): the `gaze_module_isolation` Dylint lint resolved
-  via `LateContext::qpath_res`. Pinned toolchain: `nightly-2025-09-18`, `clippy_utils@20ce69b9...`,
-  `dylint_linting`/`dylint_testing` 5.0. 18 UI fixtures cover all known bypass classes including
+  via `LateContext::qpath_res`. Pinned toolchain: `nightly-2026-08-20`, `clippy_utils@21baba9c...`,
+  `dylint_linting`/`dylint_testing` 6.4.0. 18 UI fixtures cover all known bypass classes including
   macro call-site hygiene, `#[path]`, `include!`, type positions, trait bounds, and `extern crate`.
   The legacy `audit-metadata-only` syn walker is removed.
 - Nym-small safety net: `safety_net::nym` runs `Wismut/nym-pii-multilingual-small` v3 int8 in

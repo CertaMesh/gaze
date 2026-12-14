@@ -97,7 +97,7 @@ key keeps working and warns on stderr until the next major release.
 ## Minimum supported Rust version
 
 The MSRV is the `rust-version` of `gaze-pii` and `gaze-types`, currently Rust
-1.89. CI checks the workspace's default features on it. A minor release may
+1.100. CI checks the workspace's default features on Rust 1.100.1. A minor release may
 raise it, with a CHANGELOG entry; a patch release never does.
 
 ## Before 1.0

@@ -72,7 +72,7 @@ def main():
         raise RuntimeError("use cwd-relative Cargo targets")
     environment = dict(os.environ, CARGO_BUILD_JOBS="2", CARGO_PROFILE_DEV_DEBUG="0",
                        CARGO_PROFILE_TEST_DEBUG="0", CARGO_INCREMENTAL="0", CARGO_TERM_COLOR="never",
-                       RUSTUP_TOOLCHAIN="1.96.0", GAZE_DISABLE_OS_KEYSTORE="1")
+                       RUSTUP_TOOLCHAIN="1.100.1", GAZE_DISABLE_OS_KEYSTORE="1")
     environment["RUSTC"] = str(Path.home() / ".cargo/bin/rustc")
     environment["RUSTDOC"] = str(Path.home() / ".cargo/bin/rustdoc")
     section = (ROOT / "CONTRIBUTING.md").read_text().split("## Run the PR checks", 1)[1].split("```bash", 1)[1].split("```", 1)[0]

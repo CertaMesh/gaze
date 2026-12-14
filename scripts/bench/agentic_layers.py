@@ -43,6 +43,7 @@ from pathlib import Path
 from typing import Callable, Iterable, Mapping, Sequence
 
 import gaze_bench_score as score
+from subject_build import revision_toolchain
 from dictionary_sequence_generators import GeneratorProvenanceError, resolve as resolve_dictionary_generator
 import government_id_cells as government_ids
 import record_id_cells as record_ids
@@ -5110,8 +5111,14 @@ def dictionary_sequence_identity(scorecard):
     if not re.fullmatch(r"[0-9a-f]{64}", str(extension.get("binary_sha256", ""))):
         raise LayerError("invalid dictionary sequence binary digest")
     binding = extension.get("producer_binding")
+    # Older K/B records used a fixed 1.96.0 compiler independently of the subject.
+    channel = "1.96.0"
+    if isinstance(binding, dict) and "checkout_toolchain" in binding:
+        channel = revision_toolchain(extension["runtime"]["revision"])
+        if channel != binding["checkout_toolchain"]:
+            raise LayerError("dictionary producer differs from the measured checkout pin")
     if (not isinstance(binding, dict) or binding.get("fresh_locked_build") is not True
-            or not str(binding.get("toolchain", "")).startswith("rustc 1.96.0 ")
+            or not str(binding.get("toolchain", "")).startswith(f"rustc {channel} ")
             or binding.get("profile") not in ("debug", "release")):
         raise LayerError("dictionary sequence has no pinned producer build binding")
     for key in ("example_source_sha256", "cargo_lock_sha256"):

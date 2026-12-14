@@ -6,7 +6,7 @@ LL |     _marker: PhantomData<gaze_audit::AuditLogRow>,
    |
    = note: protected path: crates/gaze-cli/src/restore
    = note: source span: $DIR/type_phantom_data.rs:4:26-4:49
-   = note: resolved DefId: DefId(20:7 ~ gaze_audit[f6e3]::AuditLogRow)
+   = note: resolved DefId: DefId(20:7 ~ gaze_audit[e6fc]::AuditLogRow)
    = note: resolved item: gaze_audit::AuditLogRow
    = note: why forbidden: crate `gaze_audit` is forbidden in protected paths
    = note: usage: type path
