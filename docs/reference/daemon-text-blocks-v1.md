@@ -15,13 +15,18 @@ block would return; only `cache_hit` differs.
 
 `cache_hit: true` means no detector or safety net ran for that block in any pass
 of the request. Reuse is off for `resync` and for a request that adds or changes
-no block, so every commit runs the configured models at least once. With
-`--audit-db`, the daemon writes each reused block's redaction decisions and
-safety-net reports with fresh timestamps in the same transaction as the new
-blocks. An audit write failure still aborts the whole request.
+no block. The daemon also rescans all blocks with the OpenAI Privacy Filter or
+`--safety-net-registry`: an external command or checkpoint can change between
+requests.
 
-The retained results count against the session's v2 state budget, so a session
-with reuse holds less new input under `global_v2_state_bytes` than one without.
+With `--audit-db`, the daemon writes each reused block's redaction decisions
+and safety-net reports with fresh timestamps in the same transaction as the
+new blocks. An audit write failure still aborts the whole request.
+
+If the results, redaction rows and safety-net reports don't fit alongside the
+raw blocks under `session_cache_bytes`, the daemon keeps the raw blocks for
+hash-only requests and rescans them next time. Retained results also count
+against `global_v2_state_bytes`, leaving less room for new input.
 Near that limit a reused block can be charged slightly less than a fresh clean
 of it, so a request that a full clean would refuse with `CacheCapacity` may
 succeed. Capacity refusals at the limit are outside the identity guarantee;
