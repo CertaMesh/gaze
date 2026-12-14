@@ -6,6 +6,10 @@ fn daemon() -> Daemon {
 }
 
 fn daemon_with_audit(audit: Option<&Path>) -> Daemon {
+    daemon_with_args(audit, &[])
+}
+
+fn daemon_with_args(audit: Option<&Path>, extra: &[&str]) -> Daemon {
     use clap::Parser;
     #[derive(Parser)]
     struct TestArgs {
@@ -44,6 +48,7 @@ action = "preserve"
     if let Some(path) = audit {
         args.extend(["--audit-db", path.to_str().unwrap()]);
     }
+    args.extend_from_slice(extra);
     Daemon::new(TestArgs::parse_from(args).daemon).unwrap()
 }
 
@@ -1716,6 +1721,80 @@ fn hits(result: &Value) -> Vec<Value> {
         .collect()
 }
 
+#[cfg(all(unix, feature = "safety-net-openai"))]
+#[test]
+fn empty_append_cannot_skip_an_unavailable_opf() {
+    use std::os::unix::fs::PermissionsExt;
+
+    for (selection, error) in [
+        (&["--safety-net=openai-filter"][..], "ModelUnavailable"),
+        // The registry maps failures after initialization to Runtime.
+        (
+            &["--safety-net-registry", "--safety-net-add=openai-filter"],
+            "Runtime",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("audit.db");
+        let opf = dir.path().join("opf");
+        std::fs::write(
+            &opf,
+            "#!/bin/sh\nexec python3 -c 'import json,sys; print(json.dumps({\"text\":sys.stdin.read(),\"detected_spans\":[]}))'\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&opf, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let checkpoint = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(checkpoint.path(), std::fs::Permissions::from_mode(0o700))
+            .unwrap();
+        let mut args = selection.to_vec();
+        args.extend([
+            "--openai-filter-command",
+            opf.to_str().unwrap(),
+            "--openai-filter-checkpoint",
+            checkpoint.path().to_str().unwrap(),
+        ]);
+        let mut d = daemon_with_args(Some(&path), &args);
+        let state = open(&mut d, "external");
+        let text = "alice@example.invalid and plain text";
+        let first = clean(&mut d, &state, vec![block("a", text)]);
+        let rows = audit_rows(&path, "redaction_log");
+        assert!(rows > 0);
+        let offline = dir.path().join("offline");
+        std::fs::rename(&opf, &offline).unwrap();
+        let request = clean_request(
+            &first,
+            vec![json!({"id":"a","sha256":hash(text)}), block("b", "")],
+        );
+        assert_error(&send(&mut d, request.clone()), error);
+        assert_eq!(audit_rows(&path, "redaction_log"), rows);
+        std::fs::rename(&offline, &opf).unwrap();
+        assert_eq!(hits(&send(&mut d, request)), [json!(false), json!(false)]);
+    }
+}
+
+#[test]
+fn oversized_reports_leave_the_raw_inventory_but_no_reusable_results() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("audit.db");
+    let mut d = daemon_with_audit(Some(&path));
+    d.pipeline = d
+        .pipeline
+        .clone()
+        .with_safety_net(LargeMetadataNet("synthetic-observer-".repeat(8192)));
+    d.safety_net_mode = SafetyNetMode::Tolerant;
+    d.v2.limits.session_cache_bytes = 64 * 1024;
+    let state = open(&mut d, "bounded");
+    let text = "alice@example.invalid benign";
+    let first = clean(&mut d, &state, vec![block("a", text)]);
+    let second = clean(
+        &mut d,
+        &first,
+        vec![json!({"id":"a","sha256":hash(text)}), block("b", "next")],
+    );
+    assert_eq!(hits(&second), [json!(false), json!(false)]);
+    assert_eq!(audit_rows(&path, "safety_net_log"), 2);
+}
+
 #[test]
 fn reuse_requires_the_same_context_bytes() {
     let mut d = daemon();
@@ -1757,19 +1836,45 @@ fn reuse_requires_the_same_context_bytes() {
 }
 
 #[test]
-fn audit_database_disables_reuse_and_retains_no_results() {
+fn reused_blocks_publish_fresh_audit_rows_in_the_same_session() {
     let dir = tempfile::tempdir().unwrap();
-    let mut d = daemon_with_audit(Some(&dir.path().join("audit.db")));
+    let path = dir.path().join("audit.db");
+    let mut d = daemon_with_audit(Some(&path));
+    d.pipeline = d.pipeline.clone().with_safety_net(ObservingNet);
+    d.safety_net_mode = SafetyNetMode::Tolerant;
     let state = open(&mut d, "audited");
-    let state = clean(&mut d, &state, vec![block("a", "alice@example.invalid")]);
-    assert!(d.v2.sessions["audited"].cache.is_empty());
+    let text = "alice@example.invalid benign";
+    let first = clean(&mut d, &state, vec![block("a", text)]);
+    let rows = audit_rows(&path, "redaction_log");
+    assert!(rows > 0);
+    assert_eq!(audit_rows(&path, "safety_net_log"), 1);
+
+    // Separate the requests at the database's millisecond resolution.
+    std::thread::sleep(Duration::from_millis(2));
+    let start = chrono::Utc::now().timestamp_millis();
     let result = clean(
         &mut d,
-        &state,
-        vec![
-            json!({"id":"a","sha256":hash("alice@example.invalid")}),
-            block("b", "bob@example.invalid"),
-        ],
+        &first,
+        vec![json!({"id":"a","sha256":hash(text)}), block("b", "next")],
     );
-    assert_eq!(hits(&result), [json!(false), json!(false)]);
+    let end = chrono::Utc::now().timestamp_millis();
+    assert_eq!(hits(&result), [json!(true), json!(false)]);
+    assert_eq!(
+        result["blocks"][0]["clean_text"],
+        first["blocks"][0]["clean_text"]
+    );
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    let session = d.v2.sessions["audited"]
+        .session
+        .audit_session_id()
+        .to_string();
+    for (table, expected) in [("redaction_log", rows), ("safety_net_log", 1)] {
+        assert_eq!(audit_rows(&path, table), expected * 2);
+        let fresh: i64 = conn.query_row(
+            &format!("SELECT count(*) FROM {table} WHERE session_id = ?1 AND created_at BETWEEN ?2 AND ?3"),
+            rusqlite::params![session, start, end],
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(fresh, expected, "{table}");
+    }
 }

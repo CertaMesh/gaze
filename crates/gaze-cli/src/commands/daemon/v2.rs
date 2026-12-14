@@ -161,9 +161,13 @@ struct Live {
     receipt: Option<Receipt>,
     last_seen: Instant,
     /// Final-pass results of the last commit, valid only at its state.
-    cache: HashMap<String, CachedBlock>,
-    /// Keyed digest of the context those results were cleaned with.
-    cache_context: [u8; 32],
+    cache: Option<CachedPass>,
+}
+
+struct CachedPass {
+    context: [u8; 32],
+    blocks: HashMap<String, CachedBlock>,
+    bytes: usize,
 }
 
 struct CachedBlock {
@@ -172,7 +176,6 @@ struct CachedBlock {
     manifest: Vec<EmittedTokenSpan>,
     report: LeakReport,
     audit: Vec<RedactionEntry>,
-    bytes: usize,
 }
 
 impl Live {
@@ -185,12 +188,12 @@ impl Live {
             + raw_bytes(&self.blocks)
             + self.opening.get().len()
             + self.receipt.as_ref().map_or(0, Receipt::bytes)
-            + self.cache.values().map(|c| c.bytes).sum::<usize>()
+            + self.cache.as_ref().map_or(0, |cache| cache.bytes)
     }
 
     /// The committed result for `block` when its exact bytes are retained.
     fn cached(&self, block: &RawBlock) -> Option<&CachedBlock> {
-        let cached = self.cache.get(&block.id)?;
+        let cached = self.cache.as_ref()?.blocks.get(&block.id)?;
         let retained = self.blocks.iter().find(|b| b.id == block.id)?;
         (cached.sha256 == block.sha256 && retained.text == block.text).then_some(cached)
     }
@@ -718,8 +721,7 @@ impl Daemon {
             opening: response.clone(),
             receipt: None,
             last_seen: Instant::now(),
-            cache: HashMap::new(),
-            cache_context: [0; 32],
+            cache: None,
         };
         if self
             .v2
@@ -823,11 +825,12 @@ impl Daemon {
         let context_digest = self
             .v2
             .digest(r.0.get("context").map_or("", |raw| raw.get()));
-        // Resync never reuses. A request without any new or changed block runs
-        // fully, so each commit invokes the configured models at least once.
+        // A resync or an inventory without new or changed blocks runs fully.
         let reuse = op == "clean_blocks"
-            && self.logger.audit.is_none()
-            && live.cache_context == context_digest
+            && live
+                .cache
+                .as_ref()
+                .is_some_and(|cache| cache.context == context_digest)
             && inventory.iter().any(|block| live.cached(block).is_none());
         let mut ran = vec![!reuse; inventory.len()];
         let (pipeline, dictionaries) = inputs
@@ -979,13 +982,14 @@ impl Daemon {
             blocks: &'a [BlockResult],
         }
         let manifest_bytes = transaction.manifest_allocation_bytes();
+        let audit_bytes = buffered_audit_bytes(&audit, &reports)?;
         let staged_bytes = check_stage(
             limits,
             live,
             &inventory,
             &results,
             manifest_bytes,
-            other_bytes.saturating_add(buffered_audit_bytes(&audit, &reports)?),
+            other_bytes.saturating_add(audit_bytes),
             other_manifests,
             0,
         )?;
@@ -1016,10 +1020,15 @@ impl Daemon {
             &inventory,
             &results,
             manifest_bytes,
-            other_bytes.saturating_add(buffered_audit_bytes(&audit, &reports)?),
+            other_bytes.saturating_add(audit_bytes),
             other_manifests,
             response.get().len(),
         )?;
+        // The inventory must remain available for hash-only requests. Only
+        // retain the optional results if the whole pass fits alongside it.
+        let bytes = result_bytes(&results).saturating_add(audit_bytes);
+        let retain = self.can_reuse_blocks
+            && raw_bytes(&inventory).saturating_add(bytes) <= limits.session_cache_bytes;
         let audit_session_id = live.session.audit_session_id().to_string();
         let prepared = transaction.prepare_commit().map_err(|error| match error {
             gaze::SessionTransactionError::CapacityExceeded => Failure::CacheCapacity,
@@ -1031,45 +1040,29 @@ impl Daemon {
         prepared.commit();
         // The final pass was stable, so every result is a no-op clean at the
         // state just committed: exactly what `reuse_unaffected` requires.
-        let cache = results
-            .into_iter()
-            .zip(reports)
-            .zip(block_audit)
-            .map(|((result, report), audit)| {
-                let bytes = result_bytes(std::slice::from_ref(&result))
-                    .saturating_add(report_allocation_bytes(&report).unwrap_or(usize::MAX / 4))
-                    .saturating_add(
-                        audit
-                            .iter()
-                            .map(|entry| {
-                                serde_json::to_vec(entry)
-                                    .map_or(usize::MAX / 4, |json| json.len().saturating_mul(16))
-                                    .saturating_add(std::mem::size_of::<RedactionEntry>())
-                            })
-                            .sum::<usize>(),
-                    );
-                let cached = CachedBlock {
-                    sha256: result.sha256,
-                    clean_text: result.clean_text,
-                    manifest: result.manifest,
-                    report,
-                    audit,
-                    bytes,
-                };
-                (result.id, cached)
-            })
-            .collect();
         let live = self.v2.sessions.get_mut(id).expect("validated session");
         live.blocks = inventory;
         live.revision += 1;
         live.generation = generation;
-        // Reuse never runs with an audit database, so keep nothing it cannot use.
-        live.cache = if self.logger.audit.is_none() {
-            cache
-        } else {
-            HashMap::new()
-        };
-        live.cache_context = context_digest;
+        live.cache = retain.then(|| CachedPass {
+            context: context_digest,
+            bytes,
+            blocks: results
+                .into_iter()
+                .zip(reports)
+                .zip(block_audit)
+                .map(|((result, report), audit)| {
+                    let cached = CachedBlock {
+                        sha256: result.sha256,
+                        clean_text: result.clean_text,
+                        manifest: result.manifest,
+                        report,
+                        audit,
+                    };
+                    (result.id, cached)
+                })
+                .collect(),
+        });
         Ok(response)
     }
 
