@@ -222,10 +222,62 @@ fn audit_accessor_accepts_only_matching_outcome_reason_pairs() {
 }
 
 #[test]
+fn audit_reports_depth_without_serializing_field_keys() {
+    use crate::{Action, ConflictTier, DocumentKind, PiiClass, RedactionEntry};
+    let entry = RedactionEntry::new(
+        "synthetic",
+        PiiClass::Name,
+        Action::Tokenize,
+        None,
+        DocumentKind::Structured,
+        false,
+        ConflictTier::None,
+        0,
+        None,
+    );
+    let mut path = FieldPath::default();
+    for depth in 0..=3 {
+        let field = FieldProvenance::new(
+            path.clone(),
+            JsonScalarType::String,
+            FieldEvidence::CallerDeclared,
+        );
+        let audit = entry.clone().with_field_provenance(&field);
+        assert_eq!(audit.field_path_depth, Some(depth));
+        assert!(!serde_json::to_string(&audit)
+            .unwrap()
+            .contains("private-key"));
+        path = path.child("private-key".into());
+    }
+}
+
+#[test]
 fn field_path_children_borrow_ancestors_and_drop_deep_paths_safely() {
     let parent = FieldPath::new(["k".repeat(1024 * 1024)]);
     let child = parent.child("0".into());
     assert_eq!(parent.segments()[0].as_ptr(), child.segments()[0].as_ptr());
     assert_eq!(child, FieldPath::new(["k".repeat(1024 * 1024), "0".into()]));
-    drop(FieldPath::new((0..100_000).map(|_| String::new())));
+    let deep = || FieldPath::new((0..100_000).map(|_| String::new()));
+    assert_eq!(deep(), deep());
+}
+
+#[test]
+fn field_path_equality_preserves_segment_boundaries_and_order() {
+    let paths: &[&[&str]] = &[
+        &[],
+        &[""],
+        &["a"],
+        &["b"],
+        &["a/b"],
+        &["a", "b"],
+        &["b", "a"],
+        &["a", "a"],
+        &["", "b"],
+    ];
+    let build = |keys: &[&str]| FieldPath::new(keys.iter().copied().map(String::from));
+    for left in paths {
+        for right in paths {
+            assert_eq!(build(left) == build(right), left == right);
+        }
+    }
 }

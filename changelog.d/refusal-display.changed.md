@@ -1,0 +1,1 @@
+- Gaze now formats substitution refusals from their existing reason codes, keeping diagnostic text and codes in sync.

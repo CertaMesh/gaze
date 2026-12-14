@@ -1,0 +1,1 @@
+- Audit entries read the field depth directly without collecting the path's keys. The audit format stays the same.

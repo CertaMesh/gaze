@@ -158,6 +158,32 @@ uv run --project scripts/bench python scripts/bench/report_metrics.py \
 
 Without `--dataset` the metadata-only holdout documents are counted as unread.
 
+### How many documents did Gaze protect completely?
+
+The [v0.17.0 candidate scorecard](../../docs/reference/benchmarks/scorecard-v0.17.0-scored-labels-v4.json.gz)
+reports zero leaked bytes in 1,956 of 2,910 holdout documents (67.2%). That
+includes 1,024 deliberately harmless controls. Even a detector that found
+nothing would pass the leak check on every control.
+
+Here is the same `policy-file` run on layer C under contract v4, split by
+what each input tests. This counts every scored byte, including punctuation,
+unlike the letter-and-digit exposure metric above.
+
+| Question | Result |
+| --- | ---: |
+| Did Gaze protect every marked byte in documents with marked data? | 932 of 1,886 (49.4%) |
+| Did Gaze avoid masking scored text in the harmless controls? | 703 of 1,024 (68.7%) |
+
+To reproduce this split, use the [saved observations](../../docs/reference/benchmarks/observations-v0.17.0.jsonl.gz)
+named by the scorecard. Count controls by `negative_category`, not by absence
+of in-contract labels. Here every other document had scored data, so subtract
+1,024 from both 1,956 and 2,910. Of the controls, 321 had false positives.
+All 2,910 observations were present and restored exactly with valid manifests,
+including the 954 with exposed bytes. Keep refusals, missing or invalid results
+and unmarked non-controls separate from successes in other runs.
+
+### Held-out panels
+
 `heldout_panels.py` runs a `gaze` binary and policy over two public corpora
 the project never tunes on and scores them with the same metrics:
 

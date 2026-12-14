@@ -1,0 +1,1 @@
+- `gaze clean` now applies flags directly to a copy of the loaded policy. Flag precedence and defaults stay the same.

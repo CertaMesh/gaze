@@ -77,6 +77,8 @@ not contain the OpenAI Privacy Filter safety net, `index` or `dashboard`.
   `crates/gaze-recognizers/src/dob_judge.rs`. Setup and runtime both verify the
   pinned bundle digest; a `[dob_judge]` policy with a missing or tampered bundle
   fails to build.
+- **Training data:** LLM-annotated Pile text with mixed source terms; see
+  question 5 under [Rights questions](#rights-questions).
 
 ### OpenAI Privacy Filter
 
@@ -134,7 +136,7 @@ Questions keep the numbers they were first recorded with. This page states no le
 
 ### Decided
 
-The project decided question 1 on 2026-12-04 and the others on 2026-12-03.
+The project decided these on 2026-12-03, except where an entry gives its own date.
 
 - **Question 1: Davlan NER training data.** Affects: Davlan NER. The
   [Davlan card](https://huggingface.co/Davlan/bert-base-multilingual-cased-ner-hrl)
@@ -160,6 +162,22 @@ The project decided question 1 on 2026-12-04 and the others on 2026-12-03.
 - **Question 3: AFL-3.0 on the ONNX conversion.** Affects: Davlan NER. The onnx-community
   mirror re-declares `afl-3.0` with no statement from Davlan. Decision: cite both
   the mirror and the base model, whose cards both declare AFL-3.0.
+- **Question 4: GLiNER conversion without a licence.** Affects: GLiNER judge. The
+  [pinned mirror card](https://huggingface.co/onnx-community/gliner_multi_pii-v1)
+  declares no licence; the
+  [base model card](https://huggingface.co/urchade/gliner_multi_pii-v1) declares
+  Apache-2.0. Gaze states no conclusion on whether Apache-2.0 covers the conversion or
+  who the licensor is. Decision (2026-12-12): the judge stays opt-in
+  (`gaze setup --dob-judge`), and this page discloses that the pinned
+  conversion declares no licence.
+- **Question 5: GLiNER training lineage.** Affects: GLiNER judge. The base model was
+  fine-tuned on `urchade/synthetic-pii-ner-mistral-v1` from
+  `urchade/gliner_multi-v2.1`, trained on `urchade/pile-mistral-v0.1` (all cards:
+  Apache-2.0). That data is LLM-annotated Pile text, whose sources have mixed
+  terms, and earlier GLiNER releases were CC-BY-NC-4.0. Gaze states no
+  conclusion on whether those terms reach the weights. Decision (2026-12-13):
+  the declared Apache-2.0 lineage is sufficient for an opt-in model; the judge
+  stays opt-in and this page discloses its training lineage.
 - **Question 6: OPF checkpoint revision.** Affects: OPF. The checkpoint was downloaded from
   Hugging Face without a revision. Decision: pin the Hugging Face revision as
   well as the checkpoint digest, and enforce the digest at runtime. Not yet
@@ -180,20 +198,8 @@ The project decided question 1 on 2026-12-04 and the others on 2026-12-03.
 
 ### Open
 
-Gaze has recorded no decision on these.
+No question on this page is open.
 
-- **Question 4: GLiNER conversion without a licence.** Affects: GLiNER judge. The
-  [pinned mirror card](https://huggingface.co/onnx-community/gliner_multi_pii-v1)
-  declares no licence; the
-  [base model card](https://huggingface.co/urchade/gliner_multi_pii-v1) declares
-  Apache-2.0. Decision needed: whether Apache-2.0 covers the conversion, and who
-  the licensor is.
-- **Question 5: GLiNER training lineage.** Affects: GLiNER judge. The base model was
-  fine-tuned on `urchade/synthetic-pii-ner-mistral-v1` from
-  `urchade/gliner_multi-v2.1`, trained on `urchade/pile-mistral-v0.1` (all cards:
-  Apache-2.0). That data is LLM-annotated Pile text, whose sources have mixed
-  terms, and earlier GLiNER releases were CC-BY-NC-4.0. Decision needed: whether
-  the declared Apache-2.0 lineage is sufficient for an opt-in model.
 
 The Nym training-data question is tracked in
 [Safety nets](../explanation/safety-net/safety-nets.md#licence-review-open).
