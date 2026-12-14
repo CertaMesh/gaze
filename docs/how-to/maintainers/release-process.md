@@ -132,6 +132,33 @@ pass. Record the released version and result in the release PR before marking
 the release complete. The pre-tag CI gate builds source paths and does not
 test installation from crates.io.
 
+## F8 performance gate
+
+The laptop F8 envelope gates the release. One receipt is not release evidence:
+judge a pair. Measure the release candidate and its `main` base on the same
+quiet laptop under the Solo `bench-machine` lease, with the same harness and
+budgets file, then run:
+
+```bash
+python3 scripts/perf/f8_envelope.py gate base.json candidate.json
+```
+
+The gate fails unless both receipts are valid, quiet and distinct (different
+commit and binary), ran the same workload, and produced byte-identical output.
+The candidate must meet every gating budget in
+[`f8-budgets.json`](../../reference/benchmarks/f8-budgets.json) on its own;
+a base miss never excuses a candidate miss.
+
+Budgets listed under an envelope's `report_only` keep their target and are
+reported on every receipt, but are held by their guard instead. For 1.0 the
+laptop re-clean p95 is report-only against its 2,000 ms target: every measured
+build misses it, and cutting re-clean cost is post-1.0 work. Its guard,
+`candidate_not_worse_than_base`, requires the candidate's re-clean p95 to be no
+higher than the base's, compared unrounded and without tolerance. Publish the
+gate output, including the target, both observed values and their delta, with
+the release evidence. The server envelope is a published receipt and does not
+gate the release.
+
 ## Pre-tag model-setup ownership gate
 
 Before tagging a release that changes model setup, dispatch `release.yml` on the

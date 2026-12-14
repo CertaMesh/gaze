@@ -2,7 +2,9 @@
 
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+
+use ort::AsPointer;
 
 use super::reuse::{self, InferenceRequest, View, WindowKey};
 
@@ -24,6 +26,14 @@ const DEFAULT_MAX_INPUT_BYTES: usize = 1024 * 1024;
 /// trades latency against CPU. Lower it with [`NymConfig::with_intra_threads`] when
 /// the caller's own thread pool needs the cores.
 pub const DEFAULT_NYM_INTRA_THREADS: NonZeroUsize = NonZeroUsize::new(4).unwrap();
+/// Window workers: threads that score a request's uncached windows in parallel on
+/// the one shared ORT session. Each window's scores do not depend on which thread
+/// ran it, and windows merge in plan order, so output does not depend on the count;
+/// `docs/reference/benchmarks/gates/nym-window-workers/` proves it for 2 and 4
+/// workers. On the F8 laptop envelope two workers cut turn p50 by about 60 ms and
+/// p99 by about 290 ms for about 80 MB more resident memory. Lower it with
+/// [`NymConfig::with_window_workers`] to trade that latency back for memory.
+pub const DEFAULT_NYM_WINDOW_WORKERS: NonZeroUsize = NonZeroUsize::new(2).unwrap();
 
 /// Configuration for the Nym-small safety net.
 #[derive(Debug, Clone)]
@@ -31,6 +41,7 @@ pub struct NymConfig {
     model_dir: PathBuf,
     operating_point: NymOperatingPoint,
     intra_threads: NonZeroUsize,
+    window_workers: NonZeroUsize,
     max_input_bytes: usize,
     expected_bundle_sha256: &'static str,
 }
@@ -42,12 +53,14 @@ impl NymConfig {
             model_dir: model_dir.into(),
             operating_point: NymOperatingPoint::op_b(),
             intra_threads: DEFAULT_NYM_INTRA_THREADS,
+            window_workers: DEFAULT_NYM_WINDOW_WORKERS,
             max_input_bytes: DEFAULT_MAX_INPUT_BYTES,
             expected_bundle_sha256: NYM_SMALL_INT8_BUNDLE_SHA256,
         }
     }
 
-    /// Reads `GAZE_NYM_MODEL_DIR` (required) and `GAZE_NYM_INTRA_THREADS` (optional).
+    /// Reads `GAZE_NYM_MODEL_DIR` (required), `GAZE_NYM_INTRA_THREADS` and
+    /// `GAZE_NYM_WINDOW_WORKERS` (both optional).
     pub fn from_env() -> Result<Self, SafetyNetError> {
         let model_dir =
             std::env::var_os("GAZE_NYM_MODEL_DIR").ok_or_else(|| SafetyNetError::Unavailable {
@@ -63,6 +76,15 @@ impl NymConfig {
                 })?;
             config = config.with_intra_threads(threads);
         }
+        if let Some(raw) = std::env::var_os("GAZE_NYM_WINDOW_WORKERS") {
+            let workers = raw
+                .to_str()
+                .and_then(|value| value.parse::<NonZeroUsize>().ok())
+                .ok_or_else(|| SafetyNetError::Unavailable {
+                    reason: "GAZE_NYM_WINDOW_WORKERS must be a positive integer".to_string(),
+                })?;
+            config = config.with_window_workers(workers);
+        }
         Ok(config)
     }
 
@@ -73,6 +95,11 @@ impl NymConfig {
 
     pub fn with_intra_threads(mut self, intra_threads: NonZeroUsize) -> Self {
         self.intra_threads = intra_threads;
+        self
+    }
+
+    pub fn with_window_workers(mut self, window_workers: NonZeroUsize) -> Self {
+        self.window_workers = window_workers;
         self
     }
 
@@ -99,6 +126,10 @@ impl NymConfig {
     pub fn intra_threads(&self) -> NonZeroUsize {
         self.intra_threads
     }
+
+    pub fn window_workers(&self) -> NonZeroUsize {
+        self.window_workers
+    }
 }
 
 /// Loaded tokenizer and ORT session.
@@ -106,7 +137,8 @@ pub(crate) struct NymOrtBackend {
     config: NymConfig,
     generation: u64,
     tokenizer: tokenizers::Tokenizer,
-    session: Mutex<ort::session::Session>,
+    /// One session; window workers call ONNX Runtime's thread-safe `Run` on it concurrently.
+    session: ort::session::Session,
     bos: u32,
     eos: u32,
 }
@@ -172,7 +204,7 @@ impl NymOrtBackend {
             config,
             generation: reuse::model_generation(),
             tokenizer,
-            session: Mutex::new(session),
+            session,
             bos,
             eos,
         })
@@ -218,7 +250,9 @@ impl NymOrtBackend {
         let chars = clean.chars().collect::<Vec<_>>();
         check_char_coverage(&chars, &offsets)?;
         let mut merger = RowMerger::new(ids.len());
-        for window in plan_windows(ids.len()) {
+        let windows = plan_windows(ids.len());
+        let mut planned = Vec::with_capacity(windows.len());
+        for window in &windows {
             let window_ids = &ids[window.clone()];
             let (start, end) = offsets[window.clone()]
                 .iter()
@@ -233,35 +267,125 @@ impl NymOrtBackend {
                 bytes,
                 window_ids,
             );
-            let probs = match reuse::get(&key) {
-                Some(rows) => {
-                    #[cfg(feature = "test-support")]
-                    if reuse::verification_enabled() {
-                        let fresh = self.run_window(window_ids)?;
-                        if !rows
-                            .iter()
-                            .flatten()
-                            .map(|p| p.to_bits())
-                            .eq(fresh.iter().flatten().map(|p| p.to_bits()))
-                        {
-                            return Err(SafetyNetError::InvalidOutput {
-                                message: "Nym reused window differs from fresh inference".into(),
-                            });
-                        }
-                        reuse::verified_window();
+            let cached = reuse::get(&key);
+            #[cfg(feature = "test-support")]
+            if let Some(rows) = &cached {
+                if reuse::verification_enabled() {
+                    let fresh = self.run_window(window_ids)?;
+                    if !rows
+                        .iter()
+                        .flatten()
+                        .map(|p| p.to_bits())
+                        .eq(fresh.iter().flatten().map(|p| p.to_bits()))
+                    {
+                        return Err(SafetyNetError::InvalidOutput {
+                            message: "Nym reused window differs from fresh inference".into(),
+                        });
                     }
-                    rows
+                    reuse::verified_window();
                 }
+            }
+            planned.push((key, cached));
+        }
+        let misses = planned
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, cached))| cached.is_none())
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        let mut fresh = self.run_windows(&windows, ids, &misses);
+        for ((window, (key, cached)), index) in windows.into_iter().zip(planned).zip(0..) {
+            let probs = match cached {
+                Some(rows) => rows,
                 None => {
-                    let rows = Arc::new(self.run_window(window_ids)?);
-                    reuse::insert(key, Arc::clone(&rows));
-                    rows
+                    let rows = fresh[index].take().expect("every miss was run")?;
+                    // A window repeated within one text was looked up before its twin's
+                    // insert. Reuse the twin's rows, as the serial lookup did, so the cache
+                    // counts the window once.
+                    match reuse::get(&key) {
+                        Some(twin) => {
+                            #[cfg(feature = "test-support")]
+                            if reuse::verification_enabled() {
+                                if !twin
+                                    .iter()
+                                    .flatten()
+                                    .map(|p| p.to_bits())
+                                    .eq(rows.iter().flatten().map(|p| p.to_bits()))
+                                {
+                                    return Err(SafetyNetError::InvalidOutput {
+                                        message: "Nym repeated window differs from its twin".into(),
+                                    });
+                                }
+                                reuse::verified_twin();
+                            }
+                            twin
+                        }
+                        None => {
+                            let rows = Arc::new(rows);
+                            reuse::insert(key, Arc::clone(&rows));
+                            rows
+                        }
+                    }
                 }
             };
             merger.add_window(window, &probs);
         }
         let scores = merger.finish()?.iter().map(PieceScore::from_row).collect();
         Ok((offsets, scores))
+    }
+
+    /// Runs the windows at `misses` on up to `window_workers` threads sharing the session.
+    /// Results come back indexed by window, so merge order never depends on scheduling.
+    #[allow(clippy::type_complexity)]
+    fn run_windows(
+        &self,
+        windows: &[std::ops::Range<usize>],
+        ids: &[u32],
+        misses: &[usize],
+    ) -> Vec<Option<Result<Vec<[f32; NUM_LABELS]>, SafetyNetError>>> {
+        let mut out = (0..windows.len()).map(|_| None).collect::<Vec<_>>();
+        let workers = self.config.window_workers.get().min(misses.len());
+        if workers <= 1 {
+            for &index in misses {
+                out[index] = Some(self.run_window(&ids[windows[index].clone()]));
+            }
+            return out;
+        }
+        // Worker threads have no perf record. The calling thread books the parallel
+        // section's wall time as ORT time, with one wait and one ORT invocation per
+        // window, so leaf clocks stay within their view's serial parent.
+        let started = std::time::Instant::now();
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let results = std::thread::scope(|scope| {
+            let handles = (0..workers)
+                .map(|_| {
+                    let next = &next;
+                    scope.spawn(move || {
+                        let mut done = Vec::new();
+                        loop {
+                            let slot = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let Some(&index) = misses.get(slot) else {
+                                break;
+                            };
+                            done.push((index, self.run_window(&ids[windows[index].clone()])));
+                        }
+                        done
+                    })
+                })
+                .collect::<Vec<_>>();
+            handles
+                .into_iter()
+                .flat_map(|handle| handle.join().expect("nym window worker panicked"))
+                .collect::<Vec<_>>()
+        });
+        let wall = started.elapsed().as_nanos().min(u64::MAX as u128);
+        gaze_types::perf_add!("nym_mutex_wait_ns", 0, misses.len());
+        gaze_types::perf_add!("nym_ort_ns", wall, misses.len());
+        gaze_types::perf_count!("nym_windows", misses.len());
+        for (index, result) in results {
+            out[index] = Some(result);
+        }
+        out
     }
 
     fn run_window(&self, ids: &[u32]) -> Result<Vec<[f32; NUM_LABELS]>, SafetyNetError> {
@@ -280,26 +404,14 @@ impl NymOrtBackend {
         let mask_tensor = ort::value::Tensor::from_array((shape, vec![1i64; seq_len]))
             .map_err(|err| runtime("attention_mask tensor failed", &err))?;
 
+        // No lock: the wait clock stays so the hook contract keeps one wait per window.
         let wait_perf = gaze_types::perf_span!("nym_mutex_wait_ns");
-        let mut session = self.session.lock().map_err(|_| SafetyNetError::Runtime {
-            message: "nym ort session lock poisoned".to_string(),
-        })?;
         drop(wait_perf);
         let ort_perf = gaze_types::perf_span!("nym_ort_ns");
         gaze_types::perf_count!("nym_windows", 1);
-        let outputs = session
-            .run(ort::inputs![
-                "input_ids" => ids_tensor,
-                "attention_mask" => mask_tensor,
-            ])
+        let logits = run_shared(&self.session, &ids_tensor, &mask_tensor)
             .map_err(|err| runtime("ort inference failed", &err))?;
         drop(ort_perf);
-        let (_, logits) = outputs
-            .iter()
-            .next()
-            .ok_or_else(|| SafetyNetError::InvalidOutput {
-                message: "nym ort returned no output tensor".to_string(),
-            })?;
         let (dims, flat) =
             logits
                 .try_extract_tensor::<f32>()
@@ -321,6 +433,56 @@ impl NymOrtBackend {
             .map(|position| softmax_row(&flat[position * NUM_LABELS..(position + 1) * NUM_LABELS]))
             .collect()
     }
+}
+
+/// One inference on a session that other threads may be running at the same time.
+///
+/// ONNX Runtime documents `OrtApi::Run` as safe to call concurrently on one session
+/// with the CPU execution provider, which is the only provider this session uses;
+/// `ort` exposes it only through `&mut Session`, so this calls it through `&Session`.
+/// The tensors are borrowed for the whole call, so the pointers taken from them stay valid.
+fn run_shared(
+    session: &ort::session::Session,
+    input_ids: &ort::value::Tensor<i64>,
+    attention_mask: &ort::value::Tensor<i64>,
+) -> Result<ort::value::DynValue, String> {
+    let inputs = [input_ids.ptr(), attention_mask.ptr()];
+    let output = session.outputs().first().ok_or("model has no output")?;
+    let output_name =
+        std::ffi::CString::new(output.name()).map_err(|_| "output name has a NUL byte")?;
+    let input_names = [c"input_ids".as_ptr(), c"attention_mask".as_ptr()];
+    let output_names = [output_name.as_ptr()];
+    let mut out: *mut ort::sys::OrtValue = std::ptr::null_mut();
+    let api = ort::api();
+    // SAFETY: `session`, both borrowed tensors, `output_name` and the static input names
+    // live for the whole call; each name array matches its value array's length; `out`
+    // receives exactly one value, which this function then owns.
+    let status = unsafe {
+        (api.Run)(
+            session.ptr().cast_mut(),
+            std::ptr::null(),
+            input_names.as_ptr(),
+            inputs.as_ptr(),
+            inputs.len(),
+            output_names.as_ptr(),
+            output_names.len(),
+            &mut out,
+        )
+    };
+    if !status.0.is_null() {
+        // SAFETY: a non-null status is owned by the caller. Its NUL-terminated message is
+        // copied before the status is released, and it is released exactly once.
+        let message = unsafe { std::ffi::CStr::from_ptr((api.GetErrorMessage)(status.0)) }
+            .to_string_lossy()
+            .into_owned();
+        unsafe { (api.ReleaseStatus)(status.0) };
+        return Err(message);
+    }
+    let out = std::ptr::NonNull::new(out).ok_or("ort returned no output value")?;
+    // SAFETY: `out` is the value Run just created and the caller now owns; `from_ptr`
+    // takes that ownership and releases it on drop, and the session handle it holds
+    // keeps the session alive as long as the value.
+    Ok(unsafe { ort::value::DynValue::from_ptr(out, Some(session.inner())) })
 }
 
 /// Drops tokens that could echo input (emails, long digit runs) from runtime error text.
