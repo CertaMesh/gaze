@@ -852,13 +852,15 @@ impl DeferredRedactions<'_> {
         Ok(slot.as_ref().expect("active audit scope").entries[mark..].to_vec())
     }
 
-    /// Buffer rows a reused block produced when it was last cleaned.
+    /// Reuse the block's decisions, but date them to this pass like fresh detections.
     fn replay(&self, entries: &[RedactionEntry]) -> Result<(), RedactionLogError> {
         let mut slot = self.0.deferred.lock().map_err(|_| audit_buffer_error())?;
         let buffer = slot.as_mut().expect("active audit scope");
-        for entry in entries {
-            buffer.reserve_entry(entry)?;
-            buffer.entries.push(entry.clone());
+        let created_at = chrono::Utc::now().timestamp_millis();
+        for mut entry in entries.iter().cloned() {
+            entry.created_at = created_at;
+            buffer.reserve_entry(&entry)?;
+            buffer.entries.push(entry);
         }
         Ok(())
     }

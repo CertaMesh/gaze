@@ -14,10 +14,11 @@ block runs the full pipeline. The response is byte for byte what cleaning every
 block would return; only `cache_hit` differs.
 
 `cache_hit: true` means no detector or safety net ran for that block in any pass
-of the request. Reuse is off for `resync`, for a daemon started with
-`--audit-db`, and for a request that adds or changes no block, so every commit
-runs the configured models at least once. A reused block's redaction rows are
-replayed from its last clean.
+of the request. Reuse is off for `resync` and for a request that adds or changes
+no block, so every commit runs the configured models at least once. With
+`--audit-db`, the daemon writes each reused block's redaction decisions and
+safety-net reports with fresh timestamps in the same transaction as the new
+blocks. An audit write failure still aborts the whole request.
 
 The retained results count against the session's v2 state budget, so a session
 with reuse holds less new input under `global_v2_state_bytes` than one without.

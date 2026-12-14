@@ -826,7 +826,6 @@ impl Daemon {
         // Resync never reuses. A request without any new or changed block runs
         // fully, so each commit invokes the configured models at least once.
         let reuse = op == "clean_blocks"
-            && self.logger.audit.is_none()
             && live.cache_context == context_digest
             && inventory.iter().any(|block| live.cached(block).is_none());
         let mut ran = vec![!reuse; inventory.len()];
@@ -1063,12 +1062,7 @@ impl Daemon {
         live.blocks = inventory;
         live.revision += 1;
         live.generation = generation;
-        // Reuse never runs with an audit database, so keep nothing it cannot use.
-        live.cache = if self.logger.audit.is_none() {
-            cache
-        } else {
-            HashMap::new()
-        };
+        live.cache = cache;
         live.cache_context = context_digest;
         Ok(response)
     }

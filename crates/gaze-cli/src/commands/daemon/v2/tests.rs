@@ -1757,19 +1757,45 @@ fn reuse_requires_the_same_context_bytes() {
 }
 
 #[test]
-fn audit_database_disables_reuse_and_retains_no_results() {
+fn reused_blocks_publish_fresh_audit_rows_in_the_same_session() {
     let dir = tempfile::tempdir().unwrap();
-    let mut d = daemon_with_audit(Some(&dir.path().join("audit.db")));
+    let path = dir.path().join("audit.db");
+    let mut d = daemon_with_audit(Some(&path));
+    d.pipeline = d.pipeline.clone().with_safety_net(ObservingNet);
+    d.safety_net_mode = SafetyNetMode::Tolerant;
     let state = open(&mut d, "audited");
-    let state = clean(&mut d, &state, vec![block("a", "alice@example.invalid")]);
-    assert!(d.v2.sessions["audited"].cache.is_empty());
+    let text = "alice@example.invalid benign";
+    let first = clean(&mut d, &state, vec![block("a", text)]);
+    let rows = audit_rows(&path, "redaction_log");
+    assert!(rows > 0);
+    assert_eq!(audit_rows(&path, "safety_net_log"), 1);
+
+    // Separate the requests at the database's millisecond resolution.
+    std::thread::sleep(Duration::from_millis(2));
+    let start = chrono::Utc::now().timestamp_millis();
     let result = clean(
         &mut d,
-        &state,
-        vec![
-            json!({"id":"a","sha256":hash("alice@example.invalid")}),
-            block("b", "bob@example.invalid"),
-        ],
+        &first,
+        vec![json!({"id":"a","sha256":hash(text)}), block("b", "next")],
     );
-    assert_eq!(hits(&result), [json!(false), json!(false)]);
+    let end = chrono::Utc::now().timestamp_millis();
+    assert_eq!(hits(&result), [json!(true), json!(false)]);
+    assert_eq!(
+        result["blocks"][0]["clean_text"],
+        first["blocks"][0]["clean_text"]
+    );
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    let session = d.v2.sessions["audited"]
+        .session
+        .audit_session_id()
+        .to_string();
+    for (table, expected) in [("redaction_log", rows), ("safety_net_log", 1)] {
+        assert_eq!(audit_rows(&path, table), expected * 2);
+        let fresh: i64 = conn.query_row(
+            &format!("SELECT count(*) FROM {table} WHERE session_id = ?1 AND created_at BETWEEN ?2 AND ?3"),
+            rusqlite::params![session, start, end],
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(fresh, expected, "{table}");
+    }
 }
