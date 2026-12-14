@@ -71,25 +71,34 @@ a support ticket and safety-net modes.
 
 ## Quickstart
 
-With Rust and `jq` installed, clean and restore a synthetic contact. Setup needs
-network access to download the pinned models:
+Try this in Bash with Rust and `jq` installed. Setup downloads the pinned
+models. The example simulates a reply locally, without calling an AI service.
 
 ```sh
 cargo install gaze-cli --version 0.17.0
 gaze setup --non-interactive
-printf 'From: %s %s <%s@%s>' Ada Example ada example.invalid | gaze clean --policy gaze.toml > clean.json
-jq -r .clean_text clean.json
-jq '{session_blob, text: .clean_text}' clean.json | gaze restore | jq -r .text
+result=$(printf 'From: %s %s <%s@%s>' Ada Example ada example.invalid | gaze clean --policy gaze.toml)
+jq -r .clean_text <<< "$result"
 ```
 
-The first line is model input; the second is restored output. For publication,
-`sed` removes session prefixes and replaces `@` with ` [at] `.
+Only send `clean_text` to the model. It looks like `From: <Name_N> <<Email_N>>`
+with a random session prefix on each token. Keep `result` private: its
+`session_blob` contains the originals.
 
-```console
-$ jq -r .clean_text clean.json | sed -E 's/<[0-9a-f]{8}:([A-Za-z]+)_[0-9]+>/<\1_N>/g'
-From: <Name_N> <<Email_N>>
-$ jq '{session_blob, text: .clean_text}' clean.json | gaze restore | jq -r .text | sed 's/@/ [at] /'
-From: Ada Example <ada [at] example.invalid>
+Change `From:` to `Reply to:` while keeping the tokens intact. Restore the
+reply locally:
+
+```sh
+jq '{session_blob, text: (.clean_text | sub("^From:"; "Reply to:"))}' <<< "$result" |
+  gaze restore | jq -r .text
+```
+
+You should see `Reply to: Ada Example <ada [at] example.invalid>` with a real
+`@`. Now change the email token’s number to one the session never issued.
+`gaze restore` rejects it with `UnknownToken` (exit 3) and prints no reply:
+
+```sh
+jq '{session_blob, text: (.clean_text | sub("Email_[0-9]+"; "Email_999"))}' <<< "$result" | gaze restore
 ```
 
 `gaze setup` verifies pinned NER and Nym bundles, writes `gaze.toml` with Nym on,
@@ -104,9 +113,6 @@ bytes, and adds 664 MiB peak memory
 ([mechanism arms](docs/reference/benchmarks/README.md#per-mechanism-arms)).
 `--dob-model-dir <path>` selects its directory. Setup checks a synthetic birth
 date before writing the policy.
-
-Send only `clean_text` to the model. Keep `clean.json` and its `session_blob`
-on your server: the blob contains originals and is needed for restore.
 
 ## Where next
 

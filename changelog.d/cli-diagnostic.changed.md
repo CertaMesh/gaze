@@ -1,0 +1,1 @@
+- The CLI now selects the error name, exit status and permitted diagnostic fields together. Existing error codes and JSON field order stay the same.
