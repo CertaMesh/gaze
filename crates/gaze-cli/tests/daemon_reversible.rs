@@ -84,6 +84,94 @@ action = "preserve"
 }
 
 #[test]
+fn private_parts_refuse_atomically_then_restore_each_declared_extent() {
+    use sha2::{Digest, Sha256};
+
+    let (_dir, policy) = policy();
+    let mut daemon = Daemon::start(&policy);
+    let profile = "private-parts-v1";
+    let opened = daemon.request(json!({"version":2,"op":"open","session_id":"parts",
+        "request_id":"open", "framing_profile":profile,"projection_id":"test-v1","cache":"blocks"}));
+    assert_eq!(opened["framing_profile"], profile, "profile admission");
+    let operation = |state: &Value, op: &str, request: &str| {
+        json!({"version":2,"op":op,"session_id":"parts","request_id":request,
+            "request_seq":state["next_request_seq"],"daemon_epoch":opened["daemon_epoch"],
+            "session_epoch":opened["session_epoch"],"pipeline_id":opened["pipeline_id"],
+            "projection_id":"test-v1","framing_profile":profile})
+    };
+    let block = |id: &str, text: &str| json!({"id":id,"sha256":format!("{:x}", Sha256::digest(text.as_bytes())),"text":text});
+    let mut request = operation(&opened, "clean_blocks", "invalid");
+    request["expected_conversation_revision"] = json!(0);
+    request["expected_manifest_generation"] = json!(0);
+    request["blocks"] = json!([
+        block("suffix", "42!"),
+        block("prefix", "clé=Qézor"),
+        block("public", "batch 42")
+    ]);
+    request["private_parts"] = json!([{"class":"name","join":"concat","pieces":[
+        {"block_id":"prefix","start":5,"end":11},{"block_id":"suffix","start":0,"end":2}
+    ]}]);
+
+    // Split the two-byte é in the second referenced block. A corrected request
+    // below must still work at the original sequence and generation.
+    let mut invalid = request.clone();
+    invalid["private_parts"][0]["pieces"]
+        .as_array_mut()
+        .unwrap()
+        .reverse();
+    invalid["private_parts"][0]["pieces"][1]["start"] = json!(7);
+    let mut missing = request.clone();
+    missing["private_parts"][0]["pieces"][1]["block_id"] = json!("absent");
+    let mut overlap = request.clone();
+    overlap["private_parts"][0]["pieces"][1] = json!({"block_id":"prefix","start":6,"end":8});
+    let mut unknown = request.clone();
+    unknown["private_parts"][0]["class"] = json!("unregistered");
+    let mut wrong_session = request.clone();
+    wrong_session["session_epoch"] = json!("other");
+    let duplicate = request
+        .to_string()
+        .replace("\"join\":", "\"join\":\"space\",\"join\":");
+    for (frame, error) in [
+        (invalid.to_string(), "ProtocolInvalid"),
+        (missing.to_string(), "ProtocolInvalid"),
+        (overlap.to_string(), "ProtocolInvalid"),
+        (unknown.to_string(), "ProtocolInvalid"),
+        (duplicate, "ProtocolInvalid"),
+        (wrong_session.to_string(), "CacheConflict"),
+    ] {
+        let refusal = daemon.request_raw(&frame);
+        assert_eq!(refusal["error"], error);
+        assert!(refusal.get("blocks").is_none());
+        assert!(!refusal.to_string().contains("Qézor"));
+        assert!(!refusal.to_string().contains("batch 42"));
+    }
+
+    request["request_id"] = json!("valid");
+    let cleaned = daemon.request(request);
+    assert_eq!(cleaned["op"], "clean_blocks");
+    assert!(!cleaned.to_string().contains("Qézor"));
+    let blocks = cleaned["blocks"].as_array().unwrap();
+    assert_eq!(blocks.len(), 3);
+    assert_eq!(blocks[2]["clean_text"], "batch 42");
+    let mut state = cleaned.clone();
+    for (index, id, prefix, suffix, expected) in [
+        (0, "suffix", "", "!", "42!"),
+        (1, "prefix", "clé=", "", "clé=Qézor"),
+    ] {
+        let leaf = &blocks[index];
+        assert_eq!(leaf["id"], id);
+        let token = leaf["tokens"][0]["token"].as_str().unwrap();
+        assert_eq!(leaf["clean_text"], format!("{prefix}{token}{suffix}"));
+        assert_ne!(leaf["clean_text"], expected);
+        let mut restore = operation(&state, "restore", id);
+        restore["minimum_manifest_generation"] = cleaned["manifest_generation"].clone();
+        restore["text"] = leaf["clean_text"].clone();
+        state = daemon.request(restore);
+        assert_eq!(state["text"], expected);
+    }
+}
+
+#[test]
 fn caller_value_too_short_refuses_without_value_or_session_mutation() {
     let (_dir, policy) = policy();
     let mut daemon = Daemon::start(&policy);
