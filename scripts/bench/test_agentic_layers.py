@@ -30,6 +30,10 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # generator_version and these hashes together: a silent corpus change would
 # make base and candidate scorecards measure different documents.
 PINNED_CORPUS_SHA256 = {
+    "dev": "c1a42a51675eef4e7fb7113048187548aa7d1e80416b99cb68e6007af76f3082",
+    "test": "f8ccdce61684ffd6326a2a4dea404c150287f0abc7ed04e8137e1396c9a70acf",
+}
+V35_CORPUS_SHA256 = {
     "dev": "dac621a1653051a6d5bc1f4119be8c067af9e497864fbe2263801b80e900bb4e",
     "test": "e445df218b207b06da9b677c0bf2da0a30327f0b6b3127576881fb43c9a62ea6",
 }
@@ -149,6 +153,8 @@ class GeneratorTests(unittest.TestCase):
 
     def test_previous_partition_documents_are_byte_identical(self) -> None:
         for partition, records in self.corpora.items():
+            v35 = agentic.records_as_of(35, records)
+            self.assertEqual(hashlib.sha256(agentic.corpus_bytes(v35)).hexdigest(), V35_CORPUS_SHA256[partition])
             v9 = agentic.records_as_of(9, records)
             self.assertEqual(hashlib.sha256(agentic.corpus_bytes(v9)).hexdigest(), V9_CORPUS_SHA256[partition])
             v8 = agentic.records_as_of(8, records)
@@ -473,6 +479,12 @@ class RepeatSliceTests(unittest.TestCase):
     def test_layer_a_and_d_records_carry_no_decoy_key(self) -> None:
         # Address cells record their benign designators as decoys.
         for record in agentic.generate("test"):
+            if record.layer == "D" and record.surface.startswith(agentic.escaped_separators.SURFACE_PREFIX):
+                # This slice annotates the complete source spelling of its benign twin.
+                decoy, = record.decoys
+                self.assertFalse(record.gold)
+                self.assertEqual(record.text.encode()[decoy.start:decoy.end], decoy.value.encode())
+                continue
             if record.surface == "inventory_count_csv":
                 (count,) = record.decoys
                 self.assertEqual(record.gold, ())
