@@ -1,0 +1,1 @@
+- Comparing structured field paths no longer builds two temporary lists of field names. Serialized paths retain their root-to-leaf order.

@@ -1,9 +1,7 @@
 use clap::ValueEnum;
 use serde::Serialize;
 
-/// Structured CLI error. Each variant maps to an exit code; only the variant
-/// name reaches stderr so raw input or plaintext blob entries never leak into
-/// caller logs.
+/// The CLI reports only the fields selected by `diagnostic`, never the raw error.
 #[derive(Debug)]
 pub(crate) enum CliError {
     StdinParse,
@@ -95,246 +93,135 @@ pub(crate) fn safety_net_fallback_code(reason: gaze_types::FallbackReason) -> &'
     }
 }
 
+// Only this projection is serializable. Adding an error requires an explicit
+// choice of exit status and which fields may leave the process.
+#[derive(Serialize)]
+struct Diagnostic<'a> {
+    error: &'static str,
+    exit: u8,
+    #[serde(flatten)]
+    fields: Fields<'a>,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Fields<'a> {
+    Bare {},
+    Line {
+        line: usize,
+    },
+    Location {
+        line: usize,
+        column: usize,
+    },
+    Schema {
+        found: &'a str,
+        supported: &'static str,
+    },
+    Detail {
+        detail: &'a str,
+    },
+    Input {
+        input: &'a str,
+    },
+    Token {
+        token: &'a str,
+    },
+    Reason {
+        reason: &'static str,
+    },
+    Variant {
+        variant: &'static str,
+    },
+    Artifact {
+        backend: &'static str,
+        path: &'a str,
+    },
+}
+
 impl CliError {
-    pub(crate) fn exit_code(&self) -> u8 {
-        match self {
-            Self::StdinParse
-            | Self::EmptyInput
-            | Self::InputTooLarge
-            | Self::InvalidEncoding
-            | Self::EvalSchema
-            | Self::EvalSchemaLine { .. }
-            | Self::EvalSchemaLocation { .. } => 1,
-            Self::PolicyConfig
-            | Self::PolicyConfigDetail(_)
-            | Self::PolicySchemaUnsupported { .. }
-            | Self::AuditPurgeIso8601 { .. }
-            | Self::SetupDetail(_)
-            | Self::SafetyNetArtifactMissing { .. }
-            | Self::SafetyNetPolicyConfigDetail(_)
-            | Self::SafetyNetUsageDetail(_) => 2,
+    fn diagnostic(&self) -> Diagnostic<'_> {
+        use Fields::*;
+        let (error, exit, fields) = match self {
+            Self::StdinParse => ("StdinParse", 1, Bare {}),
+            Self::EmptyInput => ("EmptyInput", 1, Bare {}),
+            Self::InputTooLarge => ("InputTooLarge", 1, Bare {}),
+            Self::InvalidEncoding => ("InvalidEncoding", 1, Bare {}),
+            Self::EvalSchema => ("EvalSchema", 1, Bare {}),
+            Self::EvalSchemaLine { line } => ("EvalSchema", 1, Line { line: *line }),
+            Self::EvalSchemaLocation { line, column } => (
+                "EvalSchema",
+                1,
+                Location {
+                    line: *line,
+                    column: *column,
+                },
+            ),
+            Self::PolicyConfig => ("PolicyConfig", 2, Bare {}),
+            Self::PolicyConfigDetail(detail) => ("PolicyConfig", 2, Detail { detail }),
+            Self::PolicySchemaUnsupported { found, supported } => {
+                ("PolicySchemaUnsupported", 2, Schema { found, supported })
+            }
+            Self::SafetyNetConfigDetail(detail) => ("SafetyNetConfig", 3, Detail { detail }),
+            Self::SafetyNetPolicyConfigDetail(detail) => ("SafetyNetConfig", 2, Detail { detail }),
+            Self::SafetyNetUsageDetail(detail) => ("SafetyNetUsage", 2, Detail { detail }),
+            Self::SafetyNetFailure { variant } => ("SafetyNet", 3, Variant { variant }),
+            Self::SetupDetail(detail) => ("Setup", 2, Detail { detail }),
+            Self::SafetyNetArtifactMissing { backend, path } => {
+                ("SafetyNetArtifactMissing", 2, Artifact { backend, path })
+            }
+            Self::AuditPurgeIso8601 { input } => ("AuditPurgeIso8601", 2, Input { input }),
+            Self::UnknownToken { token } => ("UnknownToken", 3, Token { token }),
+            Self::InvalidSignature => ("InvalidSignature", 3, Bare {}),
+            Self::InvalidBlobVersion => ("InvalidBlobVersion", 3, Bare {}),
+            Self::BlobExpired => ("BlobExpired", 3, Bare {}),
+            Self::Pipeline => ("Pipeline", 3, Bare {}),
+            Self::Io => ("Io", 4, Bare {}),
+            Self::PolicyOpen => ("PolicyOpen", 4, Bare {}),
+            Self::PolicyOpenDetail(detail) => ("PolicyOpen", 4, Detail { detail }),
+            Self::SessionFile(detail) => ("SessionFile", 4, Detail { detail }),
             #[cfg(feature = "index")]
-            Self::IndexNerModelMissing(_) => 2,
-            Self::SafetyNetConfigDetail(_) | Self::SafetyNetFailure { .. } => 3,
-            Self::UnknownToken { .. }
-            | Self::InvalidSignature
-            | Self::InvalidBlobVersion
-            | Self::BlobExpired
-            | Self::Pipeline
-            | Self::SafetyNetFallback { .. } => 3,
-            Self::Io | Self::PolicyOpen | Self::PolicyOpenDetail(_) | Self::SessionFile(_) => 4,
+            Self::IndexNerModelMissing(detail) => ("IndexNerModelMissing", 2, Detail { detail }),
             #[cfg(feature = "document")]
-            Self::DocumentDetail(_) => 5,
+            Self::DocumentDetail(detail) => ("Document", 5, Detail { detail }),
             #[cfg(feature = "mcp")]
-            Self::McpDetail(_) => 6,
+            Self::McpDetail(detail) => ("Mcp", 6, Detail { detail }),
             #[cfg(feature = "proxy")]
-            Self::ProxyDetail(_) => 7,
-            Self::Untransformable { .. } => 8,
+            Self::ProxyDetail(detail) => ("Proxy", 7, Detail { detail }),
+            Self::Untransformable { reason } => (
+                "Untransformable",
+                8,
+                Reason {
+                    reason: reason.as_str(),
+                },
+            ),
+            Self::SafetyNetFallback { reason } => (
+                "SafetyNetFallback",
+                3,
+                Reason {
+                    reason: safety_net_fallback_code(*reason),
+                },
+            ),
+        };
+        Diagnostic {
+            error,
+            exit,
+            fields,
         }
     }
 
-    fn variant_name(&self) -> &'static str {
-        match self {
-            Self::StdinParse => "StdinParse",
-            Self::EmptyInput => "EmptyInput",
-            Self::InputTooLarge => "InputTooLarge",
-            Self::InvalidEncoding => "InvalidEncoding",
-            Self::EvalSchema | Self::EvalSchemaLine { .. } | Self::EvalSchemaLocation { .. } => {
-                "EvalSchema"
-            }
-            Self::PolicyConfig | Self::PolicyConfigDetail(_) => "PolicyConfig",
-            Self::PolicySchemaUnsupported { .. } => "PolicySchemaUnsupported",
-            Self::SafetyNetConfigDetail(_) => "SafetyNetConfig",
-            Self::SafetyNetPolicyConfigDetail(_) => "SafetyNetConfig",
-            Self::SafetyNetUsageDetail(_) => "SafetyNetUsage",
-            Self::SafetyNetFailure { .. } => "SafetyNet",
-            Self::SetupDetail(_) => "Setup",
-            Self::SafetyNetArtifactMissing { .. } => "SafetyNetArtifactMissing",
-            #[cfg(feature = "index")]
-            Self::IndexNerModelMissing(_) => "IndexNerModelMissing",
-            Self::AuditPurgeIso8601 { .. } => "AuditPurgeIso8601",
-            Self::UnknownToken { .. } => "UnknownToken",
-            Self::InvalidSignature => "InvalidSignature",
-            Self::InvalidBlobVersion => "InvalidBlobVersion",
-            Self::BlobExpired => "BlobExpired",
-            Self::Pipeline => "Pipeline",
-            Self::Io => "Io",
-            Self::PolicyOpen | Self::PolicyOpenDetail(_) => "PolicyOpen",
-            Self::SessionFile(_) => "SessionFile",
-            #[cfg(feature = "document")]
-            Self::DocumentDetail(_) => "Document",
-            #[cfg(feature = "mcp")]
-            Self::McpDetail(_) => "Mcp",
-            #[cfg(feature = "proxy")]
-            Self::ProxyDetail(_) => "Proxy",
-            Self::Untransformable { .. } => "Untransformable",
-            Self::SafetyNetFallback { .. } => "SafetyNetFallback",
-        }
+    pub(crate) fn exit_code(&self) -> u8 {
+        self.diagnostic().exit
     }
 
     pub(crate) fn emit_stderr(&self) {
         eprintln!("{}", self.stderr_line());
     }
 
-    /// The exact stderr line `emit_stderr` prints, split out so tests pin the real emitter.
     fn stderr_line(&self) -> String {
-        match self {
-            Self::EvalSchemaLine { line } => format!(
-                r#"{{"error":"{}","exit":{},"line":{}}}"#,
-                self.variant_name(),
-                self.exit_code(),
-                line
-            ),
-            Self::EvalSchemaLocation { line, column } => format!(
-                r#"{{"error":"{}","exit":{},"line":{},"column":{}}}"#,
-                self.variant_name(),
-                self.exit_code(),
-                line,
-                column
-            ),
-            Self::PolicySchemaUnsupported { found, supported } => {
-                let found = serde_json::to_string(found)
-                    .unwrap_or_else(|_| "\"<unserializable>\"".to_string());
-                let supported = serde_json::to_string(supported)
-                    .unwrap_or_else(|_| "\"<unserializable>\"".to_string());
-                format!(
-                    r#"{{"error":"{}","exit":{},"found":{},"supported":{}}}"#,
-                    self.variant_name(),
-                    self.exit_code(),
-                    found,
-                    supported
-                )
-            }
-            Self::PolicyConfigDetail(detail)
-            | Self::PolicyOpenDetail(detail)
-            | Self::SessionFile(detail)
-            | Self::SafetyNetConfigDetail(detail)
-            | Self::SafetyNetPolicyConfigDetail(detail)
-            | Self::SafetyNetUsageDetail(detail) => {
-                let detail = serde_json::to_string(detail)
-                    .unwrap_or_else(|_| "\"<unserializable>\"".to_string());
-                format!(
-                    r#"{{"error":"{}","exit":{},"detail":{}}}"#,
-                    self.variant_name(),
-                    self.exit_code(),
-                    detail
-                )
-            }
-            #[cfg(feature = "index")]
-            Self::IndexNerModelMissing(detail) => {
-                let detail = serde_json::to_string(detail)
-                    .unwrap_or_else(|_| "\"<unserializable>\"".to_string());
-                format!(
-                    r#"{{"error":"{}","exit":{},"detail":{}}}"#,
-                    self.variant_name(),
-                    self.exit_code(),
-                    detail
-                )
-            }
-            Self::SetupDetail(detail) => {
-                let detail = serde_json::to_string(detail)
-                    .unwrap_or_else(|_| "\"<unserializable>\"".to_string());
-                format!(
-                    r#"{{"error":"{}","exit":{},"detail":{}}}"#,
-                    self.variant_name(),
-                    self.exit_code(),
-                    detail
-                )
-            }
-            Self::AuditPurgeIso8601 { input } => {
-                let input = serde_json::to_string(input)
-                    .unwrap_or_else(|_| "\"<unserializable>\"".to_string());
-                format!(
-                    r#"{{"error":"{}","exit":{},"input":{}}}"#,
-                    self.variant_name(),
-                    self.exit_code(),
-                    input
-                )
-            }
-            Self::UnknownToken { token } => {
-                let token = serde_json::to_string(token)
-                    .unwrap_or_else(|_| "\"<unserializable>\"".to_string());
-                format!(
-                    r#"{{"error":"{}","exit":{},"token":{}}}"#,
-                    self.variant_name(),
-                    self.exit_code(),
-                    token
-                )
-            }
-            Self::Untransformable { reason } => untransformable_line(*reason),
-            Self::SafetyNetFallback { reason } => format!(
-                r#"{{"error":"{}","exit":{},"reason":"{}"}}"#,
-                self.variant_name(),
-                self.exit_code(),
-                safety_net_fallback_code(*reason)
-            ),
-            Self::SafetyNetFailure { variant } => format!(
-                r#"{{"error":"{}","exit":{},"variant":"{}"}}"#,
-                self.variant_name(),
-                self.exit_code(),
-                variant
-            ),
-            Self::SafetyNetArtifactMissing { backend, path } => {
-                let path = serde_json::to_string(path)
-                    .unwrap_or_else(|_| "\"<unserializable>\"".to_string());
-                format!(
-                    r#"{{"error":"{}","exit":{},"backend":"{}","path":{}}}"#,
-                    self.variant_name(),
-                    self.exit_code(),
-                    backend,
-                    path
-                )
-            }
-            #[cfg(feature = "document")]
-            Self::DocumentDetail(detail) => {
-                let detail = serde_json::to_string(detail)
-                    .unwrap_or_else(|_| "\"<unserializable>\"".to_string());
-                format!(
-                    r#"{{"error":"{}","exit":{},"detail":{}}}"#,
-                    self.variant_name(),
-                    self.exit_code(),
-                    detail
-                )
-            }
-            #[cfg(feature = "mcp")]
-            Self::McpDetail(detail) => {
-                let detail = serde_json::to_string(detail)
-                    .unwrap_or_else(|_| "\"<unserializable>\"".to_string());
-                format!(
-                    r#"{{"error":"{}","exit":{},"detail":{}}}"#,
-                    self.variant_name(),
-                    self.exit_code(),
-                    detail
-                )
-            }
-            #[cfg(feature = "proxy")]
-            Self::ProxyDetail(detail) => {
-                let detail = serde_json::to_string(detail)
-                    .unwrap_or_else(|_| "\"<unserializable>\"".to_string());
-                format!(
-                    r#"{{"error":"{}","exit":{},"detail":{}}}"#,
-                    self.variant_name(),
-                    self.exit_code(),
-                    detail
-                )
-            }
-            _ => format!(
-                r#"{{"error":"{}","exit":{}}}"#,
-                self.variant_name(),
-                self.exit_code()
-            ),
-        }
+        serde_json::to_string(&self.diagnostic())
+            .expect("diagnostics contain only strings and integers")
     }
-}
-
-fn untransformable_line(reason: gaze_types::UntransformableReason) -> String {
-    let error = CliError::Untransformable { reason };
-    format!(
-        r#"{{"error":"{}","exit":{},"reason":"{}"}}"#,
-        error.variant_name(),
-        error.exit_code(),
-        reason.as_str()
-    )
 }
 
 #[derive(ValueEnum, Clone, Copy, Debug, Eq, PartialEq)]
@@ -364,8 +251,6 @@ mod tests {
         ] {
             let error = CliError::Untransformable { reason };
             assert_eq!(error.exit_code(), 8);
-            // The real emitter, so dropping its Untransformable arm (catch-all prints no
-            // reason) fails here.
             let line = error.stderr_line();
             assert_eq!(
                 line,
@@ -425,9 +310,45 @@ mod tests {
                 CliError::SafetyNetFailure { variant: "Timeout" },
                 r#"{"error":"SafetyNet","exit":3,"variant":"Timeout"}"#,
             ),
+            (
+                CliError::SafetyNetPolicyConfigDetail("bad policy".into()),
+                r#"{"error":"SafetyNetConfig","exit":2,"detail":"bad policy"}"#,
+            ),
+            (
+                CliError::SafetyNetConfigDetail("bad runtime".into()),
+                r#"{"error":"SafetyNetConfig","exit":3,"detail":"bad runtime"}"#,
+            ),
+            (
+                CliError::EvalSchemaLine { line: 2 },
+                r#"{"error":"EvalSchema","exit":1,"line":2}"#,
+            ),
+            (
+                CliError::PolicySchemaUnsupported {
+                    found: "v3".into(),
+                    supported: "v2",
+                },
+                r#"{"error":"PolicySchemaUnsupported","exit":2,"found":"v3","supported":"v2"}"#,
+            ),
+            (
+                CliError::SafetyNetArtifactMissing {
+                    backend: "nym",
+                    path: "a\nb".into(),
+                },
+                r#"{"error":"SafetyNetArtifactMissing","exit":2,"backend":"nym","path":"a\nb"}"#,
+            ),
+            (
+                CliError::AuditPurgeIso8601 {
+                    input: "bad".into(),
+                },
+                r#"{"error":"AuditPurgeIso8601","exit":2,"input":"bad"}"#,
+            ),
         ];
         for (error, expected) in cases {
             assert_eq!(error.stderr_line(), expected);
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(expected).unwrap()["exit"],
+                error.exit_code()
+            );
         }
     }
 }

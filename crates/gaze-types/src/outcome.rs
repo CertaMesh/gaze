@@ -118,20 +118,17 @@ pub enum PossiblySensitiveReason {
 
 /// Why a confirmed sensitive value cannot be substituted safely.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Error)]
+#[error("{}", self.as_str())]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum UntransformableReason {
     /// A JSON number has no verified text-only destination.
-    #[error("json_number_no_text_only_path")]
     JsonNumberNoTextOnlyPath,
     /// An encoded carrier has no verified reversible transformation.
-    #[error("encoded_carrier")]
     EncodedCarrier,
     /// No safe reversible rendering is available.
-    #[error("no_safe_rendering")]
     NoSafeRendering,
     /// A caller-declared value is too short for safe matching.
-    #[error("caller_value_too_short")]
     CallerValueTooShort,
 }
 
@@ -180,7 +177,7 @@ impl FieldPath {
         })))
     }
 
-    fn len(&self) -> usize {
+    pub(super) fn len(&self) -> usize {
         self.0.as_ref().map_or(0, |node| node.depth)
     }
 
@@ -188,13 +185,14 @@ impl FieldPath {
     /// Only references are materialized; ancestor key bytes are never copied.
     pub fn segments(&self) -> Vec<&str> {
         let mut segments = Vec::with_capacity(self.len());
-        let mut current = self.0.as_deref();
-        while let Some(node) = current {
-            segments.push(node.segment.as_str());
-            current = node.parent.0.as_deref();
-        }
+        segments.extend(self.leaf_to_root());
         segments.reverse();
         segments
+    }
+
+    fn leaf_to_root(&self) -> impl Iterator<Item = &str> {
+        std::iter::successors(self.0.as_deref(), |node| node.parent.0.as_deref())
+            .map(|node| node.segment.as_str())
     }
 }
 
@@ -202,18 +200,15 @@ impl FieldPath {
 impl Drop for FieldPath {
     fn drop(&mut self) {
         let mut tail = self.0.take();
-        while let Some(node) = tail {
-            match Arc::try_unwrap(node) {
-                Ok(mut node) => tail = node.parent.0.take(),
-                Err(_) => break,
-            }
+        while let Some(mut node) = tail.and_then(Arc::into_inner) {
+            tail = node.parent.0.take();
         }
     }
 }
 
 impl PartialEq for FieldPath {
     fn eq(&self, other: &Self) -> bool {
-        self.segments() == other.segments()
+        self.len() == other.len() && self.leaf_to_root().eq(other.leaf_to_root())
     }
 }
 

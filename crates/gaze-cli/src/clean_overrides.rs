@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use gaze::{NerPolicy, Policy, RulepackPolicy, SessionScope, DEFAULT_NER_THRESHOLD};
+use gaze::{Policy, SessionScope};
 
 #[derive(Debug, Clone, Default)]
 pub struct CleanOverrides {
@@ -15,51 +15,22 @@ pub struct CleanOverrides {
 impl CleanOverrides {
     pub fn apply_to(&self, policy: &Policy) -> Policy {
         let mut resolved = policy.clone();
-        resolved.session.scope = self
-            .session_scope
-            .clone()
-            .or(Some(policy.session.scope.clone()))
-            .unwrap_or(SessionScope::Persistent);
-
-        let policy_ner = policy.ner.as_ref();
-        let ner_model_dir = self
-            .ner_model_dir
-            .clone()
-            .or_else(|| policy_ner.and_then(|ner| ner.model_dir.clone()))
-            .or(None);
-        let ner_locale = self
-            .ner_locale
-            .clone()
-            .or_else(|| policy_ner.and_then(|ner| ner.locale.clone()))
-            .or(None);
-        let ner_threshold = policy_ner
-            .map(|ner| ner.threshold)
-            .unwrap_or(DEFAULT_NER_THRESHOLD);
-        resolved.ner = if policy_ner.is_some() || ner_model_dir.is_some() || ner_locale.is_some() {
-            let mut ner = NerPolicy::default();
-            ner.model_dir = ner_model_dir;
-            ner.locale = ner_locale;
-            ner.threshold = ner_threshold;
-            Some(ner)
-        } else {
-            None
-        };
-
-        resolved.rulepacks = RulepackPolicy::default();
-        // The flag replaces the policy's selection. The policy value is already
-        // resolved: the loader defaults an omitted `[policy.rulepacks]` to
-        // `["core"]`, and the policy-less path seeds the same default.
-        resolved.rulepacks.bundled = self
-            .rulepack_bundled
-            .clone()
-            .unwrap_or_else(|| policy.rulepacks.bundled.clone());
-        resolved.rulepacks.paths = if self.rulepack_paths.is_empty() {
-            policy.rulepacks.paths.clone()
-        } else {
-            self.rulepack_paths.clone()
-        };
-        resolved.rulepacks.auto_activate_locale_gated =
-            policy.rulepacks.auto_activate_locale_gated || self.auto_activate_locale_gated;
+        if let Some(scope) = &self.session_scope {
+            resolved.session.scope.clone_from(scope);
+        }
+        if let Some(dir) = &self.ner_model_dir {
+            resolved.ner.get_or_insert_default().model_dir = Some(dir.clone());
+        }
+        if let Some(locale) = &self.ner_locale {
+            resolved.ner.get_or_insert_default().locale = Some(locale.clone());
+        }
+        if let Some(bundled) = &self.rulepack_bundled {
+            resolved.rulepacks.bundled.clone_from(bundled);
+        }
+        if !self.rulepack_paths.is_empty() {
+            resolved.rulepacks.paths.clone_from(&self.rulepack_paths);
+        }
+        resolved.rulepacks.auto_activate_locale_gated |= self.auto_activate_locale_gated;
         resolved
     }
 }
@@ -67,7 +38,7 @@ impl CleanOverrides {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gaze::{Action, RuleSpec, SessionPolicy};
+    use gaze::{Action, NerPolicy, RuleSpec, RulepackPolicy, SessionPolicy};
 
     fn policy() -> Policy {
         let mut session = SessionPolicy::default();
@@ -90,6 +61,21 @@ mod tests {
         policy.ner = Some(ner);
         policy.rulepacks = rulepacks;
         policy
+    }
+
+    #[test]
+    fn partial_overrides_keep_unrelated_policy_settings() {
+        let mut base = policy();
+        base.rulepacks.auto_activate_locale_gated = true;
+        let cli = CleanOverrides {
+            ner_locale: Some("en-GB".into()),
+            rulepack_bundled: Some(vec![]),
+            ..Default::default()
+        };
+        let mut expected = base.clone();
+        expected.ner.as_mut().unwrap().locale = Some("en-GB".into());
+        expected.rulepacks.bundled.clear();
+        assert_eq!(cli.apply_to(&base), expected);
     }
 
     #[test]
