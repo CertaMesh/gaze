@@ -3351,28 +3351,39 @@ pub enum Action {
     Preserve,
 }
 
-impl Action {
-    /// Returns the canonical audit-row spelling.
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Tokenize => "tokenize",
-            Self::Redact => "redact",
-            Self::FormatPreserve => "format_preserve",
-            Self::Generalize => "generalize",
-            Self::Preserve => "preserve",
-        }
-    }
+macro_rules! audit_spellings {
+    (ALL; $($variant:ident => $code:literal),+ $(,)?) => {
+        /// Every variant, for closed-vocabulary checks (component ledger records).
+        #[doc(hidden)]
+        pub const ALL: &'static [Self] = &[$(Self::$variant),+];
 
-    /// Parses a canonical audit-row spelling.
-    pub fn from_canonical_str(value: &str) -> Option<Self> {
-        match value {
-            "tokenize" => Some(Self::Tokenize),
-            "redact" => Some(Self::Redact),
-            "format_preserve" => Some(Self::FormatPreserve),
-            "generalize" => Some(Self::Generalize),
-            "preserve" => Some(Self::Preserve),
-            _ => None,
+        audit_spellings! { $($variant => $code),+ }
+    };
+    ($($variant:ident => $code:literal),+ $(,)?) => {
+        /// Returns the canonical audit-row spelling.
+        pub fn as_str(&self) -> &'static str {
+            match self {
+                $(Self::$variant => $code,)+
+            }
         }
+
+        /// Parses a canonical audit-row spelling.
+        pub fn from_canonical_str(value: &str) -> Option<Self> {
+            match value {
+                $($code => Some(Self::$variant),)+
+                _ => None,
+            }
+        }
+    };
+}
+
+impl Action {
+    audit_spellings! {
+        Tokenize => "tokenize",
+        Redact => "redact",
+        FormatPreserve => "format_preserve",
+        Generalize => "generalize",
+        Preserve => "preserve",
     }
 
     /// Position in the fail-closed strictness order, higher is stricter:
@@ -3484,105 +3495,27 @@ pub enum ConflictTier {
 }
 
 impl ConflictTier {
-    /// Every variant, for closed-vocabulary checks (component ledger records).
-    #[doc(hidden)]
-    pub const ALL: &'static [Self] = &[
-        Self::None,
-        Self::ClassPriority,
-        Self::RulePriority,
-        Self::Score,
-        Self::SpanLength,
-        Self::Validator,
-        Self::SameClassContainment,
-        Self::ValidatorVeto,
-        Self::CollisionPolicy,
-        Self::AnchoredContext,
-        Self::StructuredContainment,
-        Self::ContainmentPrecedence,
-        Self::ProtectionOverride,
-        Self::RecognizerId,
-        Self::Merged,
-        Self::Redact,
-        Self::Resolve,
-        Self::Fallback,
-        Self::ManifestSweep,
-    ];
-
-    /// Fails to compile when a variant is added without extending [`Self::ALL`].
-    #[allow(dead_code)]
-    const fn all_is_exhaustive(value: Self) {
-        match value {
-            Self::None
-            | Self::ClassPriority
-            | Self::RulePriority
-            | Self::Score
-            | Self::SpanLength
-            | Self::Validator
-            | Self::SameClassContainment
-            | Self::ValidatorVeto
-            | Self::CollisionPolicy
-            | Self::AnchoredContext
-            | Self::StructuredContainment
-            | Self::ContainmentPrecedence
-            | Self::ProtectionOverride
-            | Self::RecognizerId
-            | Self::Merged
-            | Self::Redact
-            | Self::Resolve
-            | Self::Fallback
-            | Self::ManifestSweep => {}
-        }
-    }
-
-    /// Returns the canonical audit-row spelling.
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::None => "none",
-            Self::ClassPriority => "class_priority",
-            Self::RulePriority => "rule_priority",
-            Self::Score => "score",
-            Self::SpanLength => "span_length",
-            Self::Validator => "validator",
-            Self::SameClassContainment => "same_class_containment",
-            Self::ValidatorVeto => "validator_veto",
-            Self::CollisionPolicy => "collision_policy",
-            Self::AnchoredContext => "anchored_context",
-            Self::StructuredContainment => "structured_containment",
-            Self::ContainmentPrecedence => "containment_precedence",
-            Self::ProtectionOverride => "protection_override",
-            Self::RecognizerId => "recognizer_id",
-            Self::Merged => "merged",
-            Self::Redact => "redact",
-            Self::Resolve => "resolve",
-            Self::Fallback => "fallback",
-            Self::ManifestSweep => "manifest_sweep",
-        }
-    }
-
-    /// Parses a canonical audit-row spelling.
-    pub fn from_canonical_str(value: &str) -> Option<Self> {
-        match value {
-            "none" => Some(Self::None),
-            "class_priority" => Some(Self::ClassPriority),
-            "rule_priority" => Some(Self::RulePriority),
-            "score" => Some(Self::Score),
-            "span_length" => Some(Self::SpanLength),
-            "validator" => Some(Self::Validator),
-            "same_class_containment" => Some(Self::SameClassContainment),
-            "validator_veto" => Some(Self::ValidatorVeto),
-            "collision_policy" => Some(Self::CollisionPolicy),
-            "anchored_context" => Some(Self::AnchoredContext),
-            "structured_containment" => Some(Self::StructuredContainment),
-            "containment_precedence" => Some(Self::ContainmentPrecedence),
-            "protection_override" => Some(Self::ProtectionOverride),
-            "recognizer_id" => Some(Self::RecognizerId),
-            "merged" => Some(Self::Merged),
-            "redact" => Some(Self::Redact),
-            "resolve" => Some(Self::Resolve),
-            "fallback" => Some(Self::Fallback),
-            "manifest_sweep" => Some(Self::ManifestSweep),
-            _ => None,
-        }
+    audit_spellings! {
+        ALL;
+        None => "none",
+        ClassPriority => "class_priority",
+        RulePriority => "rule_priority",
+        Score => "score",
+        SpanLength => "span_length",
+        Validator => "validator",
+        SameClassContainment => "same_class_containment",
+        ValidatorVeto => "validator_veto",
+        CollisionPolicy => "collision_policy",
+        AnchoredContext => "anchored_context",
+        StructuredContainment => "structured_containment",
+        ContainmentPrecedence => "containment_precedence",
+        ProtectionOverride => "protection_override",
+        RecognizerId => "recognizer_id",
+        Merged => "merged",
+        Redact => "redact",
+        Resolve => "resolve",
+        Fallback => "fallback",
+        ManifestSweep => "manifest_sweep",
     }
 }
 
@@ -3606,25 +3539,11 @@ pub enum FallbackReason {
 }
 
 impl FallbackReason {
-    /// Returns the canonical audit-row and JSON spelling.
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::OverlapConflict => "overlap_conflict",
-            Self::ValidatorVeto => "validator_veto",
-            Self::AnchorMissing => "anchor_missing",
-            Self::ResidualSuspect => "residual_suspect",
-        }
-    }
-
-    /// Parses a canonical audit-row spelling.
-    pub fn from_canonical_str(value: &str) -> Option<Self> {
-        match value {
-            "overlap_conflict" => Some(Self::OverlapConflict),
-            "validator_veto" => Some(Self::ValidatorVeto),
-            "anchor_missing" => Some(Self::AnchorMissing),
-            "residual_suspect" => Some(Self::ResidualSuspect),
-            _ => None,
-        }
+    audit_spellings! {
+        OverlapConflict => "overlap_conflict",
+        ValidatorVeto => "validator_veto",
+        AnchorMissing => "anchor_missing",
+        ResidualSuspect => "residual_suspect",
     }
 }
 
@@ -3639,21 +3558,9 @@ pub enum DocumentKind {
 }
 
 impl DocumentKind {
-    /// Returns the canonical audit-row spelling.
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Structured => "structured",
-            Self::Text => "text",
-        }
-    }
-
-    /// Parses a canonical audit-row spelling.
-    pub fn from_canonical_str(value: &str) -> Option<Self> {
-        match value {
-            "structured" => Some(Self::Structured),
-            "text" => Some(Self::Text),
-            _ => None,
-        }
+    audit_spellings! {
+        Structured => "structured",
+        Text => "text",
     }
 }
 
@@ -4795,58 +4702,69 @@ mod redaction_logger_tests {
 
     #[test]
     fn audit_enum_canonical_forms_round_trip() {
-        for value in [
-            Action::Tokenize,
-            Action::Redact,
-            Action::FormatPreserve,
-            Action::Generalize,
-            Action::Preserve,
+        for (value, code) in [
+            (Action::Tokenize, "tokenize"),
+            (Action::Redact, "redact"),
+            (Action::FormatPreserve, "format_preserve"),
+            (Action::Generalize, "generalize"),
+            (Action::Preserve, "preserve"),
         ] {
-            assert_eq!(Action::from_canonical_str(value.as_str()), Some(value));
+            assert_eq!(value.as_str(), code);
+            assert_eq!(Action::from_canonical_str(code), Some(value));
         }
-        for value in [
-            ConflictTier::None,
-            ConflictTier::ClassPriority,
-            ConflictTier::RulePriority,
-            ConflictTier::Score,
-            ConflictTier::SpanLength,
-            ConflictTier::Validator,
-            ConflictTier::SameClassContainment,
-            ConflictTier::ValidatorVeto,
-            ConflictTier::CollisionPolicy,
-            ConflictTier::AnchoredContext,
-            ConflictTier::StructuredContainment,
-            ConflictTier::ContainmentPrecedence,
-            ConflictTier::ProtectionOverride,
-            ConflictTier::RecognizerId,
-            ConflictTier::Merged,
-            ConflictTier::Redact,
-            ConflictTier::Resolve,
-            ConflictTier::Fallback,
-            ConflictTier::ManifestSweep,
+        let tiers = [
+            (ConflictTier::None, "none"),
+            (ConflictTier::ClassPriority, "class_priority"),
+            (ConflictTier::RulePriority, "rule_priority"),
+            (ConflictTier::Score, "score"),
+            (ConflictTier::SpanLength, "span_length"),
+            (ConflictTier::Validator, "validator"),
+            (ConflictTier::SameClassContainment, "same_class_containment"),
+            (ConflictTier::ValidatorVeto, "validator_veto"),
+            (ConflictTier::CollisionPolicy, "collision_policy"),
+            (ConflictTier::AnchoredContext, "anchored_context"),
+            (
+                ConflictTier::StructuredContainment,
+                "structured_containment",
+            ),
+            (
+                ConflictTier::ContainmentPrecedence,
+                "containment_precedence",
+            ),
+            (ConflictTier::ProtectionOverride, "protection_override"),
+            (ConflictTier::RecognizerId, "recognizer_id"),
+            (ConflictTier::Merged, "merged"),
+            (ConflictTier::Redact, "redact"),
+            (ConflictTier::Resolve, "resolve"),
+            (ConflictTier::Fallback, "fallback"),
+            (ConflictTier::ManifestSweep, "manifest_sweep"),
+        ];
+        assert_eq!(ConflictTier::ALL, tiers.map(|(tier, _)| tier));
+        for (tier, code) in tiers {
+            assert_eq!(tier.as_str(), code);
+            assert_eq!(ConflictTier::from_canonical_str(code), Some(tier));
+        }
+        for (value, code) in [
+            (DocumentKind::Structured, "structured"),
+            (DocumentKind::Text, "text"),
         ] {
-            assert_eq!(
-                ConflictTier::from_canonical_str(value.as_str()),
-                Some(value)
-            );
+            assert_eq!(value.as_str(), code);
+            assert_eq!(DocumentKind::from_canonical_str(code), Some(value));
         }
-        for value in [DocumentKind::Structured, DocumentKind::Text] {
-            assert_eq!(
-                DocumentKind::from_canonical_str(value.as_str()),
-                Some(value)
-            );
-        }
-        for value in [
-            FallbackReason::OverlapConflict,
-            FallbackReason::ValidatorVeto,
-            FallbackReason::AnchorMissing,
-            FallbackReason::ResidualSuspect,
+        for (value, code) in [
+            (FallbackReason::OverlapConflict, "overlap_conflict"),
+            (FallbackReason::ValidatorVeto, "validator_veto"),
+            (FallbackReason::AnchorMissing, "anchor_missing"),
+            (FallbackReason::ResidualSuspect, "residual_suspect"),
         ] {
-            assert_eq!(
-                FallbackReason::from_canonical_str(value.as_str()),
-                Some(value)
-            );
+            assert_eq!(value.as_str(), code);
+            assert_eq!(FallbackReason::from_canonical_str(code), Some(value));
         }
+        assert_eq!(Action::from_canonical_str(" tokenize"), None);
+        assert_eq!(ConflictTier::from_canonical_str("None"), None);
+        assert_eq!(ConflictTier::from_canonical_str("unknown"), None);
+        assert_eq!(DocumentKind::from_canonical_str(""), None);
+        assert_eq!(FallbackReason::from_canonical_str("ValidatorVeto"), None);
     }
 
     #[test]
