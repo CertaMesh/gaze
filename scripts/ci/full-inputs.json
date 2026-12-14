@@ -968,6 +968,7 @@
     "docs/reference/dashboard/accessibility-and-visual-verification.md",
     "docs/reference/dashboard/browser-security.md",
     "docs/reference/f1-supported-workflows.md",
+    "docs/reference/known-limitations-1.0.md",
     "docs/reference/mcp-host-clean-equality.json",
     "docs/reference/mcp-host-context-mutations.md",
     "docs/reference/mcp-host-context-verification.md",
