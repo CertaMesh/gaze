@@ -118,20 +118,17 @@ pub enum PossiblySensitiveReason {
 
 /// Why a confirmed sensitive value cannot be substituted safely.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Error)]
+#[error("{}", self.as_str())]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum UntransformableReason {
     /// A JSON number has no verified text-only destination.
-    #[error("json_number_no_text_only_path")]
     JsonNumberNoTextOnlyPath,
     /// An encoded carrier has no verified reversible transformation.
-    #[error("encoded_carrier")]
     EncodedCarrier,
     /// No safe reversible rendering is available.
-    #[error("no_safe_rendering")]
     NoSafeRendering,
     /// A caller-declared value is too short for safe matching.
-    #[error("caller_value_too_short")]
     CallerValueTooShort,
 }
 
@@ -180,7 +177,7 @@ impl FieldPath {
         })))
     }
 
-    fn len(&self) -> usize {
+    pub(super) fn len(&self) -> usize {
         self.0.as_ref().map_or(0, |node| node.depth)
     }
 
