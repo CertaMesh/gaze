@@ -3976,9 +3976,8 @@ impl RedactionEntry {
     /// Attach only structural depth and closed evidence. Object keys may contain PII
     /// and never enter the audit entry, its Debug output, or its serialization.
     pub fn with_field_provenance(mut self, provenance: &FieldProvenance) -> Self {
-        self.field_path_depth = Some(
-            u32::try_from(provenance.path.segments().len()).expect("field path depth fits u32"),
-        );
+        self.field_path_depth =
+            Some(u32::try_from(provenance.path.len()).expect("field path depth fits u32"));
         self.field_evidence = Some(provenance.evidence);
         self
     }

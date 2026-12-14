@@ -177,7 +177,7 @@ impl FieldPath {
         })))
     }
 
-    fn len(&self) -> usize {
+    pub(super) fn len(&self) -> usize {
         self.0.as_ref().map_or(0, |node| node.depth)
     }
 
