@@ -1,4 +1,6 @@
-#![cfg(feature = "index")]
+// `gaze index search` always needs an output safety net; these tests use a mock OPF with a
+// stand-in checkpoint, which only the test-only `gaze-opf-fixture` executable accepts.
+#![cfg(all(feature = "index", feature = "opf-test-fixture"))]
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -12,6 +14,13 @@ use serial_test::file_serial;
 #[path = "support/token_assertions.rs"]
 mod token_assertions;
 use token_assertions::without_tokens;
+
+#[path = "support/opf_checkpoint.rs"]
+mod opf_checkpoint;
+use opf_checkpoint::{
+    opf_checkpoint_digest, opf_fixture_bin, write_opf_checkpoint_artifacts,
+    OPF_CHECKPOINT_DIGEST_ENV,
+};
 
 const DOMAIN: &str = "local_owner/support_notes/v1";
 const TEST_INDEX_KEY: &str = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
@@ -1161,7 +1170,7 @@ fn gaze_index_command(env: &IndexEnv) -> Command {
 }
 
 fn gaze_index_command_with_key(env: &IndexEnv, index_key: &str) -> Command {
-    let mut command = Command::cargo_bin("gaze").expect("gaze bin");
+    let mut command = Command::new(opf_fixture_bin());
     command
         .args(["index", "--safety-net", "openai-filter", "--opf-command"])
         .arg(&env.opf)
@@ -1175,6 +1184,7 @@ fn gaze_index_command_with_key(env: &IndexEnv, index_key: &str) -> Command {
         .env_remove("GAZE_NYM_MODEL_DIR")
         .env_remove("GAZE_OPENAI_FILTER_OPF")
         .env_remove("OPF_CHECKPOINT")
+        .env(OPF_CHECKPOINT_DIGEST_ENV, opf_checkpoint_digest())
         .env("GAZE_INDEX_KEY", index_key);
     command
 }
@@ -1225,11 +1235,70 @@ fn index_env(temp: &tempfile::TempDir, body: &str) -> IndexEnv {
     let checkpoint = temp.path().join("opf-checkpoint");
     fs::create_dir_all(&checkpoint).expect("checkpoint dir");
     fs::set_permissions(&checkpoint, fs::Permissions::from_mode(0o700)).expect("chmod checkpoint");
+    write_opf_checkpoint_artifacts(&checkpoint);
     IndexEnv {
         ner_dir,
         opf,
         checkpoint,
     }
+}
+
+/// `gaze index` compares the OPF checkpoint with the pinned upstream bundle, so a search
+/// against any other checkpoint is refused instead of running that model.
+#[test]
+#[file_serial(gaze_subprocess)]
+fn index_search_with_an_unpinned_opf_checkpoint_fails_closed() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let corpus = temp.path().join("corpus");
+    let index = temp.path().join("owner-index");
+    let index_env = index_ner(&temp);
+    fs::create_dir_all(&corpus).expect("corpus dir");
+    fs::write(corpus.join("alpha.md"), "Email: alice@example.invalid\n").expect("write alpha");
+    let ingest = gaze_index_command(&index_env)
+        .arg("ingest")
+        .arg(&corpus)
+        .args(["--domain", DOMAIN, "--index-path"])
+        .arg(&index)
+        .output()
+        .expect("run index ingest");
+    assert!(
+        ingest.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&ingest.stderr)
+    );
+
+    let search = |pinned: bool| {
+        let mut command = gaze_index_command(&index_env);
+        if !pinned {
+            command.env_remove(OPF_CHECKPOINT_DIGEST_ENV);
+        }
+        command
+            .args(["search", "alice@example.invalid"])
+            .args(["--class", "email", "--domain", DOMAIN, "--index-path"])
+            .arg(&index)
+            .output()
+            .expect("run index search")
+    };
+
+    // Control: the same search succeeds while the checkpoint matches the expected digest.
+    let accepted = search(true);
+    assert!(
+        accepted.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&accepted.stderr)
+    );
+
+    let refused = search(false);
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert_eq!(refused.status.code(), Some(2), "stderr={stderr}");
+    assert!(
+        refused.stdout.is_empty(),
+        "a refused search must not print hits"
+    );
+    assert!(
+        stderr.contains("index search failed closed"),
+        "stderr={stderr}"
+    );
 }
 
 #[test]

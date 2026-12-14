@@ -20,6 +20,9 @@ use token_assertions::without_tokens;
 mod proxy_health;
 use proxy_health::proxy_answers_health;
 
+#[path = "support/opf_checkpoint.rs"]
+mod opf_checkpoint;
+
 const PARITY_INPUT: &str = "id ES-TEST-123456 track Sonnenlied";
 
 fn write_cross_verb_parity_policy() -> (tempfile::TempDir, std::path::PathBuf) {
@@ -1123,7 +1126,7 @@ fn daemonized_proxy_start_fails_closed_when_the_policy_cannot_be_loaded() {
 // ---------------------------------------------------------------------------
 
 /// The Pass-3 safety-net subprocess budget, mirroring `safety_net_cli.rs`.
-#[cfg(feature = "safety-net-openai")]
+#[cfg(feature = "opf-test-fixture")]
 fn safety_net_timeout_ms() -> String {
     let seconds = std::env::var("GAZE_TEST_SUBPROCESS_TIMEOUT_SECS")
         .map(|value| {
@@ -1136,7 +1139,7 @@ fn safety_net_timeout_ms() -> String {
     seconds.saturating_mul(1_000).to_string()
 }
 
-#[cfg(feature = "safety-net-openai")]
+#[cfg(feature = "opf-test-fixture")]
 fn write_executable(path: &Path, body: &str) {
     fs::write(path, body).unwrap();
     #[cfg(unix)]
@@ -1149,7 +1152,7 @@ fn write_executable(path: &Path, body: &str) {
 /// A policy that tokenizes nothing in the fixtures below, so the daemon's
 /// `clean_text` is byte-identical to the request text and any difference is
 /// attributable to the Pass-3 safety net rather than to Pass-1 detection.
-#[cfg(feature = "safety-net-openai")]
+#[cfg(feature = "opf-test-fixture")]
 fn write_preserve_default_policy() -> (tempfile::TempDir, PathBuf) {
     let dir = tempdir().unwrap();
     let path = dir.path().join("policy.toml");
@@ -1172,7 +1175,32 @@ action = "preserve"
 /// Drives one JSONL request through a `gaze daemon` started with `extra_args`
 /// and returns the single parsed response line.
 fn daemon_request(policy: &Path, extra_args: &[String], text: &str) -> (Value, Output) {
-    let mut child = Command::new(assert_cmd::cargo::cargo_bin("gaze"))
+    daemon_request_with(
+        Command::new(assert_cmd::cargo::cargo_bin("gaze")),
+        policy,
+        extra_args,
+        text,
+    )
+}
+
+/// [`daemon_request`] through the test-only executable that accepts the stand-in OPF checkpoint.
+#[cfg(feature = "opf-test-fixture")]
+fn opf_daemon_request(policy: &Path, extra_args: &[String], text: &str) -> (Value, Output) {
+    let mut command = Command::new(opf_checkpoint::opf_fixture_bin());
+    command.env(
+        opf_checkpoint::OPF_CHECKPOINT_DIGEST_ENV,
+        opf_checkpoint::opf_checkpoint_digest(),
+    );
+    daemon_request_with(command, policy, extra_args, text)
+}
+
+fn daemon_request_with(
+    mut command: Command,
+    policy: &Path,
+    extra_args: &[String],
+    text: &str,
+) -> (Value, Output) {
+    let mut child = command
         .args(["daemon", "--policy", policy.to_str().unwrap()])
         .args(extra_args)
         .args(["--idle-timeout", "30"])
@@ -1205,7 +1233,7 @@ fn daemon_request(policy: &Path, extra_args: &[String], text: &str) -> (Value, O
 
 /// An `opf` stand-in that reports nothing: a backend with no coverage for the
 /// text it is handed.
-#[cfg(feature = "safety-net-openai")]
+#[cfg(feature = "opf-test-fixture")]
 fn write_blind_opf(dir: &Path) -> PathBuf {
     let path = dir.join("blind-opf");
     write_executable(&path, &echoing_opf_script("[]"));
@@ -1214,14 +1242,14 @@ fn write_blind_opf(dir: &Path) -> PathBuf {
 
 /// An `opf` stand-in reporting `spans`. The OPF adapter only accepts output that echoes the
 /// exact text it analysed.
-#[cfg(feature = "safety-net-openai")]
+#[cfg(feature = "opf-test-fixture")]
 fn echoing_opf_script(spans: &str) -> String {
     format!(
         "#!/bin/sh\nexec python3 -c 'import json,sys; print(json.dumps({{\"text\": open(\"/dev/stdin\", encoding=\"utf-8\").read(), \"detected_spans\": json.loads(sys.argv[1])}}))' '{spans}'\n"
     )
 }
 
-#[cfg(feature = "safety-net-openai")]
+#[cfg(feature = "opf-test-fixture")]
 fn opf_checkpoint(dir: &Path) -> PathBuf {
     let path = dir.join("opf-checkpoint");
     fs::create_dir(&path).unwrap();
@@ -1230,13 +1258,14 @@ fn opf_checkpoint(dir: &Path) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
     }
+    opf_checkpoint::write_opf_checkpoint_artifacts(&path);
     path
 }
 
 /// The default `refuse` fallback answers a residual it cannot tokenize (here a name-class
 /// sub-word) with a typed `SafetyNetFallback` error and no text. An explicit `redact` fallback
 /// keeps its old behavior and answers.
-#[cfg(feature = "safety-net-openai")]
+#[cfg(feature = "opf-test-fixture")]
 #[test]
 #[file_serial(gaze_subprocess)]
 fn daemon_default_fallback_refuses_a_residual_it_cannot_tokenize() {
@@ -1254,7 +1283,7 @@ fn daemon_default_fallback_refuses_a_residual_it_cannot_tokenize() {
         format!("--openai-filter-command={}", opf.display()),
         format!("--openai-filter-checkpoint={}", checkpoint.display()),
     ];
-    let (refused, output) = daemon_request(&policy, &args, "Plain text");
+    let (refused, output) = opf_daemon_request(&policy, &args, "Plain text");
     assert_eq!(
         refused["error"],
         "SafetyNetFallback",
@@ -1267,7 +1296,7 @@ fn daemon_default_fallback_refuses_a_residual_it_cannot_tokenize() {
 
     let mut redact = args;
     redact.push("--safety-net-fallback=redact".to_string());
-    let (answered, _output) = daemon_request(&policy, &redact, "Plain text");
+    let (answered, _output) = opf_daemon_request(&policy, &redact, "Plain text");
     assert_eq!(answered["clean_text"], "Plain text", "{answered}");
 }
 
@@ -1278,7 +1307,7 @@ fn daemon_default_fallback_refuses_a_residual_it_cannot_tokenize() {
 /// reports nothing for the locale it does not cover, and the document ships.
 /// The registry resolves by locale and refuses to hand on a document no
 /// registered backend covers.
-#[cfg(feature = "safety-net-openai")]
+#[cfg(feature = "opf-test-fixture")]
 #[test]
 #[file_serial(gaze_subprocess)]
 fn daemon_single_backend_ships_what_the_registry_refuses() {
@@ -1298,7 +1327,7 @@ fn daemon_single_backend_ships_what_the_registry_refuses() {
         format!("--openai-filter-command={}", opf.display()),
         format!("--openai-filter-checkpoint={}", checkpoint.display()),
     ];
-    let (shipped, output) = daemon_request(&policy, &single_backend, german);
+    let (shipped, output) = opf_daemon_request(&policy, &single_backend, german);
     assert_eq!(
         shipped["clean_text"],
         german,
@@ -1316,7 +1345,7 @@ fn daemon_single_backend_ships_what_the_registry_refuses() {
         format!("--opf-checkpoint={}", checkpoint.display()),
         "--opf-locales=en-US".to_string(),
     ];
-    let (refused, _output) = daemon_request(&policy, &registry, german);
+    let (refused, _output) = opf_daemon_request(&policy, &registry, german);
     assert_eq!(
         refused["error"], "Unavailable",
         "the registry must refuse a locale no registered backend covers: {refused}"
@@ -1333,7 +1362,7 @@ fn daemon_single_backend_ships_what_the_registry_refuses() {
 /// of the answer. Without the registry flags the identical daemon returns the
 /// same name verbatim, so this pins that the flags are acted on rather than
 /// accepted and dropped.
-#[cfg(feature = "safety-net-openai")]
+#[cfg(feature = "opf-test-fixture")]
 #[test]
 #[file_serial(gaze_subprocess)]
 fn daemon_safety_net_registry_finding_is_enforced_not_merely_parsed() {
@@ -1361,7 +1390,7 @@ fn daemon_safety_net_registry_finding_is_enforced_not_merely_parsed() {
         format!("--opf-checkpoint={}", checkpoint.display()),
         "--opf-locales=de-DE".to_string(),
     ];
-    let (caught, output) = daemon_request(&policy, &registry, text);
+    let (caught, output) = opf_daemon_request(&policy, &registry, text);
     let clean_text = caught["clean_text"].as_str().unwrap_or_else(|| {
         panic!(
             "registry run must answer; response={caught}, stderr={}",
@@ -1374,7 +1403,7 @@ fn daemon_safety_net_registry_finding_is_enforced_not_merely_parsed() {
     );
 
     // Same daemon, same document, registry flags withheld.
-    let (missed, output) = daemon_request(&policy, &["--locale=de-DE".to_string()], text);
+    let (missed, output) = opf_daemon_request(&policy, &["--locale=de-DE".to_string()], text);
     assert_eq!(
         missed["clean_text"],
         text,

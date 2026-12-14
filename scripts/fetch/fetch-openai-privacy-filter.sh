@@ -4,8 +4,8 @@
 # OPF currently publishes source plus a checkpoint downloaded by the `opf`
 # command. It does not publish GitHub release binaries, so this script pins the
 # source commit and installs the CLI from that content-addressed tree. The
-# checkpoint bundle SHA256 matches the runtime pin in the Rust adapter. The
-# downloader promotes the upstream `original/` subtree, locks permissions, and
+# checkpoint comes from a pinned Hugging Face revision, and its bundle SHA256
+# matches the runtime pin in the Rust adapter. The downloader promotes the upstream `original/` subtree, locks permissions, and
 # verifies the same ordered four-file manifest before executing the model.
 #
 # Usage:
@@ -22,6 +22,8 @@ OPF_REPO="openai/privacy-filter"
 OPF_COMMIT_SHA="f7f00ca7fb869683eb732c010299d901457f19c3"
 OPF_CHECKPOINT_BUNDLE_SHA256="4680158333621f3f344f58366f59612d52eff67ce6f46cff7becede5be1853ae"
 OPF_MODEL_REPO="openai/privacy-filter"
+# Hugging Face revision whose original/ files hash to the bundle pin above.
+OPF_MODEL_REVISION="7ffa9a043d54d1be65afb281eddf0ffbe629385b"
 OPF_REQUIRED_ARTIFACTS="config.json dtypes.json model.safetensors viterbi_calibration.json"
 
 # ---- Destination -------------------------------------------------------------
@@ -141,8 +143,9 @@ if [ "$missing_checkpoint" -eq 1 ]; then
     log "checkpoint is incomplete and original/ already exists; remove or repair ${CHECKPOINT_DIR}"
     exit 5
   fi
-  log "downloading pinned-by-digest checkpoint from ${OPF_MODEL_REPO}"
+  log "downloading checkpoint from ${OPF_MODEL_REPO} at revision ${OPF_MODEL_REVISION}"
   "$VENV_DIR/bin/hf" download "$OPF_MODEL_REPO" \
+    --revision "$OPF_MODEL_REVISION" \
     --include "original/*" \
     --local-dir "$CHECKPOINT_DIR"
   for artifact in $OPF_REQUIRED_ARTIFACTS; do
