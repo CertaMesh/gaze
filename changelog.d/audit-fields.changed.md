@@ -1,0 +1,1 @@
+- Audit JSON now uses one ordered list to count and write fields. Existing field names, order, nulls and omissions stay the same.

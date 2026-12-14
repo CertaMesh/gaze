@@ -3741,146 +3741,61 @@ impl Serialize for RedactionEntry {
     {
         use serde::ser::SerializeStruct;
 
-        let mut len = 14;
-        len += [
-            self.outcome.is_some(),
-            self.outcome_reason.is_some(),
-            self.field_path_depth.is_some(),
-            self.field_evidence.is_some(),
-        ]
-        .into_iter()
-        .filter(|present| *present)
-        .count();
-        if self.recognizer_id.is_some() {
-            len += 1;
+        // One ordered allowlist drives both the struct length and the emitted fields.
+        // Some(&optional) keeps legacy nulls; a bare None omits the field.
+        macro_rules! fields {
+            ($($name:ident: $value:expr),+ $(,)?) => {{
+                $(let $name = $value;)+
+                let len = [$($name.is_some()),+].into_iter().filter(|present| *present).count();
+                let mut state = serializer.serialize_struct("RedactionEntry", len)?;
+                $(if let Some(value) = $name {
+                    state.serialize_field(stringify!($name), &value)?;
+                })+
+                state.end()
+            }};
         }
-        if self.recognizer_version_id.is_some() {
-            len += 1;
+
+        fields! {
+            source: Some(&self.source),
+            outcome: self.outcome,
+            outcome_reason: self.outcome_reason,
+            field_path_depth: self.field_path_depth,
+            field_evidence: self.field_evidence,
+            recognizer_id: self.recognizer_id.as_ref(),
+            recognizer_version_id: self.recognizer_version_id.as_ref(),
+            class: Some(self.class.to_canonical_str()),
+            action: Some(self.action.as_str()),
+            field_name: Some(&self.field_name),
+            document_kind: Some(self.document_kind.as_str()),
+            conflict_loser: Some(self.conflict_loser),
+            decided_by: Some(self.decided_by.as_str()),
+            created_at: Some(self.created_at),
+            session_id: Some(&self.session_id),
+            validator_fail_reason: Some(&self.validator_fail_reason),
+            ambiguity_record: Some(&self.ambiguity_record),
+            collision_family: Some(&self.collision_family),
+            collision_variant: Some(&self.collision_variant),
+            fallback_triggered: Some(&self.fallback_triggered),
+            provenance_stage: self.provenance_stage.as_ref(),
+            provenance_model_id: self.provenance_model_id.as_ref(),
+            provenance_model_version: self.provenance_model_version.as_ref(),
+            provenance_artifact_sha256: self.provenance_artifact_sha256.as_ref(),
+            provenance_tokenizer_sha256: self.provenance_tokenizer_sha256.as_ref(),
+            provenance_locale_resolved: self.provenance_locale_resolved.as_ref(),
+            provenance_locale_match_kind: self.provenance_locale_match_kind.as_ref(),
+            provenance_canonical_class: self.provenance_canonical_class.as_ref(),
+            provenance_native_class: self.provenance_native_class.as_ref(),
+            provenance_confidence: self.provenance_confidence.as_ref(),
+            provenance_merged_from: self.provenance_merged_from.as_ref(),
+            backend_silently_dropped: self.backend_silently_dropped.as_ref(),
+            restore_policy: self.restore_policy.as_ref(),
+            restore_decision: self.restore_decision.as_ref(),
+            restore_unknown_token_count: self.restore_unknown_token_count,
+            restore_manifest_bypass_count: self.restore_manifest_bypass_count,
+            restore_fresh_pii_count: self.restore_fresh_pii_count,
+            restore_trap_shape_count: self.restore_trap_shape_count,
+            restore_phase_mask: self.restore_phase_mask,
         }
-        len += [
-            self.provenance_stage.as_ref(),
-            self.provenance_model_id.as_ref(),
-            self.provenance_model_version.as_ref(),
-            self.provenance_artifact_sha256.as_ref(),
-            self.provenance_tokenizer_sha256.as_ref(),
-            self.provenance_locale_resolved.as_ref(),
-            self.provenance_locale_match_kind.as_ref(),
-            self.provenance_canonical_class.as_ref(),
-            self.provenance_native_class.as_ref(),
-            self.provenance_confidence.as_ref(),
-            self.provenance_merged_from.as_ref(),
-        ]
-        .into_iter()
-        .filter(|value| value.is_some())
-        .count();
-        if self.backend_silently_dropped.is_some() {
-            len += 1;
-        }
-        len += [self.restore_policy.as_ref(), self.restore_decision.as_ref()]
-            .into_iter()
-            .filter(|value| value.is_some())
-            .count();
-        len += [
-            self.restore_unknown_token_count.is_some(),
-            self.restore_manifest_bypass_count.is_some(),
-            self.restore_fresh_pii_count.is_some(),
-            self.restore_phase_mask.is_some(),
-            self.restore_trap_shape_count.is_some(),
-        ]
-        .into_iter()
-        .filter(|value| *value)
-        .count();
-        let mut state = serializer.serialize_struct("RedactionEntry", len)?;
-        state.serialize_field("source", &self.source)?;
-        if let Some(value) = self.outcome {
-            state.serialize_field("outcome", &value)?;
-        }
-        if let Some(value) = self.outcome_reason {
-            state.serialize_field("outcome_reason", &value)?;
-        }
-        if let Some(value) = self.field_path_depth {
-            state.serialize_field("field_path_depth", &value)?;
-        }
-        if let Some(value) = self.field_evidence {
-            state.serialize_field("field_evidence", &value)?;
-        }
-        if let Some(recognizer_id) = &self.recognizer_id {
-            state.serialize_field("recognizer_id", recognizer_id)?;
-        }
-        if let Some(recognizer_version_id) = &self.recognizer_version_id {
-            state.serialize_field("recognizer_version_id", recognizer_version_id)?;
-        }
-        state.serialize_field("class", &self.class.to_canonical_str())?;
-        state.serialize_field("action", self.action.as_str())?;
-        state.serialize_field("field_name", &self.field_name)?;
-        state.serialize_field("document_kind", self.document_kind.as_str())?;
-        state.serialize_field("conflict_loser", &self.conflict_loser)?;
-        state.serialize_field("decided_by", self.decided_by.as_str())?;
-        state.serialize_field("created_at", &self.created_at)?;
-        state.serialize_field("session_id", &self.session_id)?;
-        state.serialize_field("validator_fail_reason", &self.validator_fail_reason)?;
-        state.serialize_field("ambiguity_record", &self.ambiguity_record)?;
-        state.serialize_field("collision_family", &self.collision_family)?;
-        state.serialize_field("collision_variant", &self.collision_variant)?;
-        state.serialize_field("fallback_triggered", &self.fallback_triggered)?;
-        if let Some(value) = &self.provenance_stage {
-            state.serialize_field("provenance_stage", value)?;
-        }
-        if let Some(value) = &self.provenance_model_id {
-            state.serialize_field("provenance_model_id", value)?;
-        }
-        if let Some(value) = &self.provenance_model_version {
-            state.serialize_field("provenance_model_version", value)?;
-        }
-        if let Some(value) = &self.provenance_artifact_sha256 {
-            state.serialize_field("provenance_artifact_sha256", value)?;
-        }
-        if let Some(value) = &self.provenance_tokenizer_sha256 {
-            state.serialize_field("provenance_tokenizer_sha256", value)?;
-        }
-        if let Some(value) = &self.provenance_locale_resolved {
-            state.serialize_field("provenance_locale_resolved", value)?;
-        }
-        if let Some(value) = &self.provenance_locale_match_kind {
-            state.serialize_field("provenance_locale_match_kind", value)?;
-        }
-        if let Some(value) = &self.provenance_canonical_class {
-            state.serialize_field("provenance_canonical_class", value)?;
-        }
-        if let Some(value) = &self.provenance_native_class {
-            state.serialize_field("provenance_native_class", value)?;
-        }
-        if let Some(value) = &self.provenance_confidence {
-            state.serialize_field("provenance_confidence", value)?;
-        }
-        if let Some(value) = &self.provenance_merged_from {
-            state.serialize_field("provenance_merged_from", value)?;
-        }
-        if let Some(dropped) = &self.backend_silently_dropped {
-            state.serialize_field("backend_silently_dropped", dropped)?;
-        }
-        if let Some(value) = &self.restore_policy {
-            state.serialize_field("restore_policy", value)?;
-        }
-        if let Some(value) = &self.restore_decision {
-            state.serialize_field("restore_decision", value)?;
-        }
-        if let Some(value) = self.restore_unknown_token_count {
-            state.serialize_field("restore_unknown_token_count", &value)?;
-        }
-        if let Some(value) = self.restore_manifest_bypass_count {
-            state.serialize_field("restore_manifest_bypass_count", &value)?;
-        }
-        if let Some(value) = self.restore_fresh_pii_count {
-            state.serialize_field("restore_fresh_pii_count", &value)?;
-        }
-        if let Some(value) = self.restore_trap_shape_count {
-            state.serialize_field("restore_trap_shape_count", &value)?;
-        }
-        if let Some(value) = self.restore_phase_mask {
-            state.serialize_field("restore_phase_mask", &value)?;
-        }
-        state.end()
     }
 }
 
