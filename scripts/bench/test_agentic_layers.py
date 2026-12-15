@@ -30,8 +30,16 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # generator_version and these hashes together: a silent corpus change would
 # make base and candidate scorecards measure different documents.
 PINNED_CORPUS_SHA256 = {
+    "dev": "4d3bf8950fcc391963e6b21ac0592ada8ef2bd6f4430af41f04590163c4df78c",
+    "test": "bb9963abc63555ea3e5f034c7f9d6e0f0e1791174b68650149ecd1403bf79ac3",
+}
+V35_CORPUS_SHA256 = {
     "dev": "dac621a1653051a6d5bc1f4119be8c067af9e497864fbe2263801b80e900bb4e",
     "test": "e445df218b207b06da9b677c0bf2da0a30327f0b6b3127576881fb43c9a62ea6",
+}
+V31_CORPUS_SHA256 = {
+    "dev": "1a4d44deff1a09c5020ee80db548698de292bc7ca25524206fe66a846feaf27b",
+    "test": "8380d500b949265ef5e01f9a8b801819fd8d83373474f87abcdc535a4df33944",
 }
 # v9: everything before the URL cells.
 V9_CORPUS_SHA256 = {
@@ -149,6 +157,10 @@ class GeneratorTests(unittest.TestCase):
 
     def test_previous_partition_documents_are_byte_identical(self) -> None:
         for partition, records in self.corpora.items():
+            v35 = agentic.records_as_of(35, records)
+            self.assertEqual(hashlib.sha256(agentic.corpus_bytes(v35)).hexdigest(), V35_CORPUS_SHA256[partition])
+            v31 = agentic.records_as_of(31, records)
+            self.assertEqual(hashlib.sha256(agentic.corpus_bytes(v31)).hexdigest(), V31_CORPUS_SHA256[partition])
             v9 = agentic.records_as_of(9, records)
             self.assertEqual(hashlib.sha256(agentic.corpus_bytes(v9)).hexdigest(), V9_CORPUS_SHA256[partition])
             v8 = agentic.records_as_of(8, records)
@@ -1728,7 +1740,8 @@ class ContractTests(unittest.TestCase):
         dob = [d for d in applied if d.excluded_spans]
         self.assertTrue(dob)
         self.assertTrue(all(
-            d.cell and ("|dob|" in d.cell or "|birth_date_cue|" in d.cell or "|dob_sentence_break" in d.cell)
+            d.cell and any(family in d.cell for family in (
+                "|dob|", "|birth_date_cue|", "|dob_sentence_break", "|clinical_birth_date|"))
             for d in dob
         ))
 

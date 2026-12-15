@@ -2040,7 +2040,9 @@ Relative to Linux reuse, the [built-in rule certification specification](specifi
 
 The chat branch's [v32 cells](specifications/75331b401559d44ee4aeb1530f625b1231df256be989028b21293250d2cbdffd.json), [rule vocabulary](specifications/a1573ead260cc4e07852bc92a4514bc7c3e09d1697f0218a0b7904f8a5eb5d62.json), [v33 boundary cells](specifications/b12892ef5bd7ae7fcec863583fc3943b9e2e0717222c5f0ada3811ae02a92875.json), [corrected controls](specifications/6344230f48555654e039e7a401e3eef72768eae3a1da32a06128e87b2700fb4d.json) and [per-layer identities](specifications/e89688e904336bc3a4e8de8e90c5c199a1a295f13f9cc5d1d50cc9f2f10ed9ce.json) predate their integration with main's [comma-address](specifications/19722b334c63c29d707352bd4955e71101c71a0f7480d6bda62e4231dbdd6417.json) and [prose-ID populations](specifications/f2680df580d999cb7363c3f4f245bf7acbc5a4a4a0e92517a8cb51c69ba75bd2.json).
 
-For generator v35, the [current specification](specifications/db362ba5e402ff9ae9b9025df7333063fad6b1a3ba0240e263404986b7a24ad8.json) measures those populations with the current harness.
+For generator v35, the [Darwin specification](specifications/db362ba5e402ff9ae9b9025df7333063fad6b1a3ba0240e263404986b7a24ad8.json) measures those populations with the current harness.
+
+For this clinical branch, the [current specification](specifications/f9fc198db8eb5fd06c7ed8610b880db7908b855388d0d78bdf877793ceafd882.json) adds the [clinical branch v32 cells](specifications/135d115a6e04073b766111d3f0b2355164883e1d1ed8b412a16484422e83dd44.json) to v35. Both v35 partitions reconstruct byte-for-byte.
 
 Final protection evidence optionally carries `protection_outcome`, serialized
 from `ProtectionOutcome`. `PossiblySensitive(reason)` protection counts
@@ -2593,6 +2595,12 @@ byte-for-byte; its contract is frozen as
 | --- | ---: | ---: | ---: | ---: |
 | v30 | 19,687 | 8,832 | 12,611 | 41,130 |
 | v31 | 19,917 | 9,032 | 12,801 | 41,750 |
+| clinical branch v32 | 19,977 | 9,082 | 12,801 | 41,860 |
+
+The clinical branch’s v32 adds German clinical birth markers and national telephone formats,
+with dated list items, encounter dates, lab ranges and dosing schedules as
+counterweights. Gold covers the date or telephone value alone. Telephone gold
+uses valid BNetzA media numbers; it does not measure parser-invalid phone recall.
 
 No release has been measured on generator v31 yet. The v30 history rows above
 stay bound to the v30 specification; the v31 backfill runs outside the PR
