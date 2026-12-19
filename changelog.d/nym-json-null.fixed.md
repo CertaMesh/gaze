@@ -1,0 +1,1 @@
+- Nym no longer treats a bare `null` value as a username in a strictly parsed JSON object or array scanned as text with no manifest spans. Quoted values, keys and malformed JSON remain eligible for detection.
