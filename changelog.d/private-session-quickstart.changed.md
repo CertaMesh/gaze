@@ -1,0 +1,1 @@
+- The quickstart keeps the restore session out of `clean.json` and shows how to restore an edited reply and reject an unknown token.

@@ -185,13 +185,14 @@ impl FieldPath {
     /// Only references are materialized; ancestor key bytes are never copied.
     pub fn segments(&self) -> Vec<&str> {
         let mut segments = Vec::with_capacity(self.len());
-        let mut current = self.0.as_deref();
-        while let Some(node) = current {
-            segments.push(node.segment.as_str());
-            current = node.parent.0.as_deref();
-        }
+        segments.extend(self.leaf_to_root());
         segments.reverse();
         segments
+    }
+
+    fn leaf_to_root(&self) -> impl Iterator<Item = &str> {
+        std::iter::successors(self.0.as_deref(), |node| node.parent.0.as_deref())
+            .map(|node| node.segment.as_str())
     }
 }
 
@@ -199,18 +200,15 @@ impl FieldPath {
 impl Drop for FieldPath {
     fn drop(&mut self) {
         let mut tail = self.0.take();
-        while let Some(node) = tail {
-            match Arc::try_unwrap(node) {
-                Ok(mut node) => tail = node.parent.0.take(),
-                Err(_) => break,
-            }
+        while let Some(mut node) = tail.and_then(Arc::into_inner) {
+            tail = node.parent.0.take();
         }
     }
 }
 
 impl PartialEq for FieldPath {
     fn eq(&self, other: &Self) -> bool {
-        self.segments() == other.segments()
+        self.len() == other.len() && self.leaf_to_root().eq(other.leaf_to_root())
     }
 }
 
