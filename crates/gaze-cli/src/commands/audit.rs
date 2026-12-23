@@ -194,15 +194,15 @@ pub(crate) fn export(
 pub(crate) fn purge(args: PurgeArgs) -> std::result::Result<(), CliError> {
     let before = parse_iso8601_utc_epoch_ms(&args.before)?;
     let logger = SqliteLogger::new(&args.audit_db).map_err(|_| CliError::Pipeline)?;
-    let matched = logger
-        .count_before(before)
-        .map_err(|_| CliError::Pipeline)?;
-    let deleted = if args.dry_run {
-        0
+    let (matched, deleted) = if args.dry_run {
+        let matched = logger.count_before(before).map_err(|_| CliError::Pipeline)?;
+        (matched, 0)
     } else {
-        logger
+        // A separate count can see an older snapshot than the DELETE.
+        let deleted = logger
             .purge_before(before)
-            .map_err(|_| CliError::Pipeline)?
+            .map_err(|_| CliError::Pipeline)?;
+        (deleted, deleted)
     };
     let json = serde_json::to_string(&PurgeResponse {
         dry_run: args.dry_run,
