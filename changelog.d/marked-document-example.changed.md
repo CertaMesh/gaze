@@ -1,0 +1,1 @@
+- The benchmark guide explains how to count fully protected documents separately from harmless controls using saved v0.17.0 results.
