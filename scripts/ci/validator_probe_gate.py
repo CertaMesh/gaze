@@ -8,7 +8,7 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts/bench"))
-from gaze_bench_score import build_validator_probe  # noqa: E402
+from run_no_opf_benchmark import build_validator_probe  # noqa: E402
 
 
 def check_versions(root: Path) -> None:
@@ -36,7 +36,7 @@ def main() -> None:
     started = time.monotonic()
     check_versions(ROOT)
     print("Validator probe workspace versions match", flush=True)
-    binary = build_validator_probe(ROOT)
+    binary = build_validator_probe(ROOT, release=False)
     print(f"Canonical locked validator probe build passed: {binary}", flush=True)
     print(f"Validator probe gate wall time: {time.monotonic() - started:.2f}s")
 

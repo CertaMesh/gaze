@@ -3,7 +3,7 @@
 We will build a Rust program that sends tokens to a mock model and restores
 its reply with the original session snapshot. Allow ten minutes.
 
-You need Cargo and Rust 1.89 or newer. Start outside an existing Cargo workspace.
+You need Cargo and Rust 1.100 or newer. Start outside an existing Cargo workspace.
 For the CLI path, start with
 [Your first pseudonymization](first-pseudonymization.md).
 

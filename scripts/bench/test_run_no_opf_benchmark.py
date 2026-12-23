@@ -637,8 +637,10 @@ class PolicyNerSettingsTests(unittest.TestCase):
     def test_release_validator_probe_uses_release_profile(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            (root / "rust-toolchain.toml").write_text('[toolchain]\nchannel = "subject-test"\n')
 
             def build(command, **_kwargs):
+                self.assertEqual(command[:4], ["rustup", "run", "subject-test", "cargo"])
                 self.assertIn("--release", command)
                 binary = runner.validator_probe_binary(root, release=True)
                 binary.parent.mkdir(parents=True)

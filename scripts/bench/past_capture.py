@@ -59,6 +59,22 @@ def key(*, harness_root, release_root, args, binary, probe, receipt, spec,
     harness, reason = runner.source_tree_identity(harness_root)
     if harness is None:
         raise ValueError(reason)
+    inputs, dependencies = effective_inputs(harness_root, release_root, args, binary, probe, parameters, environment)
+    # For historical release replay the probe belongs to the measuring checkout.
+    validator = {'source': identity.tree(harness_root / 'scripts/bench/validator_recall_probe'),
+                 'binary': inputs['files']['validator_binary']}
+    return {'format': FORMAT, 'binary_sha256': inputs['files']['detector_binary'],
+            'benchmark': {'layer_specs': specs.layer_specs(spec), 'validator': validator},
+            'subject': {'release_tag': tag, 'build': receipt},
+            'execution': {'parameters': parameters, 'inputs': inputs,
+                          'capture_protocol': specs.capture_protocol(args),
+                          'response_validation': specs.response_validation(args),
+                          'document_ids_sha256': identity.digest(list(document_ids)),
+                          'policy_dependencies': dependencies, 'model_bundles': bundles}}
+
+
+def effective_inputs(harness_root, release_root, args, binary, probe, parameters, environment):
+    import run_no_opf_benchmark as runner
     # Initially qualify the same policy-driven native producer as the base cache.
     # Older config-specific model defaults do not have a complete input closure.
     if parameters['configs'] != ['policy-file'] or args.policy is None:
@@ -90,21 +106,10 @@ def key(*, harness_root, release_root, args, binary, probe, receipt, spec,
     for value in args.model_bundle:
         name, path, _ = value.split('=')
         models['bundle:' + name] = Path(path).expanduser()
-    # The detached validator belongs to the measuring checkout, never the release.
-    validator_sources = harness_root / 'scripts/bench/validator_recall_probe'
-    # The probe's sources and bytes identify it; the harness commit does not.
-    validator = {'source': identity.tree(validator_sources), 'binary': identity.file_digest(probe)}
     dependencies = agentic.policy_dependency_provenance(policy_path, release_root, policy)
     inputs = identity.snapshot(files=files, models=models, environment=environment,
                                runtime=identity.native_runtime({'detector': binary, 'validator': probe}))
-    return {'format': FORMAT, 'binary_sha256': inputs['files']['detector_binary'],
-            'benchmark': {'layer_specs': specs.layer_specs(spec), 'validator': validator},
-            'subject': {'release_tag': tag, 'build': receipt},
-            'execution': {'parameters': parameters, 'inputs': inputs,
-                          'capture_protocol': specs.capture_protocol(args),
-                          'response_validation': specs.response_validation(args),
-                          'document_ids_sha256': identity.digest(list(document_ids)),
-                          'policy_dependencies': dependencies, 'model_bundles': bundles}}
+    return inputs, dependencies
 
 
 def validate_binding(card, header, key, *, version=None):

@@ -223,7 +223,7 @@ def main():
         for before, _ in edits:
             if originals[path].decode().count(before) != 1:
                 raise SystemExit(f"{name}: expected exactly one mutation site")
-    base = dict(os.environ, RUSTUP_TOOLCHAIN="1.96.0", GAZE_DISABLE_OS_KEYSTORE="1")
+    base = dict(os.environ, RUSTUP_TOOLCHAIN="1.100.1", GAZE_DISABLE_OS_KEYSTORE="1")
     base.setdefault("CARGO_BUILD_JOBS", "2")
     for variable in BLESS:
         base.pop(variable, None)
