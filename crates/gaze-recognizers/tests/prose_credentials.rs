@@ -82,6 +82,13 @@ fn token_metadata_does_not_hide_a_repeat() {
 }
 
 #[test]
+fn a_base64_continuation_is_not_token_metadata() {
+    for value in ["Lantern123456789+Blue7", "Lantern123456789/Blue7=="] {
+        assert_credential(&format!("API key: {value}"), "security_token", value);
+    }
+}
+
+#[test]
 fn quoted_token_keeps_internal_punctuation() {
     assert_credential(
         r#"The access code is "Lantern42!Blue7"."#,
