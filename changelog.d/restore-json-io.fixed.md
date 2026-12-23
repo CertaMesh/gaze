@@ -1,0 +1,1 @@
+- `gaze restore` now reports `Io` (exit 4) when it cannot write JSON to stdout, matching text mode and `gaze clean`.

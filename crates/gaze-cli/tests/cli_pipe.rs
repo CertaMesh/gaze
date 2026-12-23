@@ -821,6 +821,27 @@ fn restore_prefixed_bare_adjacency_keeps_unknowns_and_raw_token_text_separate() 
 // 1. Roundtrip
 // -----------------------------------------------------------------------
 
+#[cfg(target_os = "linux")]
+#[test]
+fn restore_json_reports_output_failure_as_io() {
+    let (text, session_blob, _) = clean_ok("sample@example.invalid");
+    let dir = tempdir().unwrap();
+    let input = dir.path().join("request.json");
+    fs::write(
+        &input,
+        json!({"text":text,"session_blob":session_blob}).to_string(),
+    )
+    .unwrap();
+    let output = std::process::Command::new(assert_cmd::cargo::cargo_bin("gaze"))
+        .arg("restore")
+        .stdin(fs::File::open(input).unwrap())
+        .stdout(fs::File::options().write(true).open("/dev/full").unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(4));
+    assert_eq!(output.stderr, b"{\"error\":\"Io\",\"exit\":4}\n");
+}
+
 #[test]
 fn t01_roundtrip_email_tokenized_then_restored() {
     let input = "Contact Alice at alice@example.invalid for details.";
