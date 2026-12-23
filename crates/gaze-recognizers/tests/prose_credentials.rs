@@ -66,19 +66,30 @@ fn assert_no_credential(raw: &str) {
 }
 
 #[test]
-fn token_metadata_does_not_hide_a_repeat() {
+fn token_metadata_and_optional_padding_do_not_hide_a_repeat() {
     let core = core();
-    let session = Session::new(Scope::Ephemeral).unwrap();
-    let token = ("security_token".to_owned(), "Lantern123456789".to_owned());
-    let raw = "API key: Lantern123456789:enabled\nAgain: Lantern123456789";
-    assert_eq!(
-        credentials_in(&core, &session, raw),
-        [token.clone(), token.clone()]
-    );
-    assert_eq!(
-        credentials_in(&core, &session, "Again: Lantern123456789"),
-        [token]
-    );
+    for (key, suffix) in [
+        ("Lantern123456789", ":enabled"),
+        ("Lantern123456Q", "=="),
+        ("Lantern12345678", "="),
+    ] {
+        let session = Session::new(Scope::Ephemeral).unwrap();
+        let token = ("security_token".to_owned(), key.to_owned());
+        let repeat = format!("Again: {key}");
+        let raw = format!("API key: {key}{suffix}\n{repeat}");
+        assert_eq!(
+            credentials_in(&core, &session, &raw),
+            [token.clone(), token.clone()]
+        );
+        assert_eq!(credentials_in(&core, &session, &repeat), [token]);
+    }
+}
+
+#[test]
+fn a_base64_continuation_is_not_token_metadata() {
+    for value in ["Lantern123456789+Blue7", "Lantern123456789/Blue7=="] {
+        assert_credential(&format!("API key: {value}"), "security_token", value);
+    }
 }
 
 #[test]
