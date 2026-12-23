@@ -620,10 +620,15 @@ pattern = '''(?x)
 |(?:^|[^[:alnum:]_+])0[1-9]\d{2}[\s./-]*\d{5}\b
 |(?:^|[^[:alnum:]_+])((?:\+49[\s.-]*|0)[1-9]\d{1,4}[\s./-]*\d(?:[\s./-]*\d){4,10})\b
 |(?i:\b(?:rückruf|tel\.?|telefon|handy|mobil(?:nummer)?|fax|durchwahl|rufnummer|erreichbar[\p{Zs}\t]+unter))[:\p{Zs}\t]*
-  (\(0[1-9]\d{1,4}\)[\p{Zs}\t]*\d(?:[\p{Zs}\t./-]*\d){4,10})\b
+  # Accept space grouping to line end. In prose, a bare space can start
+  # another number whose area code would validate as part of this one.
+  (?:
+    (\(0[1-9]\d{1,4}\)[\p{Zs}\t]*\d(?:[\p{Zs}\t./-]*\d){4,10})\.?[\p{Zs}\t]*(?m:\r?$)
+  | (\(0[1-9]\d{1,4}\)[\p{Zs}\t]*\d(?:(?:[\p{Zs}\t]*[./-][\p{Zs}\t]*)?\d){4,10})\b
+  )
 |(?m:^[\p{Zs}\t]*(\(0[1-9]\d{1,4}\)[\p{Zs}\t]*\d(?:[\p{Zs}\t./-]*\d){4,10})[\p{Zs}\t]*\r?$)
 '''
-capture_groups = [1, 2, 3]
+capture_groups = [1, 2, 3, 4]
 
 [recognizers.validator]
 kind = "e164_phone_national_de"

@@ -359,6 +359,9 @@ fn german_clinical_markers_protect_only_the_value() {
         // BNetzA Mitteilung 148/2021: reserved Berlin and Frankfurt landlines.
         ("Rückruf: {}.", "(030) 23125 - 167", "phone"),
         ("Mobilnummer: {}", "(030) 23125 - 167", "phone"),
+        ("Rückruf: {} 120 mg/dl", "(030) 23125 - 167", "phone"),
+        ("Rückruf: {}", "(030) 23125 167", "phone"),
+        ("Rückruf: {}.", "(030) 23125 167", "phone"),
         ("{}", "(030) 23125.167", "phone"),
         ("{}", "(030) 23125/167", "phone"),
         ("{}", "069/90009-241", "phone"),
@@ -383,6 +386,14 @@ fn german_clinical_markers_protect_only_the_value() {
     ] {
         assert_eq!(clean_and_restore(&pipeline, text), text);
     }
+}
+
+#[test]
+fn parenthesized_phone_does_not_take_the_next_area_code() {
+    let text = "Rückruf: (030) 23125 - 167 069/90009-241";
+    let cleaned = clean_and_restore(&pipeline(), text);
+    assert_eq!(without_tokens(&cleaned), "Rückruf: \0 \0");
+    assert_eq!(cleaned.matches(":Custom:phone_").count(), 2);
 }
 
 #[test]
