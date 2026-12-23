@@ -141,9 +141,12 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Pre-flight package manifests before publishing.
-          # Per-crate packaging fails multi-crate releases like v0.11.2 by resolving unpublished dependents against the crates.io index.
-          cargo package --no-verify --workspace --exclude xtask
+          # Package the plan together so Cargo can resolve unpublished siblings.
+          packages=()
+          while IFS= read -r crate; do
+            packages+=(-p "$crate")
+          done < publish-plan.txt
+          cargo package --no-verify "${packages[@]}"
 
       - name: Check crates.io first-publish preconditions
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.check_new_crates }}
