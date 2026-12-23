@@ -358,7 +358,13 @@ impl Daemon {
             (Some(_), _) => Err((session_id.clone(), DaemonError::ProtocolVersion)),
         };
         match result {
-            Ok(response) => response,
+            Ok(response) => {
+                // As in v2, time spent cleaning or waiting on audit is not idle time.
+                if let Some(entry) = self.sessions.get_mut(&session_id) {
+                    entry.last_seen = Instant::now();
+                }
+                response
+            }
             Err((_, error)) => DaemonResponse::failure(version, &error),
         }
     }
