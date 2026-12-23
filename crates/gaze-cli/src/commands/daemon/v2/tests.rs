@@ -1824,11 +1824,16 @@ fn hits(result: &Value) -> Vec<Value> {
 fn empty_append_cannot_skip_an_unavailable_opf() {
     use std::os::unix::fs::PermissionsExt;
 
-    for (selection, error) in [
-        (&["--safety-net=openai-filter"][..], "ModelUnavailable"),
+    for (selection, error, mismatch) in [
+        (
+            &["--safety-net=openai-filter"][..],
+            "ModelUnavailable",
+            "ModelIntegrityMismatch",
+        ),
         // The registry maps failures after initialization to Runtime.
         (
             &["--safety-net-registry", "--safety-net-add=openai-filter"],
+            "Runtime",
             "Runtime",
         ),
     ] {
@@ -1844,6 +1849,7 @@ fn empty_append_cannot_skip_an_unavailable_opf() {
         let checkpoint = tempfile::tempdir().unwrap();
         std::fs::set_permissions(checkpoint.path(), std::fs::Permissions::from_mode(0o700))
             .unwrap();
+        crate::opf_checkpoint::write_opf_checkpoint_artifacts(checkpoint.path());
         let mut args = selection.to_vec();
         args.extend([
             "--openai-filter-command",
@@ -1866,6 +1872,10 @@ fn empty_append_cannot_skip_an_unavailable_opf() {
         assert_error(&send(&mut d, request.clone()), error);
         assert_eq!(audit_rows(&path, "redaction_log"), rows);
         std::fs::rename(&offline, &opf).unwrap();
+        std::fs::write(checkpoint.path().join("config.json"), b"{ }").unwrap();
+        assert_error(&send(&mut d, request.clone()), mismatch);
+        assert_eq!(audit_rows(&path, "redaction_log"), rows);
+        crate::opf_checkpoint::write_opf_checkpoint_artifacts(checkpoint.path());
         assert_eq!(hits(&send(&mut d, request)), [json!(false), json!(false)]);
     }
 }

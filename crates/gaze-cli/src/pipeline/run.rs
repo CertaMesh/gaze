@@ -504,8 +504,7 @@ fn register_openai_filter(
     )
 }
 
-/// The only executable that may verify an OPF checkpoint against a digest other than the pin.
-/// Cargo builds it from this same source, only with the `opf-test-fixture` feature.
+/// Only this integration-test executable may read a digest from the environment.
 #[cfg(feature = "opf-test-fixture")]
 const OPF_FIXTURE_BIN: &str = "gaze-opf-fixture";
 
@@ -523,6 +522,10 @@ pub(crate) fn pin_opf_checkpoint(
             return config.with_expected_checkpoint_bundle_sha256(digest);
         }
     }
+    // In-process daemon unit tests have no fixture executable or environment override.
+    #[cfg(test)]
+    let config = config
+        .with_expected_checkpoint_bundle_sha256(crate::opf_checkpoint::opf_checkpoint_digest());
     config.with_checkpoint_bundle_sha256_verification(true)
 }
 
