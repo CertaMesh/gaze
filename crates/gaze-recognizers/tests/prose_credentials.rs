@@ -70,6 +70,7 @@ fn token_metadata_and_optional_padding_do_not_hide_a_repeat() {
     let core = core();
     for (key, suffix) in [
         ("Lantern123456789", ":enabled"),
+        ("Lantern123456789", ".Next step: rotate it."),
         ("Lantern123456Q", "=="),
         ("Lantern12345678", "="),
     ] {
