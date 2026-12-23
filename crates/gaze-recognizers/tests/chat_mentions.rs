@@ -8,27 +8,29 @@ fn usernames(raw: &str) -> Vec<String> {
 }
 
 fn clean_and_usernames(raw: &str) -> (String, Vec<String>) {
+    clean_turn(&Session::new(Scope::Ephemeral).unwrap(), raw).unwrap()
+}
+
+fn clean_turn(session: &Session, raw: &str) -> gaze::Result<(String, Vec<String>)> {
     let core = CorePipelineConfig::new()
         .with_locale(&[LocaleTag::parse("en-US").unwrap()])
         .build()
         .unwrap();
-    let session = Session::new(Scope::Ephemeral).unwrap();
     let (clean, spans, _, _) = core
         .pipeline()
         .clean_text_with_safety_net_policy_detect_context_and_protection_trace(
-            &session,
+            session,
             raw,
             &[LocaleTag::Global, LocaleTag::parse("en-US").unwrap()],
             &DictionaryBundle::default(),
             SafetyNetPolicy::default(),
-        )
-        .unwrap();
+        )?;
     let gaze::CleanDocument::Text(clean) = clean else {
         panic!("text")
     };
     assert_eq!(
         core.pipeline()
-            .restore_strict_text(&session, &clean)
+            .restore_strict_text(session, &clean)
             .unwrap(),
         raw
     );
@@ -37,7 +39,64 @@ fn clean_and_usernames(raw: &str) -> (String, Vec<String>) {
         .filter(|span| matches!(&span.class, gaze::PiiClass::Username))
         .map(|span| raw[span.raw_span.clone()].to_string())
         .collect();
-    (clean, usernames)
+    Ok((clean, usernames))
+}
+
+#[test]
+fn a_display_name_does_not_erase_passport_repeat_evidence() {
+    for suffix in [" Again: AB1234567", ""] {
+        let session = Session::new(Scope::Ephemeral).unwrap();
+        let raw = format!("<@U07RW7V7TU|passport AB1234567>{suffix}");
+        let (clean, _) = clean_turn(&session, &raw).unwrap();
+        assert!(!clean.contains("U07RW7V7TU"));
+        assert!(!clean.contains("AB1234567"), "{clean}");
+        let (later, _) = clean_turn(&session, "Again: AB1234567").unwrap();
+        assert!(!later.contains("AB1234567"), "{later}");
+    }
+}
+
+#[test]
+fn discord_repeats_refuse_numbers_and_keys_but_allow_strings() {
+    use gaze::UntransformableReason::{JsonNumberNoTextOnlyPath, NoSafeRendering};
+    for (raw, expected) in [
+        (
+            r#"{"text":"<@11111111111111111>","author_id":11111111111111111}"#,
+            JsonNumberNoTextOnlyPath,
+        ),
+        (
+            r#"{"text":"<@11111111111111111>","11111111111111111":true}"#,
+            NoSafeRendering,
+        ),
+    ] {
+        let session = Session::new(Scope::Ephemeral).unwrap();
+        let error = clean_turn(&session, raw).unwrap_err();
+        let gaze::Error::Protection(gaze::ProtectionError::Untransformable { reason, .. }) = error
+        else {
+            panic!("expected a typed refusal, got {error:?}");
+        };
+        assert_eq!(reason, expected);
+    }
+    let raw = r#"{"text":"<@11111111111111111>","author_id":"11111111111111111"}"#;
+    let (clean, _) = clean_and_usernames(raw);
+    assert!(!clean.contains("11111111111111111"));
+    serde_json::from_str::<serde_json::Value>(&clean).unwrap();
+}
+
+#[test]
+fn neither_normalization_nor_a_plain_repeat_can_join_source_json_fields() {
+    let raw = r#"{"note":"＂","a":"<@U07RW7V7TU|abc","b":"def>"}"#;
+    assert_eq!(clean_and_usernames(raw), (raw.to_owned(), vec![]));
+    let valid = r#"{"note":"＂","a":"<@U07RW7V7TU|abc\"def>"}"#;
+    assert_eq!(usernames(valid), [r#"U07RW7V7TU|abc\"def"#]);
+
+    let session = Session::new(Scope::Ephemeral).unwrap();
+    let seed = r#"<@U07RW7V7TU|abc","b":"def>"#;
+    assert_eq!(
+        clean_turn(&session, seed).unwrap().1,
+        [r#"U07RW7V7TU|abc","b":"def"#]
+    );
+    let raw = r#"{"a":"<@U07RW7V7TU|abc","b":"def>"}"#;
+    assert_eq!(clean_turn(&session, raw).unwrap(), (raw.to_owned(), vec![]));
 }
 
 #[test]

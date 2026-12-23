@@ -175,7 +175,7 @@ impl Pipeline {
         .into()
     }
 
-    /// D6: a repeat of a field-bound value may not become a token inside a JSON number or
+    /// D6: a repeat of a field-bound value or username may not become a token inside a JSON number or
     /// object key. A repeat that is or overlaps such a literal (`-731284`, `731284.5`, a key
     /// `C-731284:EUR`) refuses, typed, before any token is minted: splitting the literal would
     /// corrupt the carrier, and dropping the repeat would ship known identifier bytes raw.
@@ -190,7 +190,10 @@ impl Pipeline {
         whole_number: Option<&gaze_types::FieldProvenance>,
         refusals: &mut Refusals,
     ) -> Result<Vec<crate::sweep::SweepHit>> {
-        let bound = self.registry.field_bound_classes();
+        let mut bound = self.registry.field_bound_classes();
+        // The manifest retains the class, not the recognizer. A numeric chat
+        // username can recur as an unquoted author ID even on a later turn.
+        bound.insert(PiiClass::Username);
         if !hits.iter().any(|hit| bound.contains(&hit.class)) {
             return Ok(hits);
         }

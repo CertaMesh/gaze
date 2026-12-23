@@ -87,16 +87,26 @@ impl<'a> JsonStringLiterals<'a> {
         !self.text.is_empty()
     }
 
-    /// The spelling of `raw`, captured at `span` of the scanned text.
-    pub(crate) fn spelling(&self, span: &Range<usize>, raw: &str) -> SourceSpelling {
+    fn containing_literal(&self, span: &Range<usize>) -> Option<&Range<usize>> {
         let after = self
             .contents
             .partition_point(|literal| literal.end < span.end);
-        let Some(literal) = self
-            .contents
+        self.contents
             .get(after)
             .filter(|literal| literal.start <= span.start && span.end <= literal.end)
-        else {
+    }
+
+    /// A quoted alias in prose can match punctuation between two unrelated JSON
+    /// fields. Test the original literals, not the normalized detection view.
+    pub(crate) fn crosses_literal(&self, span: &Range<usize>) -> bool {
+        self.is_document()
+            && self.text[span.clone()].contains('"')
+            && self.containing_literal(span).is_none()
+    }
+
+    /// The spelling of `raw`, captured at `span` of the scanned text.
+    pub(crate) fn spelling(&self, span: &Range<usize>, raw: &str) -> SourceSpelling {
+        let Some(literal) = self.containing_literal(span) else {
             return SourceSpelling::Plain;
         };
         if self.text.get(span.clone()) != Some(raw) {
