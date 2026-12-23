@@ -158,9 +158,12 @@ has only the first two targets and does not include MCP.
 Use the arm64 Linux binary in arm64 containers, including containers on Apple
 Silicon. Other targets: `cargo build --release -p gaze-cli`.
 
-Before using the proxy with tools, check `gaze --version`. The v0.17.0 proxy
-restores originals into all tool arguments. Use the source build if you need
-to restrict restore to [declared tools](docs/how-to/proxy/set-up-proxy.md#declare-the-tools-that-receive-originals).
+Before using the proxy with tools, verify which build you installed. The
+published v0.17.0 proxy restores originals into all tool arguments. To restrict
+restore to [declared tools](docs/how-to/proxy/set-up-proxy.md#declare-the-tools-that-receive-originals),
+build this checkout with `cargo build --locked -p gaze-cli` and run
+`./target/debug/gaze` instead of `gaze` below. Until the version bump, both
+builds report `0.17.0`, so `--version` alone cannot distinguish them.
 After the quickstart, start the proxy:
 
 ```sh
