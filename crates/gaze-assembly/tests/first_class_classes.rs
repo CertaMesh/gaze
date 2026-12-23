@@ -20,7 +20,6 @@ const SHIPPED_CLASS_NAMES: &[&str] = &[
     "phone",
     "security_token",
     "password",
-    "username",
     "credit_card",
     "vat_id",
     "tax_number",

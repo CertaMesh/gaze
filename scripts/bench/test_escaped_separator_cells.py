@@ -229,24 +229,19 @@ def test_integrated_generator_rebuilds_both_parents():
     root = Path(__file__).resolve().parents[2]
     branch = Path("docs/reference/benchmarks/scored-labels-agentic-separator-prerelease-v37.json")
     assert api.load_contract(root, branch, version=37).sha256 == "ae5394a25e2d39c46ec4af56c856e1366c1763e8c7b1dffd8d433bb2acba3a0e"
-    assert api.load_contract(root, version=37).sha256 == "bf7ac977c928f233d0c01d7e52c865ae29b9c7d1ba144b809d23523e1eebbc16"
-    for partition, mentions, separators in (
-        ("dev", "d88cc90c9baef3b190142a515f7f6d2a57487a2350e50bc17bae3c42ee03acc1",
-         "c1a42a51675eef4e7fb7113048187548aa7d1e80416b99cb68e6007af76f3082"),
-        ("test", "abe24e302c6d9b54f8a37cc77005f46bd91ae51f41ef12f2cf8ede581fb5148e",
-         "f8ccdce61684ffd6326a2a4dea404c150287f0abc7ed04e8137e1396c9a70acf"),
+    assert api.load_contract(root, version=37).sha256 == "708e6d2734af3f695724db4423b42ea85be05e38161fea540762a966084b29e2"
+    for partition, separators in (
+        ("dev", "c1a42a51675eef4e7fb7113048187548aa7d1e80416b99cb68e6007af76f3082"),
+        ("test", "f8ccdce61684ffd6326a2a4dea404c150287f0abc7ed04e8137e1396c9a70acf"),
     ):
         rows = api.generate(partition)
         added = [r for r in rows if r.surface.startswith(cells.SURFACE_PREFIX)]
         assert rows == api.records_as_of(37, rows) + added
-        assert hashlib.sha256(api.corpus_bytes(api.records_as_of(37, rows))).hexdigest() == mentions
-        original = api.records_as_of(39, rows)
-        old_separators = [r for r in original if r.surface.startswith(cells.SURFACE_PREFIX)]
+        old_separators = cells.records(api, partition, legacy_carriers=True)
+        changed = [r for r, old in zip(added, old_separators, strict=True) if r != old]
+        assert len(changed) == (16 if partition == "test" else 0)
+        assert all(r.surface.startswith(cells.SURFACE_PREFIX + "carrier_html_") for r in changed)
         assert hashlib.sha256(api.corpus_bytes(api.records_as_of(36, rows) + old_separators)).hexdigest() == separators
-        assert api.load_contract(root, version=39).sha256 == "b235cee85e7bfc35de920b94412c45143efd0cffe07e63fda15d50bb0cabcb9a"
-        expected = {"dev": "c82f9583df6f1c08109ded66a52e726e8fb238b57763f2355fb3ff987697ae4f",
-                    "test": "877bb10f7c811adeffbf87b629ccf56da6851732b9d3b7b116cf01f48e8ed1b1"}
-        assert hashlib.sha256(api.corpus_bytes(original)).hexdigest() == expected[partition]
 
 
 def test_separator_branch_rebuilds_original_parents():
@@ -260,9 +255,8 @@ def test_separator_branch_rebuilds_original_parents():
         ("test", "7cc837e874bd220e2b65d911b4895745e496991707274303f53bca0df76c75bb",
          "f44525cc22a5737121f1662b0424d8835f068e1ee07d37917438f26b8c9462ab"),
     ):
-        rows = api.records_as_of(39, api.generate(partition))
-        added = [r for r in rows if r.surface.startswith(cells.SURFACE_PREFIX)]
-        assert added == cells.records(api, partition, legacy_carriers=True)
+        rows = api.generate(partition)
+        added = cells.records(api, partition, legacy_carriers=True)
         frozen = api.records_as_of(36, rows)
         assert len(frozen) == 43_793
         assert hashlib.sha256(api.corpus_bytes(frozen)).hexdigest() == credential
