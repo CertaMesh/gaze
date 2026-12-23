@@ -38,7 +38,7 @@ fn caller(value: serde_json::Value) -> CallerFields {
 #[test]
 fn strict_json_documents_yield_every_scalar_leaf_in_source_spelling() {
     let text = "\n {\"customer_id\":\"C-731284\",\"n\":[731284,true,null,\"\"],\"q\":\"a\\\"b\",\"straße\":\"Müller\"}";
-    let spans = document_field_spans(text, &CallerFields::default());
+    let spans = document_field_spans(text, &CallerFields::default()).unwrap();
     use FieldEvidence::ValidatedParse as V;
     assert_eq!(
         rows(text, &spans),
@@ -59,6 +59,21 @@ fn strict_json_documents_yield_every_scalar_leaf_in_source_spelling() {
 }
 
 #[test]
+fn tool_argument_fields_retain_source_ranges() {
+    let text = r#"{"tool_calls":[{"function":{"arguments":"{\"city\":\"\ud83d\ude00Oslo\",\"days\":7}"}}]}"#;
+    let spans = document_field_spans(text, &CallerFields::default()).unwrap();
+    let inner: Vec<_> = rows(text, &spans)
+        .into_iter()
+        .filter(|(_, p, _, _)| p.len() == 5)
+        .collect();
+    assert_eq!(inner.len(), 2);
+    assert_eq!(inner[0].0, r"\ud83d\ude00Oslo");
+    assert_eq!(inner[0].1.last().unwrap(), "city");
+    assert_eq!(inner[1].0, "7");
+    assert_eq!(inner[1].2, JsonScalarType::Number);
+}
+
+#[test]
 fn documents_that_do_not_parse_strictly_get_no_parse_context() {
     for text in [
         "",
@@ -72,7 +87,9 @@ fn documents_that_do_not_parse_strictly_get_no_parse_context() {
         "prefix {\"customer_id\":\"C-731284\"}",
     ] {
         assert!(
-            document_field_spans(text, &CallerFields::default()).is_empty(),
+            document_field_spans(text, &CallerFields::default())
+                .unwrap()
+                .is_empty(),
             "{text:?} must fall back to legacy detection"
         );
     }
@@ -92,7 +109,7 @@ fn caller_fields_locate_declared_values_without_cutting_words() {
         "booleans, nulls and empty strings are not locatable"
     );
     let text = "Ticket C-731284 for vip; vipers and XC-731284 and 7312840 stay; total 731284.";
-    let spans = document_field_spans(text, &fields);
+    let spans = document_field_spans(text, &fields).unwrap();
     use FieldEvidence::CallerDeclared as C;
     let id = || path(&["customer", "id"]);
     let tag = || path(&["customer", "tags", "0"]);
@@ -125,7 +142,7 @@ fn caller_fields_locate_declared_values_without_cutting_words() {
 #[test]
 fn parsed_and_caller_spans_merge_in_document_order() {
     let text = r#"{"note":"call C-1","id":"C-1"}"#;
-    let spans = document_field_spans(text, &caller(json!({"ref": "C-1"})));
+    let spans = document_field_spans(text, &caller(json!({"ref": "C-1"}))).unwrap();
     let starts: Vec<_> = spans
         .iter()
         .map(|(range, field)| (range.start, field.evidence))
@@ -157,7 +174,7 @@ fn spans_project_onto_the_normalized_view() {
     // NBSP folds to a space (2 bytes -> 1), a joiner disappears, fullwidth digits fold to ASCII.
     let text = "{\"a\":\"x\u{00A0}y\",\"b\":\"j\u{200D}k\",\"c\":\"\u{FF11}\u{FF12}\"}";
     let normalized = crate::normalize::normalize(text);
-    let spans = document_field_spans(text, &CallerFields::default());
+    let spans = document_field_spans(text, &CallerFields::default()).unwrap();
     let projected = project_to_normalized(&spans, &normalized.spans, &normalized.text);
     let values: Vec<_> = projected
         .iter()
