@@ -94,7 +94,24 @@ fn html_edits(raw: &str, edits: &mut Vec<Edit>) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn carrier_edits(raw: &str, literals: &JsonStringLiterals<'_>) -> Result<Vec<Edit>> {
+pub(super) struct Carrier<'a> {
+    pub(super) literals: JsonStringLiterals<'a>,
+    pub(super) edits: Vec<Edit>,
+}
+
+impl<'a> Carrier<'a> {
+    pub(super) fn scan(raw: &'a str, kind: DocumentKind) -> Result<Self> {
+        let literals = JsonStringLiterals::scan(raw);
+        let edits = if kind == DocumentKind::Text {
+            carrier_edits(raw, &literals)?
+        } else {
+            Vec::new()
+        };
+        Ok(Self { literals, edits })
+    }
+}
+
+fn carrier_edits(raw: &str, literals: &JsonStringLiterals<'_>) -> Result<Vec<Edit>> {
     let mut edits = Vec::new();
     let html_start = raw.strip_prefix('\u{feff}').unwrap_or(raw).trim_start();
     if html_start.starts_with('<') && raw.contains('&') {

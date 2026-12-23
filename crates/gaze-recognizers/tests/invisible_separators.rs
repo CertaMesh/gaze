@@ -81,6 +81,7 @@ fn encoded_values_beside_owned_tokens_keep_their_carrier_boundaries() {
         .protect_text_transaction(&mut tx, prior, context)
         .unwrap();
     assert_ne!(token, prior);
+    let mut destinations = Vec::new();
     for (template, value) in [
         (
             r#"{"prior":"OLD","note":"SSN: VALUE","SSN: 959-7\u200b3-4568":"key"}"#,
@@ -114,6 +115,20 @@ fn encoded_values_beside_owned_tokens_keep_their_carrier_boundaries() {
             tx.restore_strict_text(&clean).unwrap(),
             input.replace(&token, prior)
         );
+        let spelling = if template.starts_with('{') {
+            gaze::SourceSpelling::JsonEscaped
+        } else {
+            gaze::SourceSpelling::Plain
+        };
+        assert_eq!(tx.source_spelling(&entry.token), Some(spelling));
+        destinations.push((entry.token, value.replace(r"\u200b", "\u{200b}")));
+    }
+    let committed = tx.commit().unwrap();
+    for (token, expected) in destinations {
+        let restored = committed
+            .restore_strict_decoded_text_with_provenance(&token)
+            .unwrap();
+        assert_eq!(restored.text, expected);
     }
 }
 
