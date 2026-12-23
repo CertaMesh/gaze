@@ -743,9 +743,20 @@ def cold_start(args, policy: Path, stderr: Path) -> tuple[float, str]:
         daemon.close()
 
 
+def laptop_identity() -> dict:
+    # A boot-specific identifier binds the pair without publishing a persistent device ID.
+    boot = subprocess.check_output(["sysctl", "-n", "kern.bootsessionuuid"], text=True).strip()
+    if not re.fullmatch(r"[0-9a-fA-F-]{36}", boot):
+        raise RuntimeError("cannot identify the laptop boot session")
+    cpu = subprocess.check_output(["sysctl", "-n", "machdep.cpu.brand_string"], text=True).strip()
+    return {"boot_sha256": sha256_text(boot), "cpu": cpu}
+
+
 def measure(args) -> dict:
     budgets = json.loads(BUDGETS.read_text())
     envelope = budgets["envelopes"][args.envelope]
+    identity = laptop_identity() if args.envelope == "laptop" and platform.system() == "Darwin" else {}
+    harness_sha256 = sha256_file(Path(__file__))
     concurrency = args.concurrency or envelope["workload"]["concurrent_sessions"]
     meter = ForeignCpu(time.monotonic())
     meter.sample()
@@ -836,6 +847,7 @@ def measure(args) -> dict:
     return {
         "schema": SCHEMA,
         "envelope": args.envelope,
+        "harness_sha256": harness_sha256,
         "budgets_sha256": sha256_file(BUDGETS),
         "binary_sha256": sha256_file(args.binary),
         "policy_sha256": policy_sha,
@@ -845,7 +857,7 @@ def measure(args) -> dict:
                      "concurrent_sessions": concurrency, "history_turns": HISTORY_TURNS,
                      "history_bytes_target": HISTORY_BYTES, "new_message_max_bytes": NEW_MESSAGE_MAX,
                      "daemon_args": [], "pipeline_ids_distinct": len(pipeline_ids)},
-        "host": {"os": platform.system(), "release": platform.release(), "machine": platform.machine(),
+        "host": {**identity, "os": platform.system(), "release": platform.release(), "machine": platform.machine(),
                  "cpu_count": os.cpu_count(), "probes": probes, "foreign_cpu": foreign_cpu},
         "quiet_rule": QUIET_RULES[args.envelope],
         "quiet": host_quiet(args.envelope, probes, foreign_cpu),
@@ -1003,13 +1015,29 @@ def gate(base: dict, cand: dict, budgets: dict) -> dict:
     failures += [f"candidate: {f}" for f in c["misses"]]
     if base.get("envelope") != cand.get("envelope"):
         failures.append("receipts are for different envelopes")
+    sides = [r.get("workload") if isinstance(r.get("workload"), dict) else {} for r in (base, cand)]
+    if cand.get("envelope") == "laptop":
+        harness = sha256_file(Path(__file__))
+        for name, receipt, workload in zip(("base", "candidate"), (base, cand), sides):
+            host = receipt.get("host", {})
+            if (host.get("cpu") != "Apple M5 Max" or not host.get("release")
+                    or not isinstance(host.get("cpu_count"), int) or host["cpu_count"] <= 0
+                    or not re.fullmatch(r"[0-9a-f]{64}", str(host.get("boot_sha256")))):
+                failures.append(f"{name}: missing or invalid laptop identity")
+            if receipt.get("harness_sha256") != harness:
+                failures.append(f"{name}: receipt does not match this F8 harness")
+            if (workload.get("history_turns"), workload.get("history_bytes_target"),
+                    workload.get("new_message_max_bytes")) != (HISTORY_TURNS, HISTORY_BYTES, NEW_MESSAGE_MAX):
+                failures.append(f"{name}: workload does not match this F8 generator")
+        if any(base.get("host", {}).get(k) != cand.get("host", {}).get(k)
+               for k in ("boot_sha256", "release", "cpu_count")):
+            failures.append("laptop receipts must come from the same boot and hardware configuration")
     for field in ("commit", "binary_sha256"):
         if not base.get(field) or not cand.get(field):
             failures.append(f"{field} missing; a pair needs both sides' provenance")
         elif base[field] == cand[field]:
             failures.append(f"base and candidate share {field}; one receipt is not a pair")
     keys = ("seed", "samples", "turns_per_sample", "concurrent_sessions")
-    sides = [r.get("workload") if isinstance(r.get("workload"), dict) else {} for r in (base, cand)]
     if any(k not in w for w in sides for k in keys):
         failures.append("workload fields missing on a side; the workloads cannot be matched")
     elif [sides[0][k] for k in keys] != [sides[1][k] for k in keys]:

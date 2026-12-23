@@ -136,8 +136,10 @@ test installation from crates.io.
 
 The laptop F8 envelope gates the release. One receipt is not release evidence:
 judge a pair. Measure the release candidate and its `main` base on the same
-quiet laptop under the Solo `bench-machine` lease, with the same harness and
-budgets file, then run:
+quiet M5 Max under the Solo `bench-machine` lease, with the same harness and
+budgets file. Keep both runs on one macOS boot. The gate checks a hash of the
+boot session UUID, OS release, CPU, workload dimensions and harness digest.
+If you reboot or change the harness, repeat both runs. Then run:
 
 ```bash
 python3 scripts/perf/f8_envelope.py gate base.json candidate.json

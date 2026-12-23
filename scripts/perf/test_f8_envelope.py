@@ -29,9 +29,12 @@ def receipt(turn, quiet=True, concurrency=1, **overrides):
     base = {
         "schema": f8.SCHEMA, "envelope": "laptop", "quiet": True,
         "budgets_sha256": f8.sha256_file(f8.BUDGETS),
+        "harness_sha256": f8.sha256_file(Path(f8.__file__)),
         "policy_source": "gaze setup --non-interactive",
-        "host": {"os": "Darwin", "machine": "arm64", "cpu_count": 18, "probes": probes, "foreign_cpu": record},
+        "host": {"os": "Darwin", "machine": "arm64", "cpu_count": 18, "probes": probes, "foreign_cpu": record,
+                 "release": "25.5.0", "boot_sha256": "a" * 64, "cpu": "Apple M5 Max"},
         "workload": {"seed": 20261126, "samples": len(turn), "turns_per_sample": 1,
+                     "history_turns": 12, "history_bytes_target": 32768, "new_message_max_bytes": 4096,
                      "concurrent_sessions": concurrency, "daemon_args": []},
         "samples_ms": {"turn": turn, "reclean": [100.0] * len(turn), "restore": [5.0] * len(turn),
                        "cold_start": [900.0] * 5},
@@ -456,6 +459,21 @@ def test_gate_requires_identical_output_and_workload():
     cand = side("c", [2_900.0] * 100)
     cand["workload"]["seed"] = 1
     assert "receipts used different workloads" in f8.gate(side("b", [3_000.0] * 100), cand, BUDGETS)["failures"]
+
+
+def test_laptop_gate_requires_one_boot_and_one_harness():
+    base = side("b", [3_000.0] * 100)
+    for section, field, changed in [("host", "boot_sha256", "b" * 64), ("host", "release", "25.6.0"),
+                                    ("host", "cpu_count", 16), ("host", "cpu", "Apple M4"),
+                                    ("workload", "history_bytes_target", 1024),
+                                    ("workload", "new_message_max_bytes", 512), ("workload", "history_turns", 1)]:
+        cand = side("c", [2_900.0] * 100)
+        cand[section][field] = changed
+        assert not f8.gate(base, cand, BUDGETS)["pass"], field
+        del cand[section][field]
+        assert not f8.gate(base, cand, BUDGETS)["pass"], field
+    for digest in (None, "e" * 64):
+        assert not paired([3_000.0] * 100, [2_900.0] * 100, harness_sha256=digest)["pass"]
 
 
 def test_server_reclean_keeps_its_absolute_budget():
