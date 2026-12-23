@@ -257,7 +257,7 @@ fn resolve_opf_safety_net(opf_setup: OpfSetup<'_>) -> Result<ResolvedSetupSafety
 
     verify_opf_checkpoint_dir(opf_setup.pin, &checkpoint_dir).map_err(|err| {
         setup_error(format!(
-            "OPF checkpoint is pinned but not installed or SHA-valid at `{}`: {err}. Run `opf download` then re-run `gaze setup --safety-net opf`.",
+            "OPF checkpoint is pinned but not installed or SHA-valid at `{}`: {err}. Fine-tuned and converted checkpoints are unsupported. Run `scripts/fetch/fetch-openai-privacy-filter.sh --checkpoint-dir <empty-directory>` and set OPF_CHECKPOINT to that directory before re-running `gaze setup --safety-net opf`.",
             checkpoint_dir.display()
         ))
     })?;
@@ -292,6 +292,13 @@ fn verify_opf_checkpoint_dir(pin: OpfBundlePin<'_>, checkpoint_dir: &Path) -> Re
     }
     reject_symlink(checkpoint_dir)?;
 
+    for entry in fs::read_dir(checkpoint_dir).map_err(|err| err.to_string())? {
+        let name = entry.map_err(|err| err.to_string())?.file_name();
+        if name.as_encoded_bytes().ends_with(b".safetensors") && name != "model.safetensors" {
+            return Err("unexpected OPF weights alongside model.safetensors".to_string());
+        }
+    }
+
     let mut manifest = String::new();
     for required in pin.required_artifacts {
         if required.contains('/') || required.contains('\\') {
@@ -299,9 +306,11 @@ fn verify_opf_checkpoint_dir(pin: OpfBundlePin<'_>, checkpoint_dir: &Path) -> Re
         }
         let artifact = checkpoint_dir.join(required);
         reject_symlink(&artifact)?;
-        let bytes = fs::read(&artifact)
+        let mut hash = Sha256::new();
+        fs::File::open(&artifact)
+            .and_then(|mut file| std::io::copy(&mut file, &mut hash))
             .map_err(|err| format!("cannot read `{}`: {err}", artifact.display()))?;
-        push_sha256sum_manifest_line(&mut manifest, required, &hex_sha256(&bytes));
+        push_sha256sum_manifest_line(&mut manifest, required, &format!("{:x}", hash.finalize()));
     }
 
     let actual_bundle_sha256 = hex_sha256(manifest.as_bytes());
@@ -1241,7 +1250,7 @@ mod tests {
         .unwrap_err();
 
         assert!(
-            matches!(err, CliError::SetupDetail(detail) if detail.contains("Run `opf download`") && detail.contains("not installed or SHA-valid"))
+            matches!(err, CliError::SetupDetail(detail) if detail.contains("fetch-openai-privacy-filter.sh") && detail.contains("not installed or SHA-valid"))
         );
         assert!(!policy_out.exists());
     }
@@ -1278,7 +1287,7 @@ mod tests {
         .unwrap_err();
 
         assert!(
-            matches!(err, CliError::SetupDetail(detail) if detail.contains("checkpoint bundle SHA mismatch") && detail.contains("Run `opf download`"))
+            matches!(err, CliError::SetupDetail(detail) if detail.contains("checkpoint bundle SHA mismatch") && detail.contains("Fine-tuned") && detail.contains("fetch-openai-privacy-filter.sh"))
         );
         assert!(!policy_out.exists());
     }

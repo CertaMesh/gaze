@@ -1288,7 +1288,18 @@ fn index_search_with_an_unpinned_opf_checkpoint_fails_closed() {
         String::from_utf8_lossy(&accepted.stderr)
     );
 
-    let refused = search(false);
+    fs::write(index_env.checkpoint.join("config.json"), b"{ }").unwrap();
+    let failed_ingest = gaze_index_command(&index_env)
+        .arg("ingest")
+        .arg(&corpus)
+        .args(["--domain", DOMAIN, "--index-path"])
+        .arg(&index)
+        .output()
+        .unwrap();
+    assert_eq!(failed_ingest.status.code(), Some(3), "{failed_ingest:?}");
+    assert!(failed_ingest.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&failed_ingest.stderr).contains("ModelIntegrityMismatch"));
+    let refused = search(true);
     let stderr = String::from_utf8_lossy(&refused.stderr);
     assert_eq!(refused.status.code(), Some(2), "stderr={stderr}");
     assert!(
@@ -1296,9 +1307,11 @@ fn index_search_with_an_unpinned_opf_checkpoint_fails_closed() {
         "a refused search must not print hits"
     );
     assert!(
-        stderr.contains("index search failed closed"),
+        stderr.contains("index search failed closed") && stderr.contains("OPF checkpoint"),
         "stderr={stderr}"
     );
+    write_opf_checkpoint_artifacts(&index_env.checkpoint);
+    assert_eq!(search(false).status.code(), Some(2));
 }
 
 #[test]

@@ -266,6 +266,47 @@ fn corrupted_checkpoint_fails_closed() {
     let out = clean(&safety_args(&opf, checkpoint.path()), "Plain text");
 
     assert_integrity_refusal(&out, &arg_log);
+
+    write_opf_checkpoint_artifacts(checkpoint.path());
+    fs::write(checkpoint.path().join(".extra.safetensors"), b"extra").unwrap();
+    let out = clean(&safety_args(&opf, checkpoint.path()), "Plain text");
+    assert_integrity_refusal(&out, &arg_log);
+}
+
+#[test]
+#[file_serial(gaze_subprocess)]
+fn eval_rechecks_the_checkpoint_between_documents() {
+    let checkpoint = checkpoint_dir();
+    let (dir, opf) = write_mock_opf("[]");
+    let corpus = dir.path().join("corpus.jsonl");
+    fs::write(
+        &corpus,
+        "{\"text\":\"Plain text\",\"spans\":[]}\n".repeat(2),
+    )
+    .unwrap();
+    // Simulate an update after the first successful verification. A second launch
+    // would leave a marker and return a valid response, masking the changed weights.
+    fs::write(
+        &opf,
+        r#"#!/bin/sh
+if [ -e "$WEIGHTS.changed" ]; then touch "$WEIGHTS.reused"; fi
+echo changed > "$WEIGHTS"
+touch "$WEIGHTS.changed"
+cat >/dev/null
+echo '{"text":"Plain text","detected_spans":[]}'
+"#,
+    )
+    .unwrap();
+    let out = Command::new(opf_fixture_bin())
+        .arg("eval")
+        .arg(corpus)
+        .args(safety_args(&opf, checkpoint.path()))
+        .env(OPF_CHECKPOINT_DIGEST_ENV, opf_checkpoint_digest())
+        .env("WEIGHTS", checkpoint.path().join("model.safetensors"))
+        .output()
+        .unwrap();
+    assert!(checkpoint.path().join("model.safetensors.changed").exists());
+    assert_integrity_refusal(&out, &checkpoint.path().join("model.safetensors.reused"));
 }
 
 #[test]

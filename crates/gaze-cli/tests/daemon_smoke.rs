@@ -1294,6 +1294,12 @@ fn daemon_default_fallback_refuses_a_residual_it_cannot_tokenize() {
     assert!(refused.get("clean_text").is_none(), "{refused}");
     assert!(!refused.to_string().contains("Plain"), "{refused}");
 
+    fs::write(checkpoint.join("config.json"), b"{ }").unwrap();
+    let (mismatch, _) = opf_daemon_request(&policy, &args, "Plain text");
+    assert_eq!(mismatch["error"], "ModelIntegrityMismatch", "{mismatch}");
+    assert!(mismatch.get("clean_text").is_none());
+    opf_checkpoint::write_opf_checkpoint_artifacts(&checkpoint);
+
     let mut redact = args;
     redact.push("--safety-net-fallback=redact".to_string());
     let (answered, _output) = opf_daemon_request(&policy, &redact, "Plain text");

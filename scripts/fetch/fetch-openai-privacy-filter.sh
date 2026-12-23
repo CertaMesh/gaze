@@ -176,6 +176,15 @@ sha256_stdin() {
   fi
 }
 
+# OPF opens all top-level weight shards, not just the one in the manifest.
+shopt -s dotglob nullglob
+for shard in "$CHECKPOINT_DIR"/*.safetensors; do
+  if [ "$shard" != "$CHECKPOINT_DIR/model.safetensors" ]; then
+    log "unexpected OPF weights; use an empty checkpoint directory"
+    exit 5
+  fi
+done
+
 bundle_manifest=""
 for artifact in $OPF_REQUIRED_ARTIFACTS; do
   artifact_sha="$(sha256_file "$CHECKPOINT_DIR/$artifact")"
