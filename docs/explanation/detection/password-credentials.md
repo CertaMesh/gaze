@@ -192,8 +192,10 @@ adjectives (`SHA256-basiert`) are refused. The bare word `token` is not a cue, b
 model tokens and tokenizer names; a value introduced only by `token` therefore
 stays raw unless the anchored rule owns it. Quoted codes require a closing
 delimiter, so internal punctuation such as `!` cannot end the capture early.
-When an anchored key precedes metadata such as `:enabled`, the anchored
-span seeds repeat protection without the metadata.
+When an anchored key precedes metadata such as `:enabled` or only optional
+base64 padding (`=` or `==`), that suffix stays outside the token. This
+keeps the key available for repeat protection even without the suffix.
+Base64 continuations containing `+` or `/` stay inside the prose token.
 
 `security_token.pem_base64` finds the base64 spelling of a private-key
 `-----BEGIN … PRIVATE KEY-----` line at each of the three byte alignments and
