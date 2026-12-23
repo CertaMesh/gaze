@@ -843,11 +843,6 @@ impl Daemon {
                 .transpose()?;
         let private = live.profile == PRIVATE_PROFILE;
         let inventory = inventory(r, live, private || op == "resync", limits)?;
-        let parts = if private {
-            private_parts::inventory(r, &inventory)?
-        } else {
-            BTreeMap::new()
-        };
         let context_digest = self
             .v2
             .digest(r.0.get("context").map_or("", |raw| raw.get()));
@@ -877,25 +872,18 @@ impl Daemon {
             0,
         )?;
         let mut transaction = live.session.begin_transaction();
-        // Freeze the input interpretation before the first new mapping. Bound
-        // the sum of decoded restore oracles, not just each block separately.
-        let expected = if private {
-            let mut remaining = private_parts::MAX_BYTES;
-            Some(
-                inventory
-                    .iter()
-                    .map(|block| {
-                        let text = transaction
-                            .restore_strict_text_bounded(&block.text, remaining)
-                            .map_err(|_| Failure::RestoreFailed)?;
-                        remaining -= text.len();
-                        Ok(text)
-                    })
-                    .collect::<Result<Vec<_>>>()?,
-            )
+        let staging = if private {
+            private_parts::prepare(
+                r,
+                &inventory,
+                &transaction,
+                limits.global_v2_state_bytes - base_bytes,
+            )?
         } else {
-            None
+            private_parts::Staging::default()
         };
+        let parts = &staging.parts;
+        let other_bytes = other_bytes + staging.bytes;
         transaction
             .set_manifest_byte_limit(transaction_manifest_limit(
                 limits,
@@ -907,7 +895,7 @@ impl Daemon {
         let initial = transaction.semantic_revision();
         let audit = self
             .logger
-            .defer_redactions(limits.global_v2_state_bytes.saturating_sub(base_bytes))
+            .defer_redactions(limits.global_v2_state_bytes - base_bytes - staging.bytes)
             .map_err(|_| Failure::Pipeline)?;
         let mut results = None;
         // Later passes re-clean blocks whose raw text is unchanged; reuse their inference.
@@ -1037,11 +1025,12 @@ impl Daemon {
             result.cache_hit = !ran;
             result.validated_generation = generation;
             validate_result(&transaction, result, raw)?;
-            if let Some(expected) = &expected {
+            if private {
+                let expected = &staging.expected[i];
                 let restored = transaction
-                    .restore_strict_text_bounded(&result.clean_text, expected[i].len())
+                    .restore_strict_text_bounded(&result.clean_text, expected.len())
                     .map_err(|_| Failure::RestoreFailed)?;
-                if restored != expected[i] {
+                if &restored != expected {
                     return Err(Failure::RestoreFailed);
                 }
                 for (extent, _) in parts.get(&raw.id).into_iter().flatten() {

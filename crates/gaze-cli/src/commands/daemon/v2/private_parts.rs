@@ -5,6 +5,13 @@ use std::ops::Range;
 pub(super) const MAX_BYTES: usize = 2 * 1024 * 1024;
 type Piece = (Range<usize>, PiiClass);
 
+#[derive(Default)]
+pub(super) struct Staging {
+    pub(super) parts: BTreeMap<String, Vec<Piece>>,
+    pub(super) expected: Vec<String>,
+    pub(super) bytes: usize,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Group {
@@ -21,13 +28,68 @@ struct Reference {
     end: usize,
 }
 
-pub(super) fn inventory(r: &Object, blocks: &[RawBlock]) -> Result<BTreeMap<String, Vec<Piece>>> {
+pub(super) fn prepare(
+    r: &Object,
+    blocks: &[RawBlock],
+    tx: &gaze::SessionTransaction<'_>,
+    available: usize,
+) -> Result<Staging> {
     let raw = r.0.get("private_parts").ok_or(Failure::ProtocolInvalid)?;
     if raw.get().len() > 1024 * 1024
         || blocks.iter().map(|b| b.text.len()).sum::<usize>() > MAX_BYTES
     {
         return Err(Failure::CacheCapacity);
     }
+    // Reserve for decoded groups, their pieces and the two temporary/indexed
+    // representations before parsing. Each reference has at least three JSON
+    // fields. Charge spare Vec slots and a full tree node per block ID.
+    let parse_bytes = raw
+        .get()
+        .len()
+        .saturating_mul(32)
+        .saturating_add(blocks.len().saturating_mul(1024));
+    if parse_bytes > available {
+        return Err(Failure::CacheCapacity);
+    }
+    let parts = inventory(raw, blocks)?;
+    let mut bytes = parts
+        .iter()
+        .map(|(id, pieces)| 1024 + id.capacity() + pieces.capacity() * size_of::<Piece>())
+        .sum::<usize>()
+        + blocks.len() * size_of::<String>();
+    if bytes > available {
+        return Err(Failure::CacheCapacity);
+    }
+    let mut expected = Vec::with_capacity(blocks.len());
+    let mut remaining = MAX_BYTES;
+    let mut largest = 0;
+    for block in blocks {
+        // Hold every expected string and room for one restored comparison at
+        // validation. The bounded restore sizes its allocation before writing.
+        let room = available - bytes;
+        let limit = remaining.min(room.saturating_sub(largest)).min(room / 2);
+        let text = tx
+            .restore_strict_text_bounded(&block.text, limit)
+            .map_err(|err| match err {
+                gaze::BoundedRestoreError::CapExceeded => Failure::CacheCapacity,
+                _ => Failure::RestoreFailed,
+            })?;
+        remaining -= text.len();
+        bytes += text.capacity();
+        largest = largest.max(text.capacity());
+        if bytes.saturating_add(largest) > available {
+            return Err(Failure::CacheCapacity);
+        }
+        expected.push(text);
+    }
+    Ok(Staging {
+        parts,
+        expected,
+        bytes: bytes + largest,
+    })
+}
+
+fn inventory(raw: &RawValue, blocks: &[RawBlock]) -> Result<BTreeMap<String, Vec<Piece>>> {
     let groups: Vec<Group> =
         serde_json::from_str(raw.get()).map_err(|_| Failure::ProtocolInvalid)?;
     if groups.len() > 16 {
@@ -128,7 +190,10 @@ pub(super) fn protect(
             let token = if tx.contains_token(value) {
                 value.to_owned()
             } else {
-                let token = tx.tokenize(class, value).map_err(|_| Failure::Pipeline)?;
+                let token = tx.tokenize(class, value).map_err(|err| match err {
+                    gaze::Error::SessionCapacity => Failure::CacheCapacity,
+                    _ => Failure::Pipeline,
+                })?;
                 let entry = RedactionEntry::new(
                     "daemon.private_parts",
                     class.clone(),
