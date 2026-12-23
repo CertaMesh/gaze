@@ -362,6 +362,104 @@ fn resync_requires_every_body_and_forbids_revision_preconditions() {
 }
 
 #[test]
+fn declaration_rebuild_reserves_space_before_staging_a_substitution() {
+    let mut d = daemon();
+    open(&mut d, "blocks");
+    let raw = RawBlock {
+        id: "leaf".into(),
+        text: "blue tile".into(),
+        sha256: hash("blue tile"),
+    };
+    let mut result = BlockResult {
+        id: raw.id.clone(),
+        sha256: raw.sha256.clone(),
+        clean_text: raw.text.clone(),
+        manifest: Vec::new(),
+        tokens: Vec::new(),
+        cache_hit: false,
+        validated_generation: 0,
+    };
+    let mut tx = d.v2.sessions["blocks"].session.begin_transaction();
+    let before = tx.semantic_revision();
+    let audit = d.logger.defer_redactions(usize::MAX).unwrap();
+    assert!(matches!(
+        private_parts::protect(
+            &[(0..4, PiiClass::Name)],
+            &raw,
+            &mut result,
+            &mut tx,
+            &audit,
+            1,
+            usize::MAX
+        ),
+        Err(Failure::CacheCapacity)
+    ));
+    assert_eq!(tx.semantic_revision(), before);
+    assert_eq!(audit.mark().unwrap(), 0);
+}
+
+#[test]
+fn private_validation_counts_against_the_same_global_budget_as_the_response() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("audit.db");
+    let mut d = daemon_with_audit(Some(&path));
+    let text = "tile ".repeat(1024);
+    for profile in [PROFILE, PRIVATE_PROFILE] {
+        let mut opening = opening(profile);
+        opening["framing_profile"] = json!(profile);
+        let opened = send(&mut d, opening);
+        let live = &d.v2.sessions[profile];
+        let (other, _) = d.v2.bytes_except(profile);
+        // Space for raw text, cleaned text and two response copies, plus
+        // metadata. Only the private profile needs the extra restore buffers.
+        d.v2.limits.global_v2_state_bytes = other
+            + live.bytes()
+            + 2 * live.session.manifest_allocation_bytes()
+            + 4 * text.len()
+            + 6000;
+        let mut request = clean_request(&opened, vec![block("leaf", &text)]);
+        request["framing_profile"] = json!(profile);
+        if profile == PRIVATE_PROFILE {
+            request["private_parts"] = json!([]);
+            assert_error(&send(&mut d, request.clone()), "CacheCapacity");
+            assert!(d.v2.sessions[profile].session.snapshot_entries().is_empty());
+            assert_eq!(audit_rows(&path, "redaction_log"), 0);
+            // A smaller budget also refuses while preparing the expected text.
+            d.v2.limits.global_v2_state_bytes -= 2 * text.len() + 6000;
+            assert_error(&send(&mut d, request.clone()), "CacheCapacity");
+            d.v2.limits = Limits::default();
+        }
+        assert_eq!(send(&mut d, request)["op"], "clean_blocks");
+        d.v2.limits = Limits::default();
+    }
+}
+
+#[test]
+fn declared_substitution_refuses_atomically_when_manifest_is_full() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("audit.db");
+    let mut d = daemon_with_audit(Some(&path));
+    let mut opening = opening("declared");
+    opening["framing_profile"] = json!(PRIVATE_PROFILE);
+    let opened = send(&mut d, opening);
+    let mut request = clean_request(&opened, vec![block("leaf", "blue tile")]);
+    request["framing_profile"] = json!(PRIVATE_PROFILE);
+    request["private_parts"] =
+        json!([{"class":"name","join":"concat","pieces":[{"block_id":"leaf","start":0,"end":4}]}]);
+    d.v2.limits.session_manifest_bytes = d.v2.sessions["declared"]
+        .session
+        .manifest_allocation_bytes();
+    assert_error(&send(&mut d, request.clone()), "CacheCapacity");
+    assert!(d.v2.sessions["declared"]
+        .session
+        .snapshot_entries()
+        .is_empty());
+    assert_eq!(audit_rows(&path, "redaction_log"), 0);
+    d.v2.limits.session_manifest_bytes = Limits::default().session_manifest_bytes;
+    assert_eq!(send(&mut d, request)["op"], "clean_blocks");
+}
+
+#[test]
 fn capacity_failures_are_atomic_and_do_not_consume_sequences() {
     for limit in [
         "block",
