@@ -1,0 +1,1 @@
+- The daemon accepts an owner-negotiated `private-parts-v1` profile for reversible protection of declared byte ranges in one complete text-block inventory.

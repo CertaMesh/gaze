@@ -740,11 +740,16 @@ async fn later_residual_leaf_rejects_all_staging_and_undeclared_response_preflig
             text: &str,
             _: gaze::SafetyNetContext<'_>,
         ) -> Result<Vec<gaze::LeakSuspect>, gaze::SafetyNetError> {
+            let term = if text.contains("residual") {
+                "residual"
+            } else {
+                "pending"
+            };
             Ok(text
-                .find("residual")
+                .find(term)
                 .map(|start| {
                     gaze::LeakSuspect::new(
-                        start..start + 8,
+                        start..start + term.len(),
                         PiiClass::Name,
                         "residual",
                         None,
@@ -763,6 +768,62 @@ async fn later_residual_leaf_rejects_all_staging_and_undeclared_response_preflig
         .register_safety_net(ResidualNet)
         .build()
         .unwrap();
+    // Five outcomes across five distinct ingress/egress carriers. The same
+    // synthetic net drives the text surface's Resolve/Strict reference.
+    for (text, refused) in [
+        ("public", false),
+        (EMAIL, false),
+        ("residual", false),
+        ("alice@example.invalid and residual", false),
+        ("residual pending", true),
+    ] {
+        let reference = Session::new(Scope::Ephemeral).unwrap();
+        let expected = pipeline.resolve_boundary_text(
+            &reference,
+            text,
+            &[gaze::LocaleTag::Global],
+            &gaze::DictionaryBundle::default(),
+        );
+        assert_eq!(expected.is_err(), refused);
+        for (output, payload, pointer) in [
+            (false, json!(text), ""),
+            (false, json!([text]), "/0"),
+            (false, json!({"value":text}), "/value"),
+            (true, json!(text), ""),
+            (true, json!([text]), "/0"),
+        ] {
+            let session = Session::new(Scope::Ephemeral).unwrap();
+            let store = Store::default();
+            let tools = registry(
+                &store,
+                CarrierDeclaration::text_fields(&["value"]),
+                output.then(|| payload.clone()),
+                false,
+                false,
+            );
+            let result = dispatch(
+                &tools,
+                &store,
+                &pipeline,
+                &session,
+                if output { json!("public") } else { payload },
+            )
+            .await;
+            if refused {
+                assert!(matches!(
+                    result,
+                    Err(DispatchError::Protection(gaze::ProtectionError::Residual))
+                ));
+                assert!(session.tokens().is_empty());
+            } else {
+                let result = result.unwrap();
+                let released = result.payload.pointer(pointer).unwrap().as_str().unwrap();
+                assert_eq!(session.restore_strict_text(released).unwrap(), text);
+                assert_eq!(released == text, text == "public");
+                assert!(!released.contains("residual") && !released.contains(EMAIL));
+            }
+        }
+    }
     let session = Session::new(Scope::Ephemeral).unwrap();
     let pipeline = pipeline.with_pipeline_optimizations(
         gaze::PipelineOptimizationConfig::new().with_prefix_cache(true),
@@ -783,7 +844,7 @@ async fn later_residual_leaf_rejects_all_staging_and_undeclared_response_preflig
             &store,
             &pipeline,
             &session,
-            json!([EMAIL, "residual"])
+            json!([EMAIL, "residual pending"])
         )
         .await,
         Err(DispatchError::Protection(gaze::ProtectionError::Residual))
@@ -794,7 +855,7 @@ async fn later_residual_leaf_rejects_all_staging_and_undeclared_response_preflig
     let registry_b = registry(
         &store,
         Default::default(),
-        Some(json!([FRESH, "residual"])),
+        Some(json!([FRESH, "residual pending"])),
         false,
         false,
     );

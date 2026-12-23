@@ -1,0 +1,1 @@
+- Update the benchmark environment to filelock 4.3.0 and register the new lockfile digest. Historical benchmark specifications remain unchanged.

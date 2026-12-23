@@ -73,7 +73,7 @@ pub(crate) struct CleanOptions<'a> {
     pub(crate) session_out: Option<SessionOut<'a>>,
 }
 
-fn selected_safety_nets(
+pub(crate) fn selected_safety_nets(
     options: &CleanOptions<'_>,
     policy: &gaze::Policy,
 ) -> Result<Vec<SafetyNetBackend>, CliError> {

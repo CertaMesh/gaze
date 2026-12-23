@@ -158,6 +158,32 @@ uv run --project scripts/bench python scripts/bench/report_metrics.py \
 
 Without `--dataset` the metadata-only holdout documents are counted as unread.
 
+### How many documents did Gaze protect completely?
+
+The [v0.17.0 candidate scorecard](../../docs/reference/benchmarks/scorecard-v0.17.0-scored-labels-v4.json.gz)
+reports zero leaked bytes in 1,956 of 2,910 holdout documents (67.2%). That
+includes 1,024 deliberately harmless controls. Even a detector that found
+nothing would pass the leak check on every control.
+
+Here is the same `policy-file` run on layer C under contract v4, split by
+what each input tests. This counts every scored byte, including punctuation,
+unlike the letter-and-digit exposure metric above.
+
+| Question | Result |
+| --- | ---: |
+| Did Gaze protect every marked byte in documents with marked data? | 932 of 1,886 (49.4%) |
+| Did Gaze avoid masking scored text in the harmless controls? | 703 of 1,024 (68.7%) |
+
+To reproduce this split, use the [saved observations](../../docs/reference/benchmarks/observations-v0.17.0.jsonl.gz)
+named by the scorecard. Count controls by `negative_category`, not by absence
+of in-contract labels. Here every other document had scored data, so subtract
+1,024 from both 1,956 and 2,910. Of the controls, 321 had false positives.
+All 2,910 observations were present and restored exactly with valid manifests,
+including the 954 with exposed bytes. Keep refusals, missing or invalid results
+and unmarked non-controls separate from successes in other runs.
+
+### Held-out panels
+
 `heldout_panels.py` runs a `gaze` binary and policy over two public corpora
 the project never tunes on and scores them with the same metrics:
 
@@ -873,7 +899,8 @@ The [identity-checker specification](../../docs/reference/benchmarks/specificati
 The [K v9 specification](../../docs/reference/benchmarks/specifications/e0a171dc1281049687dd0c12ce9c9cacc76500b9671dfde98ce67da6a10f2dfd.json) changes only `known_record_cells.py` for K v9. C/A/D/R capture inputs and layer IDs are unchanged.
 The [Linux reuse specification](../../docs/reference/benchmarks/specifications/10370312be79e9cac1520f1dd6df77023f18b0e0de45a878d383d703d6930cc0.json) updates Linux cache resolution and cache diagnostics. The changed capture code gives C/A/D/R new layer IDs without changing their populations.
 The [built-in rule certification specification](../../docs/reference/benchmarks/specifications/f18c03a980243ab1a107d3c772c29c14a03157ce9c224f72028f99b717f91e53.json) adds certification for isolated built-in rule changes measured against the exact main predecessor. Only the certifier digest changes; all four layer IDs bind it.
-The [current specification](../../docs/reference/benchmarks/specifications/db362ba5e402ff9ae9b9025df7333063fad6b1a3ba0240e263404986b7a24ad8.json) adds a fresh-capture Darwin inventory for the [same populations](../../docs/reference/benchmarks/specifications/531d32da294d111ccf38e192d3c8bfce8027559051acde546cf848c192a24911.json). The opt-in inventory resolves Mach-O imports under every reachable run-path context for each executable. It does not observe dyld loading these images or qualify a capture for cache reuse.
+The [Darwin inventory specification](../../docs/reference/benchmarks/specifications/db362ba5e402ff9ae9b9025df7333063fad6b1a3ba0240e263404986b7a24ad8.json) adds a fresh-capture Darwin inventory for the [same populations](../../docs/reference/benchmarks/specifications/531d32da294d111ccf38e192d3c8bfce8027559051acde546cf848c192a24911.json). The opt-in inventory resolves Mach-O imports under every reachable run-path context for each executable. It does not observe dyld loading these images or qualify a capture for cache reuse.
+The [current specification](../../docs/reference/benchmarks/specifications/8ebecde1bcf20d995a78ce02eb9853797eca95b37506ef176e9aff497f07bd68.json) combines the [filelock 4.3.0 update](../../docs/reference/benchmarks/specifications/3fb10fc45e9fbedfe9c42ca66a41cd9c3d220756884ed42a7d267e226dab88eb.json) with the [declarations-only comparison](../../docs/reference/benchmarks/specifications/a8d12b1ece965180daf9e1d87673856ab606fa97a8220aa2c4c16fe420a8704d.json) in the [offline private-parts driver](private_parts_fixtures.py). Only the driver digest differs from its [initial registration](../../docs/reference/benchmarks/specifications/b4955bce3d2a165ab452ca4e4cc62d89522d9dcb8a97f98f568d2de7f026bd34.json) on the private-parts branch. The C/A/D/R capture does not use that driver.
 Previous manifests retain their original identities.
 Preserve old manifests when the specification changes. Binary, policy, models, host,
 and measured Git revision remain subject provenance. Changing those subject
