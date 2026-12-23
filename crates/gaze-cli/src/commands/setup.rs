@@ -274,7 +274,7 @@ fn default_opf_checkpoint_dir() -> Result<PathBuf, CliError> {
     }
     let Some(home) = std::env::var_os("HOME").filter(|value| !value.is_empty()) else {
         return Err(setup_error(
-            "cannot resolve OPF checkpoint dir: neither OPF_CHECKPOINT nor HOME is set; run `opf download` then re-run `gaze setup --safety-net opf`".to_string(),
+            "cannot resolve OPF checkpoint dir: neither OPF_CHECKPOINT nor HOME is set; set OPF_CHECKPOINT to the pinned bundle directory and re-run `gaze setup --safety-net opf`".to_string(),
         ));
     };
     Ok(PathBuf::from(home).join(".opf").join("privacy_filter"))

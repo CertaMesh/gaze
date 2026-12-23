@@ -227,7 +227,7 @@ impl SubprocessOpenAiFilterBackend {
 
     // The safety net caches this backend, but each new child reopens the checkpoint.
     pub(in crate::safety_net::openai_filter) fn prepare(
-        config: SubprocessOpenAiFilterConfig,
+        mut config: SubprocessOpenAiFilterConfig,
     ) -> Result<Self, SafetyNetError> {
         if config.command.as_os_str().is_empty() {
             return Err(SafetyNetError::Unavailable {
@@ -235,6 +235,24 @@ impl SubprocessOpenAiFilterBackend {
             });
         }
         verify_command_path(&config.command)?;
+        if config.verify_checkpoint_bundle_sha256 {
+            // OPF expands a leading '~'. Bind verification and every launch to the same
+            // literal absolute path, without canonicalizing away symlinks before inspection.
+            let path = config
+                .checkpoint_path
+                .take()
+                .or_else(|| std::env::var_os("OPF_CHECKPOINT").map(PathBuf::from))
+                .or_else(default_checkpoint_path)
+                .ok_or_else(|| SafetyNetError::WeightsMissing {
+                    path: "<missing:privacy_filter>".to_string(),
+                })?;
+            config.checkpoint_path =
+                Some(
+                    std::path::absolute(&path).map_err(|_| SafetyNetError::WeightsMissing {
+                        path: sanitize_path(&path),
+                    })?,
+                );
+        }
         verify_sensitive_paths(&config)?;
 
         Ok(Self { config })
@@ -750,25 +768,18 @@ fn verify_checkpoint_bundle_integrity(
         });
     }
 
-    let checkpoint_dir = config
-        .checkpoint_path
-        .clone()
-        .or_else(|| std::env::var_os("OPF_CHECKPOINT").map(PathBuf::from))
-        .or_else(default_checkpoint_path)
-        .ok_or_else(|| SafetyNetError::WeightsMissing {
-            path: "<missing:privacy_filter>".to_string(),
-        })?;
-
-    if !checkpoint_dir.exists() {
-        return Err(SafetyNetError::WeightsMissing {
-            path: sanitize_path(&checkpoint_dir),
-        });
-    }
-    verify_sensitive_tree(&checkpoint_dir)?;
+    let checkpoint_dir =
+        config
+            .checkpoint_path
+            .as_deref()
+            .ok_or_else(|| SafetyNetError::WeightsMissing {
+                path: "<missing:privacy_filter>".to_string(),
+            })?;
+    verify_sensitive_tree(checkpoint_dir)?;
 
     // OPF opens every top-level *.safetensors file, including hidden shards.
     let unreadable = |_| SafetyNetError::WeightsMissing {
-        path: sanitize_path(&checkpoint_dir),
+        path: sanitize_path(checkpoint_dir),
     };
     for entry in checkpoint_dir.read_dir().map_err(unreadable)? {
         let name = entry.map_err(unreadable)?.file_name();

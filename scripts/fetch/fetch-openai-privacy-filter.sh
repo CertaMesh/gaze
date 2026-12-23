@@ -92,6 +92,10 @@ done
 
 INSTALL_DIR="${INSTALL_DIR:-$DEFAULT_INSTALL_DIR}"
 CHECKPOINT_DIR="${CHECKPOINT_DIR:-$DEFAULT_CHECKPOINT_DIR}"
+# OPF expands leading tildes. Give it the literal directory we hash instead.
+if [[ "$CHECKPOINT_DIR" != /* ]]; then
+  CHECKPOINT_DIR="$PWD/$CHECKPOINT_DIR"
+fi
 SOURCE_DIR="$INSTALL_DIR/src"
 VENV_DIR="$INSTALL_DIR/venv"
 

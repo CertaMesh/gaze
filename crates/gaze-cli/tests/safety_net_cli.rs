@@ -142,6 +142,45 @@ fn explicit_openai_filter_device_reaches_opf_argv() {
     assert!(argv.lines().any(|arg| arg == "cuda"));
 }
 
+#[cfg(unix)]
+#[test]
+#[file_serial(gaze_subprocess)]
+fn opf_receives_the_verified_literal_path_even_with_a_leading_tilde() {
+    use std::os::unix::fs::DirBuilderExt;
+    let cwd = tempdir().unwrap();
+    let home = tempdir().unwrap();
+    let literal = cwd.path().join("~/model");
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&literal)
+        .unwrap();
+    write_opf_checkpoint_artifacts(&literal);
+    fs::create_dir(home.path().join("model")).unwrap();
+    let log = cwd.path().join("opf.args");
+    let (_dir, opf) = write_arg_logging_mock_opf("[]", &log);
+    Command::new(opf_fixture_bin())
+        .current_dir(cwd.path())
+        .env("HOME", home.path())
+        .env(OPF_CHECKPOINT_DIGEST_ENV, opf_checkpoint_digest())
+        .arg("clean")
+        .args(safety_args(&opf, Path::new("~/model")))
+        .write_stdin("Plain text")
+        .assert()
+        .success();
+    let argv = fs::read_to_string(log).unwrap();
+    let path = argv
+        .lines()
+        .skip_while(|arg| *arg != "--checkpoint")
+        .nth(1)
+        .unwrap();
+    assert!(Path::new(path).is_absolute());
+    assert_eq!(
+        fs::canonicalize(path).unwrap(),
+        literal.canonicalize().unwrap()
+    );
+}
+
 #[test]
 #[file_serial(gaze_subprocess)]
 fn auto_openai_filter_device_does_not_inject_opf_device_arg() {

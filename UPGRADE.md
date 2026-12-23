@@ -39,7 +39,10 @@ as `gaze setup --safety-net opf` already did. Any other checkpoint is refused:
 `gaze clean`, `gaze eval` and `gaze index ingest` exit `3` with
 `{"error":"SafetyNet","exit":3,"variant":"ModelIntegrityMismatch"}`, `gaze daemon`
 answers with the same variant, and `gaze index search` exits `2` with
-`index search failed closed`. Builds without the
+`index search failed closed`. With `--safety-net-registry`, a failed OPF check
+can surface as `Runtime` instead. To diagnose either generic error, set
+`OPF_CHECKPOINT` to the directory you passed at runtime and run
+`gaze setup --safety-net opf` in a setup-enabled build. Builds without the
 `safety-net-openai` feature are unaffected.
 
 - Install the pinned checkpoint with `scripts/fetch/fetch-openai-privacy-filter.sh`,
