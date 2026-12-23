@@ -306,6 +306,14 @@ Rust adopters must account for these public API changes:
 - `ProtectionError::as_str` now takes `&self`. Replace
   `.map(ProtectionError::as_str)` over owned errors with
   `.map(|error| error.as_str())`; ordinary `error.as_str()` calls need no change.
+- Replace numeric casts of `ProtectionError` with `as_str()` or a match.
+  `Untransformable` carries data, so an integer cast no longer compiles.
+- If you store numeric casts of `BoundedRestoreError` or `LabelledValueScanReason`,
+  decode existing numbers using the old mapping before upgrading. For example,
+  `BoundedRestoreError::CapExceeded` moved from 1 to 3, and
+  `LabelledValueScanReason::DateBoundary` moved from 1 to 2. Match named
+  variants and assign your own stable codes instead. Treat unknown errors as
+  refusals.
 
 The new `ProtectionOutcome`, `FieldProvenance`, and `FieldContext` types declare
 protection outcomes and structured-field evidence for future recognizers.

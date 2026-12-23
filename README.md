@@ -9,8 +9,9 @@ then restores them in the reply. The model sees `<Name_N>`; your server keeps
 the originals in a restore manifest. The goal is zero PII bytes reaching the
 model outside that contract.
 
-This page describes the source checkout. If you install the last release,
-use its [v0.17.0 instructions](https://github.com/CertaMesh/gaze/tree/v0.17.0).
+This page describes the source checkout. The quickstart installs
+[v0.17.0](https://github.com/CertaMesh/gaze/releases/tag/v0.17.0), which has
+different safety-net and tool restore defaults.
 Read [UPGRADE.md](UPGRADE.md) before mixing versions, especially for proxy
 tool calls and session snapshots.
 
@@ -157,7 +158,10 @@ has only the first two targets and does not include MCP.
 Use the arm64 Linux binary in arm64 containers, including containers on Apple
 Silicon. Other targets: `cargo build --release -p gaze-cli`.
 
-For the LLM API proxy, after the quickstart:
+Before using the proxy with tools, check `gaze --version`. The v0.17.0 proxy
+restores originals into all tool arguments. Use the source build if you need
+to restrict restore to [declared tools](docs/how-to/proxy/set-up-proxy.md#declare-the-tools-that-receive-originals).
+After the quickstart, start the proxy:
 
 ```sh
 gaze proxy start --policy gaze.toml
