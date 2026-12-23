@@ -369,6 +369,9 @@ Piece scores are bit-identical across thread counts; the
 records the evidence.
 A request's uncached windows run on two worker threads by default, sharing the one
 session (`NymConfig::with_window_workers`, `GAZE_NYM_WINDOW_WORKERS` for `from_env`).
+Nym ignores the embedding application's global ONNX Runtime execution providers.
+If another dependency enables `ort` API 22 or later, automatic device selection
+can choose a non-CPU provider, so Nym serializes calls to the session.
 Windows merge in plan order, so piece scores do not depend on the worker count; the
 [window-worker proof](../../reference/benchmarks/gates/nym-window-workers/README.md)
 records the evidence for 2 and 4 workers.

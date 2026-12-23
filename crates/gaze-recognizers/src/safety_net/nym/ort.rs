@@ -137,8 +137,8 @@ pub(crate) struct NymOrtBackend {
     config: NymConfig,
     generation: u64,
     tokenizer: tokenizers::Tokenizer,
-    /// One session; window workers call ONNX Runtime's thread-safe `Run` on it concurrently.
     session: ort::session::Session,
+    auto_device_lock: std::sync::Mutex<()>,
     bos: u32,
     eos: u32,
 }
@@ -189,6 +189,9 @@ impl NymOrtBackend {
         let model_load = gaze_types::perf_span!("model_load_ns");
         let session = ort::session::Session::builder()
             .map_err(|err| unavailable("ort session failed to initialize", &err))?
+            // An embedding application's global providers may forbid concurrent Run calls.
+            .with_no_environment_execution_providers()
+            .map_err(|err| unavailable("ort provider isolation failed", &err))?
             .with_intra_threads(config.intra_threads.get())
             .map_err(|err| unavailable("ort intra-op threads failed", &err))?
             .with_inter_threads(1)
@@ -205,6 +208,7 @@ impl NymOrtBackend {
             generation: reuse::model_generation(),
             tokenizer,
             session,
+            auto_device_lock: std::sync::Mutex::new(()),
             bos,
             eos,
         })
@@ -404,13 +408,24 @@ impl NymOrtBackend {
         let mask_tensor = ort::value::Tensor::from_array((shape, vec![1i64; seq_len]))
             .map_err(|err| runtime("attention_mask tensor failed", &err))?;
 
-        // No lock: the wait clock stays so the hook contract keeps one wait per window.
+        // Cargo feature unification can enable ort's automatic device selection from
+        // API 22 onward. Serialize across requests too when CPU-only isn't guaranteed.
         let wait_perf = gaze_types::perf_span!("nym_mutex_wait_ns");
+        let guard = if ort::MINOR_VERSION >= 22 {
+            Some(
+                self.auto_device_lock
+                    .lock()
+                    .map_err(|err| runtime("session lock failed", &err))?,
+            )
+        } else {
+            None
+        };
         drop(wait_perf);
         let ort_perf = gaze_types::perf_span!("nym_ort_ns");
         gaze_types::perf_count!("nym_windows", 1);
         let logits = run_shared(&self.session, &ids_tensor, &mask_tensor)
             .map_err(|err| runtime("ort inference failed", &err))?;
+        drop(guard);
         drop(ort_perf);
         let (dims, flat) =
             logits
@@ -438,7 +453,7 @@ impl NymOrtBackend {
 /// One inference on a session that other threads may be running at the same time.
 ///
 /// ONNX Runtime documents `OrtApi::Run` as safe to call concurrently on one session
-/// with the CPU execution provider, which is the only provider this session uses;
+/// with the CPU execution provider. The caller serializes auto-selected devices.
 /// `ort` exposes it only through `&mut Session`, so this calls it through `&Session`.
 /// The tensors are borrowed for the whole call, so the pointers taken from them stay valid.
 fn run_shared(
