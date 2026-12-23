@@ -307,7 +307,7 @@ pub(super) fn protect(
     if result.clean_text.get(clean_cursor..) != block.text.get(cursor..) {
         return Err(Failure::RestoreFailed);
     }
-    text.write_all(block.text[cursor..].as_bytes())
+    text.write_all(&block.text.as_bytes()[cursor..])
         .map_err(|_| Failure::CacheCapacity)?;
     result.clean_text = String::from_utf8(text.bytes).map_err(|_| Failure::Pipeline)?;
     result.manifest = spans;
