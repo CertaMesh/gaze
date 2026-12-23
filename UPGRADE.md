@@ -31,6 +31,22 @@ This is a critical defect. Never re-tokenize stored manifests to migrate.
 
 ## v0.17.x → unreleased
 
+### Upgrade order
+
+1. Upgrade every snapshot reader before its writers. Test restore with a
+   saved session. A v0.17 reader cannot read new v7 or v8 snapshots, so keep
+   a compatible reader available if you roll back. Never send snapshots to a model.
+2. Update Rust matches and MCP host integrations below. Give each MCP
+   conversation its own session. Keep older snapshots for restore even if an
+   opaque host class requires a fresh conversation.
+3. Declare only trusted tools in `[proxy].restore_tools`. Check that other
+   tool arguments still contain tokens. Handle `SafetyNetFallback` as a
+   refusal; never retry by forwarding the original input.
+4. Test against your provider before switching traffic. Anthropic requests
+   containing bare identifiers such as `toolu_1` can fail with HTTP 502
+   `InvalidToken` before dispatch. See the [supported workflows](docs/reference/f1-supported-workflows.md)
+   and [issue #994](https://github.com/CertaMesh/gaze/issues/994).
+
 ### Action required: match the first-class `PiiClass` variants
 
 Every class a shipped rulepack emits is now its own `PiiClass` variant, for

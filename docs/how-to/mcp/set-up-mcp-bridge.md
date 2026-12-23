@@ -16,7 +16,8 @@ For the trust model and fail-closed dispatch order, see the
 
 ## Prerequisites
 
-- A `gaze` binary with the `mcp` feature. The release binaries include it.
+- A `gaze` binary with the `mcp` feature. Check with `gaze mcp bridge --help`.
+  The v0.17.0 binaries and default Cargo install omit MCP.
 - One or more downstream MCP servers that can run over stdio.
 - A bridge TOML file that names those servers and the per-tool policy.
 - A 32-byte session key when using persistent file sessions.

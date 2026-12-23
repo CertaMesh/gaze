@@ -310,9 +310,9 @@ gaze mcp doctor
 gaze mcp serve
 ```
 
-The CLI verbs require the `mcp` feature. Document tools require the `document`
-feature as well, because the tool implementations live in `gaze-document`.
-The release binaries include both features.
+The `mcp` feature enables `document` for the tools in `gaze-document`.
+The release workflow builds both features. The v0.17.0 binaries and default
+Cargo install omit MCP. Check with `gaze mcp --help`.
 
 | Option | Purpose |
 |--------|---------|
