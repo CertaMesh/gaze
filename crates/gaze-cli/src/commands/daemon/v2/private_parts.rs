@@ -87,6 +87,7 @@ pub(super) fn protect(
     block: &RawBlock,
     result: &mut BlockResult,
     tx: &mut gaze::SessionTransaction<'_>,
+    audit: &DeferredRedactions<'_>,
 ) -> Result<()> {
     let mut cursor = 0;
     let mut clean_cursor = 0;
@@ -127,7 +128,27 @@ pub(super) fn protect(
             let token = if tx.contains_token(value) {
                 value.to_owned()
             } else {
-                tx.tokenize(class, value).map_err(|_| Failure::Pipeline)?
+                let token = tx.tokenize(class, value).map_err(|_| Failure::Pipeline)?;
+                let entry = RedactionEntry::new(
+                    "daemon.private_parts",
+                    class.clone(),
+                    Action::Tokenize,
+                    None,
+                    DocumentKind::Text,
+                    false,
+                    ConflictTier::None,
+                    chrono::Utc::now().timestamp_millis(),
+                    Some(tx.audit_session_id().to_owned()),
+                )
+                .with_protection_outcome(gaze_types::ProtectionOutcome::Protected);
+                audit.0.log(&entry).map_err(|_| {
+                    if audit.capacity_exceeded() {
+                        Failure::CacheCapacity
+                    } else {
+                        Failure::Pipeline
+                    }
+                })?;
+                token
             };
             (r.clone(), token, class.clone(), None)
         };

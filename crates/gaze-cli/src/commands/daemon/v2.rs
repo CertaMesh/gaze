@@ -964,7 +964,6 @@ impl Daemon {
                 };
                 enforce_safety_net_mode(&report, policy)
                     .map_err(|error| Failure::Protection(DaemonError::Cli(error).variant()))?;
-                pass_audit.push(audit.since(mark).map_err(|_| Failure::Pipeline)?);
                 reports.push(report);
                 let mut result = BlockResult {
                     id: block.id.clone(),
@@ -976,8 +975,9 @@ impl Daemon {
                     validated_generation: 0,
                 };
                 if let Some(pieces) = parts.get(&block.id) {
-                    private_parts::protect(pieces, block, &mut result, &mut transaction)?;
+                    private_parts::protect(pieces, block, &mut result, &mut transaction, &audit)?;
                 }
+                pass_audit.push(audit.since(mark).map_err(|_| Failure::Pipeline)?);
                 pass.push(result);
                 check_stage(
                     limits,
@@ -993,6 +993,19 @@ impl Daemon {
             let snapshot = transaction.snapshot_entries();
             for index in 0..pass.len() {
                 let result = &mut pass[index];
+                // An unchanged issued token keeps its mapping's class even when the
+                // owner declared a different one. Use the same snapshot as `tokens`.
+                if parts.contains_key(&result.id) {
+                    for span in &mut result.manifest {
+                        let token = &result.clean_text[span.clean_span.clone()];
+                        if inventory[index].text.get(span.raw_span.clone()) == Some(token) {
+                            let entry = snapshot
+                                .binary_search_by(|e| e.token.as_str().cmp(token))
+                                .map_err(|_| Failure::RestoreFailed)?;
+                            span.class = snapshot[entry].class.clone();
+                        }
+                    }
+                }
                 let entries = snapshot
                     .iter()
                     .filter(|entry| result.clean_text.contains(&entry.token))
