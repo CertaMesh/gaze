@@ -70,6 +70,54 @@ fn zwsp_identifiers_and_email_keep_exact_source_spans() {
 }
 
 #[test]
+fn encoded_values_beside_owned_tokens_keep_their_carrier_boundaries() {
+    let dictionaries = gaze::DictionaryBundle::default();
+    let context =
+        gaze::ProtectionContext::strict(&[LocaleTag::EnUs, LocaleTag::Global], &dictionaries);
+    let session = Session::new(Scope::Ephemeral).unwrap();
+    let mut tx = session.begin_transaction();
+    let prior = "prior@example.invalid";
+    let token = pipeline()
+        .protect_text_transaction(&mut tx, prior, context)
+        .unwrap();
+    assert_ne!(token, prior);
+    for (template, value) in [
+        (
+            r#"{"prior":"OLD","note":"SSN: VALUE","SSN: 959-7\u200b3-4568":"key"}"#,
+            r"959-7\u200b3-4567",
+        ),
+        (
+            r#"{"note":"SSN: VALUE ; OLD ; SSN: VALUE"}"#,
+            r"959-7\u200b3-4569",
+        ),
+        (
+            "<p>OLD ; SSN: VALUE</p><script>SSN: 959-7&shy;3-4568</script>",
+            "959-7&shy;3-4567",
+        ),
+    ] {
+        let input = template.replace("OLD", &token).replace("VALUE", value);
+        let clean = pipeline()
+            .protect_text_transaction(&mut tx, &input, context)
+            .unwrap();
+        let entry = tx
+            .snapshot_entries()
+            .into_iter()
+            .find(|e| e.raw == value)
+            .expect("complete spelling");
+        assert_eq!(
+            clean,
+            template
+                .replace("OLD", &token)
+                .replace("VALUE", &entry.token)
+        );
+        assert_eq!(
+            tx.restore_strict_text(&clean).unwrap(),
+            input.replace(&token, prior)
+        );
+    }
+}
+
+#[test]
 fn encoded_identifiers_and_repeats_cover_only_the_exact_source_spans() {
     for (sep, json) in [
         (r"\u200B", true),

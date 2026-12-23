@@ -1323,6 +1323,7 @@ impl Pipeline {
             context,
             protection_trace,
             field,
+            None,
         )
     }
 
@@ -1336,6 +1337,7 @@ impl Pipeline {
         context: DetectContext<'_>,
         mut protection_trace: Option<&mut ProtectionTraceCollector<'_>>,
         field: Option<gaze_types::FieldContext<'_>>,
+        carrier: Option<(&[encoded::Edit], Range<usize>)>,
     ) -> Result<CleanText> {
         let locale_chain = context.locale_chain;
         gaze_types::perf_count!("input_bytes", text.len());
@@ -1371,14 +1373,15 @@ impl Pipeline {
             .registry
             .detect_candidate_pool(&normalized.text, &ctx)?;
         if document_kind == DocumentKind::Text {
-            self.add_encoded_identifiers(
-                text,
-                &normalized,
-                &json_literals,
-                &ctx,
-                &mut pool,
-                &mut vetoed,
-            )?;
+            let local;
+            let (edits, window) = match carrier {
+                Some(window) => window,
+                None => {
+                    local = encoded::carrier_edits(text, &json_literals)?;
+                    (local.as_slice(), 0..text.len())
+                }
+            };
+            self.add_encoded_identifiers(&normalized, edits, window, &ctx, &mut pool, &mut vetoed)?;
         }
         // Refusals wait for the repeat sweep, so the one error names every refused field.
         let (pool, mut refusals) =

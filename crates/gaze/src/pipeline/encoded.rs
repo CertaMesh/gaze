@@ -11,7 +11,7 @@ fn invisible(cp: u32) -> bool {
     matches!(cp, 0xad | 0x200b..=0x200d | 0x2060 | 0xfeff)
 }
 
-struct Edit {
+pub(super) struct Edit {
     source: Range<usize>,
     /// Invisible spellings disappear; JSON whitespace retains its lexical boundary.
     whitespace: Option<char>,
@@ -94,6 +94,17 @@ fn html_edits(raw: &str, edits: &mut Vec<Edit>) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn carrier_edits(raw: &str, literals: &JsonStringLiterals<'_>) -> Result<Vec<Edit>> {
+    let mut edits = Vec::new();
+    let html_start = raw.strip_prefix('\u{feff}').unwrap_or(raw).trim_start();
+    if html_start.starts_with('<') && raw.contains('&') {
+        html_edits(raw, &mut edits)?;
+    } else if raw.contains("\\u") {
+        json_edits(raw, literals, &mut edits);
+    }
+    Ok(edits)
+}
+
 struct View {
     text: String,
     raw_spans: Vec<(usize, usize)>,
@@ -103,20 +114,12 @@ struct View {
 }
 
 impl View {
-    fn new(
-        raw: &str,
-        normalized: &NormalizedText,
-        literals: &JsonStringLiterals<'_>,
-    ) -> Result<Option<Self>> {
-        let mut edits = Vec::new();
-        let html_start = raw.strip_prefix('\u{feff}').unwrap_or(raw).trim_start();
-        if html_start.starts_with('<') && raw.contains('&') {
-            html_edits(raw, &mut edits)?;
-        } else if raw.contains("\\u") {
-            json_edits(raw, literals, &mut edits);
-        }
+    fn new(normalized: &NormalizedText, edits: &[Edit], window: Range<usize>) -> Option<Self> {
+        // Only complete spellings in this gap may participate, never across an owned token.
+        let edits = &edits[edits.partition_point(|e| e.source.start < window.start)..];
+        let edits = &edits[..edits.partition_point(|e| e.source.end <= window.end)];
         if !edits.iter().any(|edit| edit.whitespace.is_none()) {
-            return Ok(None);
+            return None;
         }
         let mut view = Self {
             text: String::new(),
@@ -125,14 +128,14 @@ impl View {
         };
         let mut start = 0;
         for edit in edits {
-            let end =
-                start + normalized.spans[start..].partition_point(|&(s, _)| s < edit.source.start);
+            let source = edit.source.start - window.start..edit.source.end - window.start;
+            let end = start + normalized.spans[start..].partition_point(|&(s, _)| s < source.start);
             view.text.push_str(&normalized.text[start..end]);
             view.raw_spans
                 .extend_from_slice(&normalized.spans[start..end]);
             view.primary.extend((start..end).map(|i| (i, i + 1)));
             // Every source spelling is ASCII, unchanged by primary normalization.
-            start = end + edit.source.len();
+            start = end + source.len();
             if let Some(ch) = edit.whitespace {
                 // Horizontal tabs separate groups just like spaces; phone validators
                 // accept the latter. Keep line breaks as boundaries, not group spaces.
@@ -140,7 +143,7 @@ impl View {
                 let folded = normalize(ch.encode_utf8(&mut [0; 4])).text;
                 view.text.push_str(&folded);
                 view.raw_spans.extend(std::iter::repeat_n(
-                    (edit.source.start, edit.source.end),
+                    (source.start, source.end),
                     folded.len(),
                 ));
                 view.primary
@@ -151,7 +154,7 @@ impl View {
         view.raw_spans.extend_from_slice(&normalized.spans[start..]);
         view.primary
             .extend((start..normalized.text.len()).map(|i| (i, i + 1)));
-        Ok(Some(view))
+        Some(view)
     }
 
     fn crossing(&self, mut candidate: Candidate) -> Result<Option<Candidate>> {
@@ -180,14 +183,14 @@ impl View {
 impl Pipeline {
     pub(super) fn add_encoded_identifiers(
         &self,
-        raw: &str,
         normalized: &NormalizedText,
-        literals: &JsonStringLiterals<'_>,
+        edits: &[Edit],
+        window: Range<usize>,
         ctx: &DetectContext<'_>,
         pool: &mut crate::resolver::CandidatePool,
         vetoed: &mut Vec<crate::validator_veto::VetoedCandidate>,
     ) -> Result<()> {
-        let Some(view) = View::new(raw, normalized, literals)? else {
+        let Some(view) = View::new(normalized, edits, window) else {
             return Ok(());
         };
         let view_ctx = DetectContext::new(ctx.locale_chain, ctx.dictionaries)

@@ -9,6 +9,7 @@ pub struct ProtectionContext<'a> {
     field: Option<gaze_types::FieldContext<'a>>,
     tabular_rows: &'a [Range<usize>],
     structured_carrier: bool,
+    carrier_edits: Option<&'a [encoded::Edit]>,
 }
 
 impl<'a> ProtectionContext<'a> {
@@ -22,6 +23,7 @@ impl<'a> ProtectionContext<'a> {
             field: None,
             tabular_rows: &[],
             structured_carrier: false,
+            carrier_edits: None,
         }
     }
     /// Attach the validated scalar location for this complete input leaf.
@@ -595,8 +597,18 @@ impl Pipeline {
         } else {
             Vec::new()
         };
+        // Parse before splitting: a gap alone cannot distinguish values from keys or script text.
+        let literals = clipped.then(|| JsonStringLiterals::scan(input));
+        let edits = literals
+            .as_ref()
+            .map(|json| encoded::carrier_edits(input, json))
+            .transpose()
+            .map_err(|_| ProtectionError::Primary)?;
         let context = ProtectionContext {
-            structured_carrier: clipped && JsonStringLiterals::scan(input).is_document(),
+            structured_carrier: literals
+                .as_ref()
+                .is_some_and(JsonStringLiterals::is_document),
+            carrier_edits: edits.as_deref(),
             tabular_rows: &rows,
             ..context
         };
@@ -935,6 +947,7 @@ impl Pipeline {
                 detection,
                 None,
                 context.field,
+                context.carrier_edits.map(|edits| (edits, range)),
             )
             .map_err(|error| match error {
                 // A typed refusal keeps its reason and fields; anything else stays opaque.
