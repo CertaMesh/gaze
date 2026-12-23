@@ -268,7 +268,7 @@ fn embedded_core_mixed_locale_basis_membership_is_explicit() {
             "vat.es",
         ])
     );
-    assert_eq!(core.recognizers.len(), 61);
+    assert_eq!(core.recognizers.len(), 62);
     for id in [
         "name.forward_marker",
         "name.agent_recipient",
@@ -2145,8 +2145,9 @@ fn adjacent_phones_survive_sentence_punctuation_and_malformed_neighbours() {
             expected,
             "{input}: {clean}"
         );
-        assert!(!clean.contains("392000"), "{input}: {clean}");
-        assert!(!clean.contains("7946"), "{input}: {clean}");
+        let outside = gaze::token_shape::pattern().replace_all(&clean, " ");
+        assert!(!outside.contains("392000"), "{input}: {clean}");
+        assert!(!outside.contains("7946"), "{input}: {clean}");
         assert_eq!(restore_tokens(&session, &clean), input);
     }
 }

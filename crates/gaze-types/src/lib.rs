@@ -165,6 +165,8 @@ pub enum PiiClass {
     SecurityToken,
     /// Password. Wire spelling `custom:password`.
     Password,
+    /// Account username or handle. Wire spelling `custom:username`.
+    Username,
     /// Payment card number. Wire spelling `custom:credit_card`.
     CreditCard,
     /// VAT identification number. Wire spelling `custom:vat_id`.
@@ -250,6 +252,7 @@ first_class_table! {
     Phone => "phone",
     SecurityToken => "security_token",
     Password => "password",
+    Username => "username",
     CreditCard => "credit_card",
     VatId => "vat_id",
     TaxNumber => "tax_number",
@@ -754,6 +757,7 @@ mod pii_class_tests {
         "phone",
         "security_token",
         "password",
+        "username",
         "credit_card",
         "vat_id",
         "tax_number",
@@ -783,9 +787,13 @@ mod pii_class_tests {
 
     #[test]
     fn shipped_class_names_keep_their_wire_spellings() {
-        assert_eq!(SHIPPED_CLASS_NAMES.len(), 29);
+        assert_eq!(
+            SHIPPED_CLASS_NAMES.len(),
+            PiiClass::first_class_variants().len()
+        );
         for name in SHIPPED_CLASS_NAMES {
             let class = PiiClass::custom(name).expect("shipped class name");
+            assert!(!matches!(class, PiiClass::Custom(_)), "{name}");
             assert_eq!(class.class_name(), format!("Custom:{name}"));
             assert_eq!(class.to_canonical_str(), format!("custom:{name}"));
 
@@ -816,7 +824,6 @@ mod pii_class_tests {
     fn shipped_names_normalize_to_first_class_variants() {
         use std::collections::HashSet;
 
-        assert_eq!(PiiClass::first_class_variants().len(), 29);
         assert!(matches!(PiiClass::custom("phone"), Ok(PiiClass::Phone)));
         assert!(matches!(PiiClass::custom(" Phone "), Ok(PiiClass::Phone)));
         assert_eq!(PiiClass::custom("phone").unwrap(), PiiClass::Phone);
@@ -995,6 +1002,7 @@ mod pii_class_tests {
             "custom:steuer_id",
             "custom:tax_number",
             "custom:url",
+            "custom:username",
             "custom:vat_id",
         ];
         assert_eq!(sorted, expected);
@@ -2680,6 +2688,8 @@ pub enum SafetyNetRefusalReason {
     /// Nym LICENSE_PLATE on a standalone run of more than eight ASCII digits, longer than
     /// any all-digit plate (v1).
     NymLicensePlateDigitRunV1,
+    /// Nym USERNAME on the exact source range of a parsed JSON null value.
+    NymJsonNullUsernameV1,
 }
 
 impl SafetyNetRefusalReason {
@@ -2688,6 +2698,7 @@ impl SafetyNetRefusalReason {
         match self {
             Self::NymPaginationKeyV1 => "nym_pagination_key_v1",
             Self::NymLicensePlateDigitRunV1 => "nym_license_plate_digit_run_v1",
+            Self::NymJsonNullUsernameV1 => "nym_json_null_username_v1",
         }
     }
 
@@ -2696,6 +2707,7 @@ impl SafetyNetRefusalReason {
         match self {
             Self::NymPaginationKeyV1 => ("BUILDING_NUMBER", "custom:building_number"),
             Self::NymLicensePlateDigitRunV1 => ("LICENSE_PLATE", "custom:license_plate"),
+            Self::NymJsonNullUsernameV1 => ("USERNAME", "custom:username"),
         }
     }
 }
@@ -3351,28 +3363,39 @@ pub enum Action {
     Preserve,
 }
 
-impl Action {
-    /// Returns the canonical audit-row spelling.
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Tokenize => "tokenize",
-            Self::Redact => "redact",
-            Self::FormatPreserve => "format_preserve",
-            Self::Generalize => "generalize",
-            Self::Preserve => "preserve",
-        }
-    }
+macro_rules! audit_spellings {
+    (ALL; $($variant:ident => $code:literal),+ $(,)?) => {
+        /// Every variant, for closed-vocabulary checks (component ledger records).
+        #[doc(hidden)]
+        pub const ALL: &'static [Self] = &[$(Self::$variant),+];
 
-    /// Parses a canonical audit-row spelling.
-    pub fn from_canonical_str(value: &str) -> Option<Self> {
-        match value {
-            "tokenize" => Some(Self::Tokenize),
-            "redact" => Some(Self::Redact),
-            "format_preserve" => Some(Self::FormatPreserve),
-            "generalize" => Some(Self::Generalize),
-            "preserve" => Some(Self::Preserve),
-            _ => None,
+        audit_spellings! { $($variant => $code),+ }
+    };
+    ($($variant:ident => $code:literal),+ $(,)?) => {
+        /// Returns the canonical audit-row spelling.
+        pub fn as_str(&self) -> &'static str {
+            match self {
+                $(Self::$variant => $code,)+
+            }
         }
+
+        /// Parses a canonical audit-row spelling.
+        pub fn from_canonical_str(value: &str) -> Option<Self> {
+            match value {
+                $($code => Some(Self::$variant),)+
+                _ => None,
+            }
+        }
+    };
+}
+
+impl Action {
+    audit_spellings! {
+        Tokenize => "tokenize",
+        Redact => "redact",
+        FormatPreserve => "format_preserve",
+        Generalize => "generalize",
+        Preserve => "preserve",
     }
 
     /// Position in the fail-closed strictness order, higher is stricter:
@@ -3484,105 +3507,27 @@ pub enum ConflictTier {
 }
 
 impl ConflictTier {
-    /// Every variant, for closed-vocabulary checks (component ledger records).
-    #[doc(hidden)]
-    pub const ALL: &'static [Self] = &[
-        Self::None,
-        Self::ClassPriority,
-        Self::RulePriority,
-        Self::Score,
-        Self::SpanLength,
-        Self::Validator,
-        Self::SameClassContainment,
-        Self::ValidatorVeto,
-        Self::CollisionPolicy,
-        Self::AnchoredContext,
-        Self::StructuredContainment,
-        Self::ContainmentPrecedence,
-        Self::ProtectionOverride,
-        Self::RecognizerId,
-        Self::Merged,
-        Self::Redact,
-        Self::Resolve,
-        Self::Fallback,
-        Self::ManifestSweep,
-    ];
-
-    /// Fails to compile when a variant is added without extending [`Self::ALL`].
-    #[allow(dead_code)]
-    const fn all_is_exhaustive(value: Self) {
-        match value {
-            Self::None
-            | Self::ClassPriority
-            | Self::RulePriority
-            | Self::Score
-            | Self::SpanLength
-            | Self::Validator
-            | Self::SameClassContainment
-            | Self::ValidatorVeto
-            | Self::CollisionPolicy
-            | Self::AnchoredContext
-            | Self::StructuredContainment
-            | Self::ContainmentPrecedence
-            | Self::ProtectionOverride
-            | Self::RecognizerId
-            | Self::Merged
-            | Self::Redact
-            | Self::Resolve
-            | Self::Fallback
-            | Self::ManifestSweep => {}
-        }
-    }
-
-    /// Returns the canonical audit-row spelling.
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::None => "none",
-            Self::ClassPriority => "class_priority",
-            Self::RulePriority => "rule_priority",
-            Self::Score => "score",
-            Self::SpanLength => "span_length",
-            Self::Validator => "validator",
-            Self::SameClassContainment => "same_class_containment",
-            Self::ValidatorVeto => "validator_veto",
-            Self::CollisionPolicy => "collision_policy",
-            Self::AnchoredContext => "anchored_context",
-            Self::StructuredContainment => "structured_containment",
-            Self::ContainmentPrecedence => "containment_precedence",
-            Self::ProtectionOverride => "protection_override",
-            Self::RecognizerId => "recognizer_id",
-            Self::Merged => "merged",
-            Self::Redact => "redact",
-            Self::Resolve => "resolve",
-            Self::Fallback => "fallback",
-            Self::ManifestSweep => "manifest_sweep",
-        }
-    }
-
-    /// Parses a canonical audit-row spelling.
-    pub fn from_canonical_str(value: &str) -> Option<Self> {
-        match value {
-            "none" => Some(Self::None),
-            "class_priority" => Some(Self::ClassPriority),
-            "rule_priority" => Some(Self::RulePriority),
-            "score" => Some(Self::Score),
-            "span_length" => Some(Self::SpanLength),
-            "validator" => Some(Self::Validator),
-            "same_class_containment" => Some(Self::SameClassContainment),
-            "validator_veto" => Some(Self::ValidatorVeto),
-            "collision_policy" => Some(Self::CollisionPolicy),
-            "anchored_context" => Some(Self::AnchoredContext),
-            "structured_containment" => Some(Self::StructuredContainment),
-            "containment_precedence" => Some(Self::ContainmentPrecedence),
-            "protection_override" => Some(Self::ProtectionOverride),
-            "recognizer_id" => Some(Self::RecognizerId),
-            "merged" => Some(Self::Merged),
-            "redact" => Some(Self::Redact),
-            "resolve" => Some(Self::Resolve),
-            "fallback" => Some(Self::Fallback),
-            "manifest_sweep" => Some(Self::ManifestSweep),
-            _ => None,
-        }
+    audit_spellings! {
+        ALL;
+        None => "none",
+        ClassPriority => "class_priority",
+        RulePriority => "rule_priority",
+        Score => "score",
+        SpanLength => "span_length",
+        Validator => "validator",
+        SameClassContainment => "same_class_containment",
+        ValidatorVeto => "validator_veto",
+        CollisionPolicy => "collision_policy",
+        AnchoredContext => "anchored_context",
+        StructuredContainment => "structured_containment",
+        ContainmentPrecedence => "containment_precedence",
+        ProtectionOverride => "protection_override",
+        RecognizerId => "recognizer_id",
+        Merged => "merged",
+        Redact => "redact",
+        Resolve => "resolve",
+        Fallback => "fallback",
+        ManifestSweep => "manifest_sweep",
     }
 }
 
@@ -3606,25 +3551,11 @@ pub enum FallbackReason {
 }
 
 impl FallbackReason {
-    /// Returns the canonical audit-row and JSON spelling.
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::OverlapConflict => "overlap_conflict",
-            Self::ValidatorVeto => "validator_veto",
-            Self::AnchorMissing => "anchor_missing",
-            Self::ResidualSuspect => "residual_suspect",
-        }
-    }
-
-    /// Parses a canonical audit-row spelling.
-    pub fn from_canonical_str(value: &str) -> Option<Self> {
-        match value {
-            "overlap_conflict" => Some(Self::OverlapConflict),
-            "validator_veto" => Some(Self::ValidatorVeto),
-            "anchor_missing" => Some(Self::AnchorMissing),
-            "residual_suspect" => Some(Self::ResidualSuspect),
-            _ => None,
-        }
+    audit_spellings! {
+        OverlapConflict => "overlap_conflict",
+        ValidatorVeto => "validator_veto",
+        AnchorMissing => "anchor_missing",
+        ResidualSuspect => "residual_suspect",
     }
 }
 
@@ -3639,21 +3570,9 @@ pub enum DocumentKind {
 }
 
 impl DocumentKind {
-    /// Returns the canonical audit-row spelling.
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Structured => "structured",
-            Self::Text => "text",
-        }
-    }
-
-    /// Parses a canonical audit-row spelling.
-    pub fn from_canonical_str(value: &str) -> Option<Self> {
-        match value {
-            "structured" => Some(Self::Structured),
-            "text" => Some(Self::Text),
-            _ => None,
-        }
+    audit_spellings! {
+        Structured => "structured",
+        Text => "text",
     }
 }
 
@@ -3741,146 +3660,61 @@ impl Serialize for RedactionEntry {
     {
         use serde::ser::SerializeStruct;
 
-        let mut len = 14;
-        len += [
-            self.outcome.is_some(),
-            self.outcome_reason.is_some(),
-            self.field_path_depth.is_some(),
-            self.field_evidence.is_some(),
-        ]
-        .into_iter()
-        .filter(|present| *present)
-        .count();
-        if self.recognizer_id.is_some() {
-            len += 1;
+        // One ordered allowlist drives both the struct length and the emitted fields.
+        // Some(&optional) keeps legacy nulls; a bare None omits the field.
+        macro_rules! fields {
+            ($($name:ident: $value:expr),+ $(,)?) => {{
+                $(let $name = $value;)+
+                let len = [$($name.is_some()),+].into_iter().filter(|present| *present).count();
+                let mut state = serializer.serialize_struct("RedactionEntry", len)?;
+                $(if let Some(value) = $name {
+                    state.serialize_field(stringify!($name), &value)?;
+                })+
+                state.end()
+            }};
         }
-        if self.recognizer_version_id.is_some() {
-            len += 1;
+
+        fields! {
+            source: Some(&self.source),
+            outcome: self.outcome,
+            outcome_reason: self.outcome_reason,
+            field_path_depth: self.field_path_depth,
+            field_evidence: self.field_evidence,
+            recognizer_id: self.recognizer_id.as_ref(),
+            recognizer_version_id: self.recognizer_version_id.as_ref(),
+            class: Some(self.class.to_canonical_str()),
+            action: Some(self.action.as_str()),
+            field_name: Some(&self.field_name),
+            document_kind: Some(self.document_kind.as_str()),
+            conflict_loser: Some(self.conflict_loser),
+            decided_by: Some(self.decided_by.as_str()),
+            created_at: Some(self.created_at),
+            session_id: Some(&self.session_id),
+            validator_fail_reason: Some(&self.validator_fail_reason),
+            ambiguity_record: Some(&self.ambiguity_record),
+            collision_family: Some(&self.collision_family),
+            collision_variant: Some(&self.collision_variant),
+            fallback_triggered: Some(&self.fallback_triggered),
+            provenance_stage: self.provenance_stage.as_ref(),
+            provenance_model_id: self.provenance_model_id.as_ref(),
+            provenance_model_version: self.provenance_model_version.as_ref(),
+            provenance_artifact_sha256: self.provenance_artifact_sha256.as_ref(),
+            provenance_tokenizer_sha256: self.provenance_tokenizer_sha256.as_ref(),
+            provenance_locale_resolved: self.provenance_locale_resolved.as_ref(),
+            provenance_locale_match_kind: self.provenance_locale_match_kind.as_ref(),
+            provenance_canonical_class: self.provenance_canonical_class.as_ref(),
+            provenance_native_class: self.provenance_native_class.as_ref(),
+            provenance_confidence: self.provenance_confidence.as_ref(),
+            provenance_merged_from: self.provenance_merged_from.as_ref(),
+            backend_silently_dropped: self.backend_silently_dropped.as_ref(),
+            restore_policy: self.restore_policy.as_ref(),
+            restore_decision: self.restore_decision.as_ref(),
+            restore_unknown_token_count: self.restore_unknown_token_count,
+            restore_manifest_bypass_count: self.restore_manifest_bypass_count,
+            restore_fresh_pii_count: self.restore_fresh_pii_count,
+            restore_trap_shape_count: self.restore_trap_shape_count,
+            restore_phase_mask: self.restore_phase_mask,
         }
-        len += [
-            self.provenance_stage.as_ref(),
-            self.provenance_model_id.as_ref(),
-            self.provenance_model_version.as_ref(),
-            self.provenance_artifact_sha256.as_ref(),
-            self.provenance_tokenizer_sha256.as_ref(),
-            self.provenance_locale_resolved.as_ref(),
-            self.provenance_locale_match_kind.as_ref(),
-            self.provenance_canonical_class.as_ref(),
-            self.provenance_native_class.as_ref(),
-            self.provenance_confidence.as_ref(),
-            self.provenance_merged_from.as_ref(),
-        ]
-        .into_iter()
-        .filter(|value| value.is_some())
-        .count();
-        if self.backend_silently_dropped.is_some() {
-            len += 1;
-        }
-        len += [self.restore_policy.as_ref(), self.restore_decision.as_ref()]
-            .into_iter()
-            .filter(|value| value.is_some())
-            .count();
-        len += [
-            self.restore_unknown_token_count.is_some(),
-            self.restore_manifest_bypass_count.is_some(),
-            self.restore_fresh_pii_count.is_some(),
-            self.restore_phase_mask.is_some(),
-            self.restore_trap_shape_count.is_some(),
-        ]
-        .into_iter()
-        .filter(|value| *value)
-        .count();
-        let mut state = serializer.serialize_struct("RedactionEntry", len)?;
-        state.serialize_field("source", &self.source)?;
-        if let Some(value) = self.outcome {
-            state.serialize_field("outcome", &value)?;
-        }
-        if let Some(value) = self.outcome_reason {
-            state.serialize_field("outcome_reason", &value)?;
-        }
-        if let Some(value) = self.field_path_depth {
-            state.serialize_field("field_path_depth", &value)?;
-        }
-        if let Some(value) = self.field_evidence {
-            state.serialize_field("field_evidence", &value)?;
-        }
-        if let Some(recognizer_id) = &self.recognizer_id {
-            state.serialize_field("recognizer_id", recognizer_id)?;
-        }
-        if let Some(recognizer_version_id) = &self.recognizer_version_id {
-            state.serialize_field("recognizer_version_id", recognizer_version_id)?;
-        }
-        state.serialize_field("class", &self.class.to_canonical_str())?;
-        state.serialize_field("action", self.action.as_str())?;
-        state.serialize_field("field_name", &self.field_name)?;
-        state.serialize_field("document_kind", self.document_kind.as_str())?;
-        state.serialize_field("conflict_loser", &self.conflict_loser)?;
-        state.serialize_field("decided_by", self.decided_by.as_str())?;
-        state.serialize_field("created_at", &self.created_at)?;
-        state.serialize_field("session_id", &self.session_id)?;
-        state.serialize_field("validator_fail_reason", &self.validator_fail_reason)?;
-        state.serialize_field("ambiguity_record", &self.ambiguity_record)?;
-        state.serialize_field("collision_family", &self.collision_family)?;
-        state.serialize_field("collision_variant", &self.collision_variant)?;
-        state.serialize_field("fallback_triggered", &self.fallback_triggered)?;
-        if let Some(value) = &self.provenance_stage {
-            state.serialize_field("provenance_stage", value)?;
-        }
-        if let Some(value) = &self.provenance_model_id {
-            state.serialize_field("provenance_model_id", value)?;
-        }
-        if let Some(value) = &self.provenance_model_version {
-            state.serialize_field("provenance_model_version", value)?;
-        }
-        if let Some(value) = &self.provenance_artifact_sha256 {
-            state.serialize_field("provenance_artifact_sha256", value)?;
-        }
-        if let Some(value) = &self.provenance_tokenizer_sha256 {
-            state.serialize_field("provenance_tokenizer_sha256", value)?;
-        }
-        if let Some(value) = &self.provenance_locale_resolved {
-            state.serialize_field("provenance_locale_resolved", value)?;
-        }
-        if let Some(value) = &self.provenance_locale_match_kind {
-            state.serialize_field("provenance_locale_match_kind", value)?;
-        }
-        if let Some(value) = &self.provenance_canonical_class {
-            state.serialize_field("provenance_canonical_class", value)?;
-        }
-        if let Some(value) = &self.provenance_native_class {
-            state.serialize_field("provenance_native_class", value)?;
-        }
-        if let Some(value) = &self.provenance_confidence {
-            state.serialize_field("provenance_confidence", value)?;
-        }
-        if let Some(value) = &self.provenance_merged_from {
-            state.serialize_field("provenance_merged_from", value)?;
-        }
-        if let Some(dropped) = &self.backend_silently_dropped {
-            state.serialize_field("backend_silently_dropped", dropped)?;
-        }
-        if let Some(value) = &self.restore_policy {
-            state.serialize_field("restore_policy", value)?;
-        }
-        if let Some(value) = &self.restore_decision {
-            state.serialize_field("restore_decision", value)?;
-        }
-        if let Some(value) = self.restore_unknown_token_count {
-            state.serialize_field("restore_unknown_token_count", &value)?;
-        }
-        if let Some(value) = self.restore_manifest_bypass_count {
-            state.serialize_field("restore_manifest_bypass_count", &value)?;
-        }
-        if let Some(value) = self.restore_fresh_pii_count {
-            state.serialize_field("restore_fresh_pii_count", &value)?;
-        }
-        if let Some(value) = self.restore_trap_shape_count {
-            state.serialize_field("restore_trap_shape_count", &value)?;
-        }
-        if let Some(value) = self.restore_phase_mask {
-            state.serialize_field("restore_phase_mask", &value)?;
-        }
-        state.end()
     }
 }
 
@@ -3976,9 +3810,8 @@ impl RedactionEntry {
     /// Attach only structural depth and closed evidence. Object keys may contain PII
     /// and never enter the audit entry, its Debug output, or its serialization.
     pub fn with_field_provenance(mut self, provenance: &FieldProvenance) -> Self {
-        self.field_path_depth = Some(
-            u32::try_from(provenance.path.segments().len()).expect("field path depth fits u32"),
-        );
+        self.field_path_depth =
+            Some(u32::try_from(provenance.path.len()).expect("field path depth fits u32"));
         self.field_evidence = Some(provenance.evidence);
         self
     }
@@ -4881,58 +4714,69 @@ mod redaction_logger_tests {
 
     #[test]
     fn audit_enum_canonical_forms_round_trip() {
-        for value in [
-            Action::Tokenize,
-            Action::Redact,
-            Action::FormatPreserve,
-            Action::Generalize,
-            Action::Preserve,
+        for (value, code) in [
+            (Action::Tokenize, "tokenize"),
+            (Action::Redact, "redact"),
+            (Action::FormatPreserve, "format_preserve"),
+            (Action::Generalize, "generalize"),
+            (Action::Preserve, "preserve"),
         ] {
-            assert_eq!(Action::from_canonical_str(value.as_str()), Some(value));
+            assert_eq!(value.as_str(), code);
+            assert_eq!(Action::from_canonical_str(code), Some(value));
         }
-        for value in [
-            ConflictTier::None,
-            ConflictTier::ClassPriority,
-            ConflictTier::RulePriority,
-            ConflictTier::Score,
-            ConflictTier::SpanLength,
-            ConflictTier::Validator,
-            ConflictTier::SameClassContainment,
-            ConflictTier::ValidatorVeto,
-            ConflictTier::CollisionPolicy,
-            ConflictTier::AnchoredContext,
-            ConflictTier::StructuredContainment,
-            ConflictTier::ContainmentPrecedence,
-            ConflictTier::ProtectionOverride,
-            ConflictTier::RecognizerId,
-            ConflictTier::Merged,
-            ConflictTier::Redact,
-            ConflictTier::Resolve,
-            ConflictTier::Fallback,
-            ConflictTier::ManifestSweep,
+        let tiers = [
+            (ConflictTier::None, "none"),
+            (ConflictTier::ClassPriority, "class_priority"),
+            (ConflictTier::RulePriority, "rule_priority"),
+            (ConflictTier::Score, "score"),
+            (ConflictTier::SpanLength, "span_length"),
+            (ConflictTier::Validator, "validator"),
+            (ConflictTier::SameClassContainment, "same_class_containment"),
+            (ConflictTier::ValidatorVeto, "validator_veto"),
+            (ConflictTier::CollisionPolicy, "collision_policy"),
+            (ConflictTier::AnchoredContext, "anchored_context"),
+            (
+                ConflictTier::StructuredContainment,
+                "structured_containment",
+            ),
+            (
+                ConflictTier::ContainmentPrecedence,
+                "containment_precedence",
+            ),
+            (ConflictTier::ProtectionOverride, "protection_override"),
+            (ConflictTier::RecognizerId, "recognizer_id"),
+            (ConflictTier::Merged, "merged"),
+            (ConflictTier::Redact, "redact"),
+            (ConflictTier::Resolve, "resolve"),
+            (ConflictTier::Fallback, "fallback"),
+            (ConflictTier::ManifestSweep, "manifest_sweep"),
+        ];
+        assert_eq!(ConflictTier::ALL, tiers.map(|(tier, _)| tier));
+        for (tier, code) in tiers {
+            assert_eq!(tier.as_str(), code);
+            assert_eq!(ConflictTier::from_canonical_str(code), Some(tier));
+        }
+        for (value, code) in [
+            (DocumentKind::Structured, "structured"),
+            (DocumentKind::Text, "text"),
         ] {
-            assert_eq!(
-                ConflictTier::from_canonical_str(value.as_str()),
-                Some(value)
-            );
+            assert_eq!(value.as_str(), code);
+            assert_eq!(DocumentKind::from_canonical_str(code), Some(value));
         }
-        for value in [DocumentKind::Structured, DocumentKind::Text] {
-            assert_eq!(
-                DocumentKind::from_canonical_str(value.as_str()),
-                Some(value)
-            );
-        }
-        for value in [
-            FallbackReason::OverlapConflict,
-            FallbackReason::ValidatorVeto,
-            FallbackReason::AnchorMissing,
-            FallbackReason::ResidualSuspect,
+        for (value, code) in [
+            (FallbackReason::OverlapConflict, "overlap_conflict"),
+            (FallbackReason::ValidatorVeto, "validator_veto"),
+            (FallbackReason::AnchorMissing, "anchor_missing"),
+            (FallbackReason::ResidualSuspect, "residual_suspect"),
         ] {
-            assert_eq!(
-                FallbackReason::from_canonical_str(value.as_str()),
-                Some(value)
-            );
+            assert_eq!(value.as_str(), code);
+            assert_eq!(FallbackReason::from_canonical_str(code), Some(value));
         }
+        assert_eq!(Action::from_canonical_str(" tokenize"), None);
+        assert_eq!(ConflictTier::from_canonical_str("None"), None);
+        assert_eq!(ConflictTier::from_canonical_str("unknown"), None);
+        assert_eq!(DocumentKind::from_canonical_str(""), None);
+        assert_eq!(FallbackReason::from_canonical_str("ValidatorVeto"), None);
     }
 
     #[test]

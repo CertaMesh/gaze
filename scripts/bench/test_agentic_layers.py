@@ -30,8 +30,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # generator_version and these hashes together: a silent corpus change would
 # make base and candidate scorecards measure different documents.
 PINNED_CORPUS_SHA256 = {
-    "dev": "c1a42a51675eef4e7fb7113048187548aa7d1e80416b99cb68e6007af76f3082",
-    "test": "f8ccdce61684ffd6326a2a4dea404c150287f0abc7ed04e8137e1396c9a70acf",
+    "dev": "c82f9583df6f1c08109ded66a52e726e8fb238b57763f2355fb3ff987697ae4f",
+    "test": "877bb10f7c811adeffbf87b629ccf56da6851732b9d3b7b116cf01f48e8ed1b1",
 }
 V35_CORPUS_SHA256 = {
     "dev": "dac621a1653051a6d5bc1f4119be8c067af9e497864fbe2263801b80e900bb4e",
@@ -321,7 +321,11 @@ class GeneratorTests(unittest.TestCase):
                 continue
             encoded = bytearray(record.text.encode("utf-8"))
             for gold in record.gold:
-                encoded[gold.start : gold.end] = b" " * (gold.end - gold.start)
+                start = gold.start
+                if gold.label == "USERNAME":
+                    # Chat mention markup (`<@` or `<@!`) directly before the user ID is not an email.
+                    start -= 3 if encoded[start - 3 : start] == b"<@!" else 2
+                encoded[start : gold.end] = b" " * (gold.end - start)
             rest = encoded.decode("utf-8", errors="replace")
             if (record.surface.startswith(("chat_names_en_after_handle_", "chat_names_de_after_handle_"))
                     or record.surface in {"chat_boundaries_en_handle_verb", "chat_boundaries_de_handle_verb"}):

@@ -57,10 +57,11 @@ import issuer_credential_cells as issuer_credentials
 import prose_credential_cells as prose_credentials
 import chat_name_cells as chat_names
 import prose_record_id_cells as prose_record_ids
+import chat_mention_cells as chat_mentions
 import escaped_separator_cells as escaped_separators
 
 
-GENERATOR_VERSION = 37
+GENERATOR_VERSION = 39
 PARTITIONS = ("dev", "test")
 PUBLISHED_PARTITION = "test"
 PARTITION_SEEDS = {"dev": 2026092601, "test": 2026092602}
@@ -4525,7 +4526,8 @@ GENERATOR_ADDITIONS = {
     33: prose_record_ids.SURFACE_PREFIX,
     35: (chat_names.SURFACE_PREFIX, chat_names.BOUNDARY_PREFIX),
     36: prose_credentials.AGENT_TEXT_PREFIX,
-    37: escaped_separators.SURFACE_PREFIX,
+    37: chat_mentions.SURFACE_PREFIX,
+    39: escaped_separators.SURFACE_PREFIX,
 }
 
 
@@ -4535,7 +4537,8 @@ def records_as_of(version: int, records: Iterable[Record]) -> list[Record]:
         # Chat v34 branched from main's v32 before the prose-ID cells landed.
         records = (record for record in records if not record.surface.startswith(prose_record_ids.SURFACE_PREFIX))
         version = 35
-    if not 3 <= version <= GENERATOR_VERSION:
+    # The clinical branch owns v38. Its rows are absent from this lineage.
+    if not 3 <= version <= GENERATOR_VERSION or version == 38:
         raise LayerError(f"generator version {version} cannot be rebuilt from version {GENERATOR_VERSION}")
     later = tuple(prefix for added, prefixes in GENERATOR_ADDITIONS.items() if added > version
                   for prefix in ((prefixes,) if isinstance(prefixes, str) else prefixes))
@@ -4575,6 +4578,7 @@ def records_as_of(version: int, records: Iterable[Record]) -> list[Record]:
 
 # The committed contract each older generator version was scored under.
 HISTORICAL_CONTRACTS = {
+    37: Path("docs/reference/benchmarks/scored-labels-agentic-generator-v37.json"),
     36: Path("docs/reference/benchmarks/scored-labels-agentic-generator-v36.json"),
     35: Path("docs/reference/benchmarks/scored-labels-agentic-generator-v35.json"),
     34: Path("docs/reference/benchmarks/scored-labels-agentic-chat-prerelease-v34.json"),
@@ -4877,6 +4881,7 @@ def generate(partition: str) -> list[Record]:
         + chat_names.records(sys.modules[__name__], partition)
         + chat_names.boundary_records(sys.modules[__name__], partition)
         + prose_credentials.agent_text_records(sys.modules[__name__], partition)
+        + chat_mentions.records(sys.modules[__name__], partition)
         + escaped_separators.records(sys.modules[__name__], partition)
     )
     check_lookalike_pairs(records)

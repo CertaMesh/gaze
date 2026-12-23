@@ -224,6 +224,24 @@ def test_partitions_are_disjoint_and_reproducible():
 
 def test_integrated_generator_rebuilds_both_parents():
     root = Path(__file__).resolve().parents[2]
+    branch = Path("docs/reference/benchmarks/scored-labels-agentic-separator-prerelease-v37.json")
+    assert api.load_contract(root, branch, version=37).sha256 == "ae5394a25e2d39c46ec4af56c856e1366c1763e8c7b1dffd8d433bb2acba3a0e"
+    assert api.load_contract(root, version=37).sha256 == "bf7ac977c928f233d0c01d7e52c865ae29b9c7d1ba144b809d23523e1eebbc16"
+    for partition, mentions, separators in (
+        ("dev", "d88cc90c9baef3b190142a515f7f6d2a57487a2350e50bc17bae3c42ee03acc1",
+         "c1a42a51675eef4e7fb7113048187548aa7d1e80416b99cb68e6007af76f3082"),
+        ("test", "abe24e302c6d9b54f8a37cc77005f46bd91ae51f41ef12f2cf8ede581fb5148e",
+         "f8ccdce61684ffd6326a2a4dea404c150287f0abc7ed04e8137e1396c9a70acf"),
+    ):
+        rows = api.generate(partition)
+        added = [r for r in rows if r.surface.startswith(cells.SURFACE_PREFIX)]
+        assert rows == api.records_as_of(37, rows) + added
+        assert hashlib.sha256(api.corpus_bytes(api.records_as_of(37, rows))).hexdigest() == mentions
+        assert hashlib.sha256(api.corpus_bytes(api.records_as_of(36, rows) + added)).hexdigest() == separators
+
+
+def test_separator_branch_rebuilds_original_parents():
+    root = Path(__file__).resolve().parents[2]
     separator_contract = Path("docs/reference/benchmarks/scored-labels-agentic-separator-prerelease-v34.json")
     assert api.load_contract(root, separator_contract, version=34).sha256 == "6ca22405ddf3334ac6191d4dc785252c2b9c4fac7174abec525cf2db8028707c"
     assert api.load_contract(root, version=36).sha256 == "1d99726451999920702f38fd36ff433be6c51a627cccba01d997e93f744495f8"

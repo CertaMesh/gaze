@@ -830,7 +830,7 @@ impl Pipeline {
             RawDocument::Text(text) => {
                 // The same field context every text clean passes: a whole-JSON document's
                 // labelled fields bind here too.
-                let fields = document_field_spans(&text, &self.caller_fields);
+                let fields = document_field_spans(&text, &self.caller_fields)?;
                 Ok(CleanDocument::Text(
                     self.redact_text_with_manifest_uncached(
                         target,
@@ -956,7 +956,7 @@ impl Pipeline {
             }
             RawDocument::Text(text) => {
                 let mut report = LeakReport::default();
-                let fields = document_field_spans(&text, &self.caller_fields);
+                let fields = document_field_spans(&text, &self.caller_fields)?;
                 let clean = self.clean_text_target(
                     target,
                     &text,
@@ -1075,7 +1075,7 @@ impl Pipeline {
         let decision = policy.decision();
         let mut target = ProtectionTarget::Live(session);
         let mut protection_trace = ProtectionTraceCollector::new(text);
-        let fields = document_field_spans(text, &self.caller_fields);
+        let fields = document_field_spans(text, &self.caller_fields)?;
         let mut clean = self.redact_text_with_manifest_uncached(
             &mut target,
             text,

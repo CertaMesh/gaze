@@ -2040,9 +2040,7 @@ Relative to Linux reuse, the [built-in rule certification specification](specifi
 
 The chat branch's [v32 cells](specifications/75331b401559d44ee4aeb1530f625b1231df256be989028b21293250d2cbdffd.json), [rule vocabulary](specifications/a1573ead260cc4e07852bc92a4514bc7c3e09d1697f0218a0b7904f8a5eb5d62.json), [v33 boundary cells](specifications/b12892ef5bd7ae7fcec863583fc3943b9e2e0717222c5f0ada3811ae02a92875.json), [corrected controls](specifications/6344230f48555654e039e7a401e3eef72768eae3a1da32a06128e87b2700fb4d.json) and [per-layer identities](specifications/e89688e904336bc3a4e8de8e90c5c199a1a295f13f9cc5d1d50cc9f2f10ed9ce.json) predate their integration with main's [comma-address](specifications/19722b334c63c29d707352bd4955e71101c71a0f7480d6bda62e4231dbdd6417.json) and [prose-ID populations](specifications/f2680df580d999cb7363c3f4f245bf7acbc5a4a4a0e92517a8cb51c69ba75bd2.json).
 
-The [Darwin v36 specification](specifications/44f91f8c7470f783ea76005d3e8db35a53b1850c475cdca35e0c5883c0cc1425.json) uses the [v36 credential populations](specifications/e0d587b1dfb74222ad9d88fd1af5f03bd930fb9d8c766f71539a36804c0d850d.json) with the [Darwin fresh-capture inventory introduced on v35](specifications/db362ba5e402ff9ae9b9025df7333063fad6b1a3ba0240e263404986b7a24ad8.json). Generator v36 adds the agent-text credential cells from the [earlier credential branch](specifications/49fdcbc4f6d445b408c72c9af292e84e2ad1ae5b1e0e948ef458b8c07ed25385.json); both [v35 partitions](specifications/531d32da294d111ccf38e192d3c8bfce8027559051acde546cf848c192a24911.json) reconstruct byte-for-byte.
-
-For generator v37, the [current specification](specifications/a69dd5214a644805f5f949dd7ad9e6a624022f4fc9b7fe98e6e931b7ca9227aa.json) applies that inventory to the [v37 separator populations](specifications/891f9cd6af463db0bcd6dbe665fbe299c60795ad1f699ee0c48bd66ebdff9ad5.json). The documents and scoring contracts are unchanged.
+For generator v39, the [current specification](specifications/7c8bb758281afdb87cdfd52e13eae3457f9b830762e4d86933739f8e428bc1b7.json) combines the [chat mention](specifications/94f0281ddd82c1a1bb42932eab7e773b9eb2a744d5edf1a1fdb2c31103e7d810.json) and [separator](specifications/37fc74ea50cc8c5a35446e1da51029613161cebba6d0ac1d3bfa981f4b214df5.json) branches. Both called their generator v37. Each adds its own records to the [v36 credential population](specifications/81bfe8f3ac2eb77c3ee342253d0d658bb86cc5a958a37f5a37d3c39beb2451e4.json). Neither includes the clinical branch's v38 records.
 
 Final protection evidence optionally carries `protection_outcome`, serialized
 from `ProtectionOutcome`. `PossiblySensitive(reason)` protection counts
@@ -2680,7 +2678,7 @@ documents per partition**: 20,875 A, 9,677 D and 12,801 R. Both parent
 corpora rebuild byte-for-byte: v33 selects [main's prose-ID contract](scored-labels-agentic-generator-v33.json),
 and v34 selects the [chat branch contract](scored-labels-agentic-chat-prerelease-v34.json).
 
-### Escaped identifier separators (generator v37)
+### Escaped identifier separators (generator v39)
 
 The [separator cells](../../../scripts/bench/escaped_separator_cells.py) place
 invisible characters at group boundaries and between digits of IP addresses,
@@ -2699,9 +2697,14 @@ immediately after an HTML doctype, and ZWJ and BOM separators.
 
 | Documents per partition | A | D | R | Total |
 | --- | ---: | ---: | ---: | ---: |
-| v36, [frozen contract](scored-labels-agentic-generator-v36.json) | 21,135 | 9,857 | 12,801 | 43,793 |
+| Chat v37, [frozen contract](scored-labels-agentic-generator-v37.json) | 21,235 | 10,007 | 12,891 | 44,133 |
 | New separator records | 1,290 | 1,494 | 1,290 | 4,074 |
-| v37 | 22,425 | 11,351 | 14,091 | 47,867 |
+| v39 | 22,525 | 11,501 | 14,181 | 48,207 |
+
+Removing the chat mention records instead recovers the 47,867 records of
+[separator v37](scored-labels-agentic-separator-prerelease-v37.json). Both
+parents reconstruct byte-for-byte in dev and test. Use each parent's own
+scoring contract and compare results only within one specification.
 
 The [separator branch's v34 specification](specifications/c5841f0311095d92579dd3c10b05f0126c20f7f0740ea44de0e902055b7d8854.json)
 contains the v33 prose-ID population and the separator cells, without chat.

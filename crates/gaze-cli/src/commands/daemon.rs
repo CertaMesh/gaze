@@ -25,8 +25,9 @@ use crate::pipeline::build::{
 use crate::pipeline::run::{
     clean_overrides_from_options, enforce_context_transformable, enforce_safety_net_mode,
     entry_class_to_string, map_clean_error, map_context_error, maybe_register_safety_net,
-    policy_nym_was_overridden, safety_net_policy, validate_safety_net_tolerant_gate,
-    wire_ordered_entries, CleanOptions, CORE_EXTENDED_DEPRECATION,
+    policy_nym_was_overridden, safety_net_policy, selected_safety_nets,
+    validate_safety_net_tolerant_gate, wire_ordered_entries, CleanOptions,
+    CORE_EXTENDED_DEPRECATION,
 };
 use crate::restore::session::restore_pass2_validate;
 use gaze::{
@@ -181,6 +182,7 @@ struct Daemon {
     dictionaries: DictionaryBundle,
     safety_net_mode: SafetyNetMode,
     safety_net_fallback: SafetyNetFallback,
+    can_reuse_blocks: bool,
     logger: Arc<DaemonLogger>,
     sessions: HashMap<String, SessionEntry>,
     v2: v2::Registry,
@@ -226,6 +228,12 @@ impl Daemon {
         if policy_nym_was_overridden(&options, &loaded_policy) {
             eprintln!("notice: command line disabled policy safety net nym");
         }
+        // A subprocess or its checkpoint can change between requests. Only
+        // in-process models share the lifetime of the loaded pipeline.
+        let can_reuse_blocks = !options.safety_net_registry
+            && selected_safety_nets(&options, &loaded_policy)?
+                .iter()
+                .all(|backend| matches!(backend, SafetyNetBackend::Nym));
         Ok(Self {
             pipeline,
             policy: loaded_policy,
@@ -234,6 +242,7 @@ impl Daemon {
             dictionaries,
             safety_net_mode: args.safety_net_limits.safety_net_mode,
             safety_net_fallback: args.safety_net_limits.safety_net_fallback,
+            can_reuse_blocks,
             logger,
             sessions: HashMap::new(),
             v2: v2::Registry::new().map_err(|_| CliError::Pipeline)?,
@@ -739,7 +748,7 @@ impl RedactionLogger for DaemonLogger {
             .map_err(|_| audit_buffer_error())?
             .as_mut()
         {
-            buffer.reserve_entry(entry)?;
+            buffer.reserve_entry(entry, buffer.limit)?;
             buffer.entries.push(entry.clone());
             return Ok(());
         }
@@ -769,7 +778,11 @@ impl AuditBuffer {
             .saturating_add(self.heap_bytes)
     }
 
-    fn reserve_entry(&mut self, entry: &RedactionEntry) -> Result<(), RedactionLogError> {
+    fn reserve_entry(
+        &mut self,
+        entry: &RedactionEntry,
+        limit: usize,
+    ) -> Result<(), RedactionLogError> {
         // The serialized metadata includes every nested field. Charge sixteen
         // times its size for cloned heap members, container and allocator overhead,
         // in addition to the allocated entry slots. Counting never retains JSON.
@@ -788,7 +801,7 @@ impl AuditBuffer {
             .saturating_add(capacity.saturating_mul(std::mem::size_of::<RedactionEntry>()))
             .saturating_add(self.heap_bytes)
             .saturating_add(heap);
-        if requested > self.limit {
+        if requested > self.limit.min(limit) {
             self.exceeded = true;
             return Err(audit_capacity_error());
         }
@@ -823,6 +836,18 @@ fn audit_capacity_error() -> RedactionLogError {
 struct DeferredRedactions<'a>(&'a DaemonLogger);
 
 impl DeferredRedactions<'_> {
+    fn stage_with_limit(
+        &self,
+        entry: RedactionEntry,
+        limit: usize,
+    ) -> Result<usize, RedactionLogError> {
+        let mut slot = self.0.deferred.lock().map_err(|_| audit_buffer_error())?;
+        let buffer = slot.as_mut().expect("active audit scope");
+        buffer.reserve_entry(&entry, limit)?;
+        buffer.entries.push(entry);
+        Ok(buffer.bytes())
+    }
+
     fn bytes(&self) -> Result<usize, RedactionLogError> {
         Ok(self
             .0
@@ -852,13 +877,15 @@ impl DeferredRedactions<'_> {
         Ok(slot.as_ref().expect("active audit scope").entries[mark..].to_vec())
     }
 
-    /// Buffer rows a reused block produced when it was last cleaned.
+    /// Reuse the block's decisions, but date them to this pass like fresh detections.
     fn replay(&self, entries: &[RedactionEntry]) -> Result<(), RedactionLogError> {
         let mut slot = self.0.deferred.lock().map_err(|_| audit_buffer_error())?;
         let buffer = slot.as_mut().expect("active audit scope");
-        for entry in entries {
-            buffer.reserve_entry(entry)?;
-            buffer.entries.push(entry.clone());
+        let created_at = chrono::Utc::now().timestamp_millis();
+        for mut entry in entries.iter().cloned() {
+            entry.created_at = created_at;
+            buffer.reserve_entry(&entry, buffer.limit)?;
+            buffer.entries.push(entry);
         }
         Ok(())
     }
