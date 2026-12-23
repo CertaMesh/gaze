@@ -31,7 +31,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # make base and candidate scorecards measure different documents.
 PINNED_CORPUS_SHA256 = {
     "dev": "c82f9583df6f1c08109ded66a52e726e8fb238b57763f2355fb3ff987697ae4f",
-    "test": "877bb10f7c811adeffbf87b629ccf56da6851732b9d3b7b116cf01f48e8ed1b1",
+    "test": "12078614ab46e04ba98e18e8ca4a963e4a3b878992c0a241407a3514fe383fa7",
 }
 V35_CORPUS_SHA256 = {
     "dev": "dac621a1653051a6d5bc1f4119be8c067af9e497864fbe2263801b80e900bb4e",

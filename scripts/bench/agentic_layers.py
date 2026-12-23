@@ -61,7 +61,7 @@ import chat_mention_cells as chat_mentions
 import escaped_separator_cells as escaped_separators
 
 
-GENERATOR_VERSION = 39
+GENERATOR_VERSION = 40
 PARTITIONS = ("dev", "test")
 PUBLISHED_PARTITION = "test"
 PARTITION_SEEDS = {"dev": 2026092601, "test": 2026092602}
@@ -4543,6 +4543,12 @@ def records_as_of(version: int, records: Iterable[Record]) -> list[Record]:
     later = tuple(prefix for added, prefixes in GENERATOR_ADDITIONS.items() if added > version
                   for prefix in ((prefixes,) if isinstance(prefixes, str) else prefixes))
     selected = [record for record in records if not record.surface.startswith(later)] if later else list(records)
+    if version == 39:
+        # The original separator branch shared eight HTML templates across partitions.
+        prefix = escaped_separators.SURFACE_PREFIX + "carrier_html_"
+        legacy = {r.uid: r for r in escaped_separators.records(sys.modules[__name__], "test", legacy_carriers=True)
+                  if r.surface.startswith(prefix)}
+        selected = [legacy.get(record.uid, record) for record in selected]
     if version < 18:
         selected = [
             replace(record, uid=record.uid.replace("-A-", "-D-", 1),
@@ -4578,6 +4584,7 @@ def records_as_of(version: int, records: Iterable[Record]) -> list[Record]:
 
 # The committed contract each older generator version was scored under.
 HISTORICAL_CONTRACTS = {
+    39: Path("docs/reference/benchmarks/scored-labels-agentic-generator-v39.json"),
     37: Path("docs/reference/benchmarks/scored-labels-agentic-generator-v37.json"),
     36: Path("docs/reference/benchmarks/scored-labels-agentic-generator-v36.json"),
     35: Path("docs/reference/benchmarks/scored-labels-agentic-generator-v35.json"),
