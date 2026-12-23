@@ -32,6 +32,45 @@ The stdio server reads one JSON request per stdin line and writes one JSON
 response per stdout line. Keep stderr for logs and diagnostics; do not parse
 stderr as protocol output.
 
+## Reduce waiting between conversations
+
+One daemon finishes a request before starting the next. If several conversations
+regularly arrive together, try two resident children with the same policy and CPU
+budget. Within each trust boundary, assign new conversations alternately to the
+two children. Keep **every operation for a conversation on its original child**,
+including retries, restores and close. Serialize operations within a conversation.
+If that child exits, stop dispatch and follow the
+[recovery rules](../../reference/daemon-text-blocks-v1.md#recovery-and-refusals).
+Reusing the session ID elsewhere cannot recover a manifest.
+
+The extra child loads its own models and competes for CPU. A single conversation
+doesn't gain a second execution path. Before changing your deployment, compare
+both layouts on an idle Linux host with room for **three** daemons (both layouts
+stay resident). Use a four-vCPU VM or an enforced four-CPU cpuset with cgroup v2
+and Python 3.10 or newer. From the repository root, substituting the four CPU
+IDs available to your process:
+
+```sh
+cargo build --locked --release -p gaze-cli --features document
+taskset -c 0-3 python3 scripts/perf/daemon_routing.py --binary target/release/gaze > routing.json
+```
+
+The diagnostic runs `gaze setup` (which can download models) and primes four
+synthetic conversations with 12 messages each. It alternates which layout goes
+first over eight four-request bursts, rotating queue order. It rejects different
+cleaned blocks, manifests, token metadata or cache decisions after normalizing
+random token prefixes, and checks strict restore of each append. It does not
+enable an audit database or produce a release F8 receipt.
+
+Check `cpu_budget` first. A null quota means no finite quota was visible.
+`taskset` alone cannot stop a runtime from changing thread affinity. The script
+checks daemon threads between bursts, so use the VM or cpuset for enforcement.
+Compare the median and p95 reply times with the time until **all four** replies
+arrive (`median_burst_s`). Check individual pairs in `rounds`: a faster last
+reply can come at the expense of the first. `cpu_s_per_reply` sums daemon CPU
+time per reply. `sum_peak_bytes` adds process RSS peaks, which can occur at
+different times. Repeat on your workload before trading memory for shorter queues.
+
 ## Send a request
 
 Write a single JSON object plus a newline:
