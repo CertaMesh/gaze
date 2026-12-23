@@ -150,7 +150,8 @@ code span never takes the closing quote or the next key. A value in inline or
 fenced code on the cue's line (`` `Fj0rd#Tal99` ``) is protected when it has a
 digit or a symbol. A value on its own line inside a fenced block below the cue
 stays raw. JSON-escaped quotes
-(`\"…\"`) delimit a value like plain ones. A trailing `!` stays in the value;
+(`\"…\"`) delimit a value like plain ones. Inside plain quotes an escaped
+quote belongs to the password. A trailing `!` stays in the value;
 sentence punctuation does not. The context guard refuses values under six
 characters, one or two plain words, symbol-only placeholders such as
 `********`, URLs, email addresses, paths without digits, Windows paths,
@@ -189,7 +190,10 @@ versions, model names (`gpt-4o-mini`, `claude-3-opus`), CVE identifiers, file
 names, numbered snake_case identifiers (`auth_service_v2`) and hyphenated
 adjectives (`SHA256-basiert`) are refused. The bare word `token` is not a cue, because agent text uses it for
 model tokens and tokenizer names; a value introduced only by `token` therefore
-stays raw unless the anchored rule owns it.
+stays raw unless the anchored rule owns it. Quoted codes require a closing
+delimiter, so internal punctuation such as `!` cannot end the capture early.
+When an anchored key precedes metadata such as `:enabled`, the anchored
+span seeds repeat protection without the metadata.
 
 `security_token.pem_base64` finds the base64 spelling of a private-key
 `-----BEGIN … PRIVATE KEY-----` line at each of the three byte alignments and

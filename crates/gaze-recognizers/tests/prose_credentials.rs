@@ -13,12 +13,18 @@ fn core() -> gaze_assembly::CorePipeline {
 
 /// The credential spans of `raw` in source order, after a strict restore round trip.
 fn credentials(raw: &str) -> Vec<(String, String)> {
-    let core = core();
-    let session = Session::new(Scope::Ephemeral).unwrap();
+    credentials_in(&core(), &Session::new(Scope::Ephemeral).unwrap(), raw)
+}
+
+fn credentials_in(
+    core: &gaze_assembly::CorePipeline,
+    session: &Session,
+    raw: &str,
+) -> Vec<(String, String)> {
     let (clean, spans, _, _) = core
         .pipeline()
         .clean_text_with_safety_net_policy_detect_context_and_protection_trace(
-            &session,
+            session,
             raw,
             &[LocaleTag::Global, LocaleTag::parse("de-DE").unwrap()],
             &DictionaryBundle::default(),
@@ -30,7 +36,7 @@ fn credentials(raw: &str) -> Vec<(String, String)> {
     };
     assert_eq!(
         core.pipeline()
-            .restore_strict_text(&session, &clean)
+            .restore_strict_text(session, &clean)
             .unwrap(),
         raw
     );
@@ -57,6 +63,45 @@ fn assert_credential(raw: &str, class: &str, value: &str) {
 
 fn assert_no_credential(raw: &str) {
     assert_eq!(credentials(raw), [], "{raw:?}");
+}
+
+#[test]
+fn token_metadata_does_not_hide_a_repeat() {
+    let core = core();
+    let session = Session::new(Scope::Ephemeral).unwrap();
+    let token = ("security_token".to_owned(), "Lantern123456789".to_owned());
+    let raw = "API key: Lantern123456789:enabled\nAgain: Lantern123456789";
+    assert_eq!(
+        credentials_in(&core, &session, raw),
+        [token.clone(), token.clone()]
+    );
+    assert_eq!(
+        credentials_in(&core, &session, "Again: Lantern123456789"),
+        [token]
+    );
+}
+
+#[test]
+fn quoted_token_keeps_internal_punctuation() {
+    assert_credential(
+        r#"The access code is "Lantern42!Blue7"."#,
+        "security_token",
+        "Lantern42!Blue7",
+    );
+}
+
+#[test]
+fn password_keeps_an_escaped_interior_quote() {
+    assert_credential(
+        r#"The password is "Lantern42\"Blue7"."#,
+        "password",
+        r#"Lantern42\"Blue7"#,
+    );
+}
+
+#[test]
+fn password_cue_ends_at_a_sentence_boundary() {
+    assert_no_credential("The password expired. The build is v2.14.0-rc1.");
 }
 
 #[test]
