@@ -1,1 +1,1 @@
-- Generator v40 scores the complete source spelling of identifiers split by JSON Unicode escapes and HTML character references, including repeats. Format-matched benign values and grouped view counts measure false positives.
+- Generator v38 scores the complete source spelling of identifiers split by JSON Unicode escapes and HTML character references, including repeats. Format-matched benign values and grouped view counts measure false positives.
