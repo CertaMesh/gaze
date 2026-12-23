@@ -1875,7 +1875,7 @@ impl Pipeline {
             }
             let raw = crate::normalize::raw_range(candidate.span.clone(), &normalized.spans)
                 .ok_or_else(|| clean_to_raw_mapping_error("unmappable chat mention"))?;
-            if literals.crosses_literal(&raw) {
+            if literals.chat_edges()?.crosses_literal(&raw) {
                 continue;
             }
             let first = inner.partition_point(|span| span.start < candidate.span.start);
@@ -1883,6 +1883,10 @@ impl Pipeline {
                 if span.end > candidate.span.end {
                     break;
                 }
+                // The rule identifies the entire mention, not its remaining
+                // fragments. Keep those reversible but never sweep them as
+                // standalone usernames in this document or future turns.
+                candidate.evidence = crate::EvidenceKind::Learned;
                 if candidate.span.start < span.start {
                     let mut prefix = candidate.clone();
                     prefix.span.end = span.start;
@@ -1939,9 +1943,6 @@ impl Pipeline {
         for hit in hits {
             let raw = crate::normalize::raw_range(hit.span.clone(), &normalized.spans)
                 .ok_or_else(|| clean_to_raw_mapping_error("unmappable sweep geometry"))?;
-            if hit.class == PiiClass::Username && json_literals.crosses_literal(&raw) {
-                continue;
-            }
             if !covered.contains(&raw) {
                 uncovered.push(hit);
             }
@@ -1958,8 +1959,14 @@ impl Pipeline {
                     .is_protective()
             })
         });
-        let uncovered =
-            self.guard_field_bound_repeats(uncovered, normalized, text, whole_number, refusals)?;
+        let uncovered = self.guard_field_bound_repeats(
+            uncovered,
+            normalized,
+            text,
+            json_literals,
+            whole_number,
+            refusals,
+        )?;
         let mut links = BTreeMap::new();
         let mut added = Vec::new();
         for hit in crate::sweep::select(uncovered) {

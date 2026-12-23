@@ -56,6 +56,91 @@ fn a_display_name_does_not_erase_passport_repeat_evidence() {
 }
 
 #[test]
+fn split_display_name_fragments_do_not_seed_repeats() {
+    for literal in ["null", "true", "false"] {
+        let session = Session::new(Scope::Ephemeral).unwrap();
+        let raw = format!(
+            r#"{{"text":"<@U07RW7V7TU|passport AB1234567 {literal}>","result":{literal}}}"#
+        );
+        let (clean, _) = clean_turn(&session, &raw).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&clean).unwrap();
+        assert_eq!(parsed["result"].to_string(), literal);
+        assert!(!parsed["text"].as_str().unwrap().contains(literal));
+        assert!(!clean.contains("AB1234567"));
+        assert!(!clean.contains("U07RW7V7TU"));
+        let later = format!(r#"{{"result":{literal},"label":"{literal}"}}"#);
+        assert_eq!(clean_turn(&session, &later).unwrap().0, later);
+    }
+}
+
+#[test]
+fn swept_alias_cannot_start_or_end_mid_escape() {
+    let session = Session::new(Scope::Ephemeral).unwrap();
+    let seed = r#"<@U07RW7V7TU|abc\>"#;
+    assert_eq!(
+        clean_turn(&session, seed).unwrap().1,
+        [r#"U07RW7V7TU|abc\"#]
+    );
+    assert_eq!(
+        clean_turn(&session, "<@U1234ABC|ok>").unwrap().1,
+        ["U1234ABC|ok"]
+    );
+    for raw in [
+        r#"{"text":"U07RW7V7TU|abc\\!"}"#,
+        r#"log {"text":"U07RW7V7TU|abc\u0021"}"#,
+        r#"{"text":"\u1234ABC|ok"}"#,
+        r#""U07RW7V7TU|abc\\!""#,
+    ] {
+        let error = clean_turn(&session, raw).unwrap_err();
+        assert!(matches!(
+            error,
+            gaze::Error::Protection(gaze::ProtectionError::Untransformable {
+                reason: gaze::UntransformableReason::NoSafeRendering,
+                ..
+            })
+        ));
+    }
+}
+
+#[test]
+fn prefixed_json_islands_keep_source_leaf_boundaries() {
+    let raw = r#"tool result: {"note":"＂","a":"<@U07RW7V7TU|abc","b":"def>"}"#;
+    assert_eq!(clean_and_usernames(raw), (raw.to_owned(), vec![]));
+    let session = Session::new(Scope::Ephemeral).unwrap();
+    let seed = r#"<@U07RW7V7TU|abc","b":"def>"#;
+    assert_eq!(clean_turn(&session, seed).unwrap().1.len(), 1);
+    let raw = r#"[trace] {"ok":true} log {"a":"<@U07RW7V7TU|abc","b":"def>"} end"#;
+    assert_eq!(clean_turn(&session, raw).unwrap(), (raw.to_owned(), vec![]));
+}
+
+#[test]
+fn prefixed_json_numbers_refuse_discord_repeats_in_this_and_later_turns() {
+    for (seed, raw) in [
+        (
+            None,
+            r#"tool result: {"text":"<@11111111111111111>","author_id":11111111111111111}"#,
+        ),
+        (
+            Some("<@11111111111111111>"),
+            r#"[1] log {"author_id":11111111111111111} end"#,
+        ),
+    ] {
+        let session = Session::new(Scope::Ephemeral).unwrap();
+        if let Some(seed) = seed {
+            assert_eq!(clean_turn(&session, seed).unwrap().1, ["11111111111111111"]);
+        }
+        let error = clean_turn(&session, raw).unwrap_err();
+        assert!(matches!(
+            error,
+            gaze::Error::Protection(gaze::ProtectionError::Untransformable {
+                reason: gaze::UntransformableReason::JsonNumberNoTextOnlyPath,
+                ..
+            })
+        ));
+    }
+}
+
+#[test]
 fn discord_repeats_refuse_numbers_and_keys_but_allow_strings() {
     use gaze::UntransformableReason::{JsonNumberNoTextOnlyPath, NoSafeRendering};
     for (raw, expected) in [

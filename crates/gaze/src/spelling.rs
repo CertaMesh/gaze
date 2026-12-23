@@ -6,7 +6,7 @@
 //! into plain text writes the source bytes back. Restore into a decoded JSON value needs the
 //! value a JSON parser reads, so the session records which spelling each token was minted with.
 
-use std::ops::Range;
+use std::{cell::OnceCell, ops::Range};
 
 use serde::{Deserialize, Serialize};
 
@@ -46,6 +46,94 @@ pub(crate) fn is_json_escaped_spelling(raw: &str) -> bool {
     raw.contains('\\') && decode_json_string_content(raw).is_some_and(|decoded| decoded != raw)
 }
 
+/// Source delimiters for chat aliases, which also occur in prose containing
+/// JSON. Keep this separate from manifest spelling: an island is not a document.
+#[derive(Debug, Default)]
+pub(crate) struct ChatEdges {
+    quotes: Vec<usize>,
+    escapes: Vec<Range<usize>>,
+    islands: Vec<Range<usize>>,
+}
+
+impl ChatEdges {
+    fn scan(text: &str, document: bool) -> Option<Self> {
+        let mut edges = Self::default();
+        let bytes = text.as_bytes();
+        if document
+            || (text.trim_start().starts_with('"')
+                && serde_json::from_str::<serde::de::IgnoredAny>(text).is_ok())
+        {
+            edges.record(bytes, 0..bytes.len());
+            return Some(edges);
+        }
+        let mut at = 0;
+        // Retry inside malformed prefixes, but bound total parser work even
+        // for many nested, unterminated arrays. Fail closed on exhaustion.
+        let mut budget = text.len().saturating_mul(8);
+        while let Some(next) = text[at..].find(['{', '[']) {
+            let start = at + next;
+            let mut input = &bytes[start..];
+            let mut doc = serde_json::Deserializer::from_reader(&mut input)
+                .into_iter::<serde::de::IgnoredAny>();
+            if !matches!(doc.next(), Some(Ok(_))) {
+                budget = budget.checked_sub(bytes.len() - start - input.len())?;
+                at = start + 1;
+                continue;
+            }
+            at = start + doc.byte_offset();
+            edges.record(bytes, start..at);
+            edges.islands.push(start..at);
+        }
+        Some(edges)
+    }
+
+    fn record(&mut self, bytes: &[u8], island: Range<usize>) {
+        let mut pos = island.start;
+        while pos < island.end {
+            match bytes[pos] {
+                b'"' => self.quotes.push(pos),
+                b'\\' => {
+                    let width = match &bytes[pos..island.end] {
+                        // A UTF-16 surrogate pair is one indivisible scalar.
+                        [b'\\', b'u', b'd' | b'D', b'8' | b'9' | b'a' | b'A' | b'b' | b'B', _, _, b'\\', b'u', ..] => {
+                            12
+                        }
+                        [b'\\', b'u', ..] => 6,
+                        _ => 2,
+                    };
+                    self.escapes.push(pos..pos + width);
+                    pos += width;
+                    continue;
+                }
+                _ => {}
+            }
+            pos += 1;
+        }
+    }
+
+    pub(crate) fn containing_island(&self, span: &Range<usize>) -> Option<&Range<usize>> {
+        let next = self.islands.partition_point(|island| island.end < span.end);
+        self.islands
+            .get(next)
+            .filter(|island| island.start <= span.start)
+    }
+
+    pub(crate) fn crosses_literal(&self, span: &Range<usize>) -> bool {
+        let before = self.quotes.partition_point(|&q| q < span.start);
+        let through = self.quotes.partition_point(|&q| q < span.end);
+        // Preserve an island entirely inside a plain display name. Only a
+        // literal owning one endpoint can separate it from the other.
+        before != through && (before % 2 == 1 || through % 2 == 1)
+    }
+
+    pub(crate) fn cuts_escape(&self, span: &Range<usize>) -> bool {
+        [span.start, span.end].into_iter().any(|edge| {
+            let next = self.escapes.partition_point(|r| r.end <= edge);
+            self.escapes.get(next).is_some_and(|r| r.start < edge)
+        })
+    }
+}
+
 /// The string-literal contents of a text that is a whole JSON document.
 ///
 /// Empty for any other text, including prose that merely contains JSON: only a text that parses
@@ -53,6 +141,8 @@ pub(crate) fn is_json_escaped_spelling(raw: &str) -> bool {
 #[derive(Debug, Default)]
 pub(crate) struct JsonStringLiterals<'a> {
     text: &'a str,
+    document: bool,
+    chat: OnceCell<Option<ChatEdges>>,
     /// Byte ranges between the quotes of every string literal, keys included, in order.
     contents: Vec<Range<usize>>,
 }
@@ -62,7 +152,10 @@ impl<'a> JsonStringLiterals<'a> {
         if !matches!(text.trim_start().as_bytes().first(), Some(b'{' | b'['))
             || serde_json::from_str::<serde::de::IgnoredAny>(text).is_err()
         {
-            return Self::default();
+            return Self {
+                text,
+                ..Self::default()
+            };
         }
         // The text is valid JSON, so outside a literal a `"` always opens one, and inside a
         // literal a `\` always starts a two-byte-or-longer escape whose second byte is ASCII.
@@ -80,11 +173,16 @@ impl<'a> JsonStringLiterals<'a> {
             }
             index += 1;
         }
-        Self { text, contents }
+        Self {
+            text,
+            contents,
+            document: true,
+            chat: OnceCell::new(),
+        }
     }
 
     pub(crate) fn is_document(&self) -> bool {
-        !self.text.is_empty()
+        self.document
     }
 
     fn containing_literal(&self, span: &Range<usize>) -> Option<&Range<usize>> {
@@ -96,12 +194,11 @@ impl<'a> JsonStringLiterals<'a> {
             .filter(|literal| literal.start <= span.start && span.end <= literal.end)
     }
 
-    /// A quoted alias in prose can match punctuation between two unrelated JSON
-    /// fields. Test the original literals, not the normalized detection view.
-    pub(crate) fn crosses_literal(&self, span: &Range<usize>) -> bool {
-        self.is_document()
-            && self.text[span.clone()].contains('"')
-            && self.containing_literal(span).is_none()
+    pub(crate) fn chat_edges(&self) -> Result<&ChatEdges, crate::ProtectionError> {
+        self.chat
+            .get_or_init(|| ChatEdges::scan(self.text, self.document))
+            .as_ref()
+            .ok_or(crate::ProtectionError::UnsupportedCoverage)
     }
 
     /// The spelling of `raw`, captured at `span` of the scanned text.

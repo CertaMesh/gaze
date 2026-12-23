@@ -187,28 +187,22 @@ impl Pipeline {
         hits: Vec<crate::sweep::SweepHit>,
         normalized: &crate::normalize::NormalizedText,
         text: &str,
+        literals: &JsonStringLiterals<'_>,
         whole_number: Option<&gaze_types::FieldProvenance>,
         refusals: &mut Refusals,
     ) -> Result<Vec<crate::sweep::SweepHit>> {
         let mut bound = self.registry.field_bound_classes();
         // The manifest retains the class, not the recognizer. A numeric chat
         // username can recur as an unquoted author ID even on a later turn.
-        bound.insert(PiiClass::Username);
+        let chat = self.registry.recognizer("username.chat_mention").is_some();
+        if chat {
+            bound.insert(PiiClass::Username);
+        }
         if !hits.iter().any(|hit| bound.contains(&hit.class)) {
             return Ok(hits);
         }
         let carriers = crate::field_context::json_carriers(text)?;
-        let places = carriers.iter().flat_map(|carriers| {
-            let numbers = carriers.numbers.iter().map(|(range, path)| {
-                (range, path, UntransformableReason::JsonNumberNoTextOnlyPath)
-            });
-            let keys = carriers
-                .keys
-                .iter()
-                .map(|(range, path)| (range, path, UntransformableReason::NoSafeRendering));
-            numbers.chain(keys)
-        });
-        let places = places.collect::<Vec<_>>();
+        let mut islands = BTreeMap::new();
         let mut kept = Vec::with_capacity(hits.len());
         for hit in hits {
             if !bound.contains(&hit.class) {
@@ -217,21 +211,60 @@ impl Pipeline {
             }
             let raw = crate::normalize::raw_range(hit.span.clone(), &normalized.spans)
                 .ok_or_else(|| clean_to_raw_mapping_error("unmappable sweep geometry"))?;
+            let mut location = carriers.as_ref().map(|doc| (doc, 0));
+            if chat && hit.class == PiiClass::Username {
+                let edges = literals.chat_edges()?;
+                if edges.crosses_literal(&raw) {
+                    // Punctuation between unrelated fields is not a copy.
+                    continue;
+                }
+                if edges.cuts_escape(&raw) {
+                    // A potential copy within a value cannot safely be dropped
+                    // or replaced when either endpoint bisects an escape.
+                    refusals.0.push(Refused {
+                        reason: UntransformableReason::NoSafeRendering,
+                        candidate: hit.candidate(),
+                    });
+                    continue;
+                }
+                // Only parse islands touched by a username repeat, once each.
+                // Carrier offsets are relative to the island, not the prose.
+                if let Some(island) = edges.containing_island(&raw) {
+                    let doc = match islands.entry(island.start) {
+                        std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                        std::collections::btree_map::Entry::Vacant(entry) => entry.insert(
+                            crate::field_context::json_carriers(&text[island.clone()])?
+                                .ok_or(ProtectionError::UnsupportedCoverage)?,
+                        ),
+                    };
+                    location = Some((doc, island.start));
+                }
+            }
             let place = match whole_number {
                 // A whole-input number leaf: every copy sits inside the number literal.
                 Some(field) => Some((
-                    0..text.len(),
                     field.path.clone(),
                     UntransformableReason::JsonNumberNoTextOnlyPath,
                 )),
-                None => places
-                    .iter()
-                    .find(|(range, ..)| range.start < raw.end && raw.start < range.end)
-                    .map(|(range, path, reason)| ((*range).clone(), (*path).clone(), *reason)),
+                None => location.and_then(|(doc, offset)| {
+                    let numbers = doc.numbers.iter().map(|(range, path)| {
+                        (range, path, UntransformableReason::JsonNumberNoTextOnlyPath)
+                    });
+                    let keys = doc
+                        .keys
+                        .iter()
+                        .map(|(range, path)| (range, path, UntransformableReason::NoSafeRendering));
+                    numbers
+                        .chain(keys)
+                        .find(|(range, ..)| {
+                            offset + range.start < raw.end && raw.start < offset + range.end
+                        })
+                        .map(|(_, path, reason)| (path.clone(), reason))
+                }),
             };
             match place {
                 None => kept.push(hit),
-                Some((_, path, reason)) => {
+                Some((path, reason)) => {
                     let candidate = hit.candidate().with_field(gaze_types::FieldProvenance::new(
                         path,
                         if reason == UntransformableReason::JsonNumberNoTextOnlyPath {
