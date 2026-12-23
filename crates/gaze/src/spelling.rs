@@ -51,8 +51,10 @@ pub(crate) fn is_json_escaped_spelling(raw: &str) -> bool {
 #[derive(Debug, Default)]
 pub(crate) struct ChatEdges {
     quotes: Vec<usize>,
+    keys: Vec<usize>,
     escapes: Vec<Range<usize>>,
     islands: Vec<Range<usize>>,
+    encoded: Vec<(Range<usize>, ChatEdges)>,
 }
 
 impl ChatEdges {
@@ -63,7 +65,7 @@ impl ChatEdges {
             || (text.trim_start().starts_with('"')
                 && serde_json::from_str::<serde::de::IgnoredAny>(text).is_ok())
         {
-            edges.record(bytes, 0..bytes.len());
+            edges.record(text, 0..bytes.len(), 0)?;
             return Some(edges);
         }
         let mut at = 0;
@@ -81,13 +83,15 @@ impl ChatEdges {
                 continue;
             }
             at = start + doc.byte_offset();
-            edges.record(bytes, start..at);
+            edges.record(text, start..at, 0)?;
             edges.islands.push(start..at);
         }
         Some(edges)
     }
 
-    fn record(&mut self, bytes: &[u8], island: Range<usize>) {
+    fn record(&mut self, text: &str, island: Range<usize>, depth: usize) -> Option<()> {
+        let bytes = text.as_bytes();
+        let first = self.quotes.len();
         let mut pos = island.start;
         while pos < island.end {
             match bytes[pos] {
@@ -109,6 +113,68 @@ impl ChatEdges {
             }
             pos += 1;
         }
+        // A serialized tool argument can contain several leaves inside one
+        // outer literal. Check repeats against the decoded geometry as well.
+        for (index, pair) in self.quotes[first..].chunks_exact(2).enumerate() {
+            if depth > 0 && text[pair[1] + 1..].trim_start().starts_with(':') {
+                self.keys.push(index);
+            }
+            let range = pair[0] + 1..pair[1];
+            let raw = &text[range.clone()];
+            if !raw.trim_start().starts_with(['{', '[', '\\']) {
+                continue;
+            }
+            let decoded = decode_json_string_content(raw)?;
+            if !decoded.trim_start().starts_with(['{', '['])
+                || serde_json::from_str::<serde::de::IgnoredAny>(&decoded).is_err()
+            {
+                continue;
+            }
+            if depth >= 8 {
+                return None;
+            }
+            let mut child = Self::default();
+            child.record(&decoded, 0..decoded.len(), depth + 1)?;
+            child.project(&crate::field_context::ArgumentSource::new(
+                range.start,
+                raw,
+                &decoded,
+            ));
+            self.encoded.push((range, child));
+        }
+        Some(())
+    }
+
+    fn project(&mut self, source: &crate::field_context::ArgumentSource) {
+        for q in &mut self.quotes {
+            *q = source.range(&(*q..*q + 1)).start;
+        }
+        for escape in &mut self.escapes {
+            *escape = source.range(escape);
+        }
+        for (range, child) in &mut self.encoded {
+            *range = source.range(range);
+            child.project(source);
+        }
+    }
+
+    fn encoded_at(&self, span: &Range<usize>) -> Option<&Self> {
+        let next = self.encoded.partition_point(|(r, _)| r.end < span.end);
+        self.encoded
+            .get(next)
+            .filter(|(r, _)| r.start <= span.start)
+            .map(|(_, child)| child)
+    }
+
+    /// Outside the recognized tool argument paths, the field parser has no
+    /// provenance for nested numbers or keys. Only string values are safe.
+    pub(crate) fn unsafe_encoded_repeat(&self, span: &Range<usize>) -> bool {
+        self.encoded_at(span).is_some_and(|child| {
+            let before = child.quotes.partition_point(|&q| q < span.start);
+            before.is_multiple_of(2)
+                || child.keys.binary_search(&(before / 2)).is_ok()
+                || child.unsafe_encoded_repeat(span)
+        })
     }
 
     pub(crate) fn containing_island(&self, span: &Range<usize>) -> Option<&Range<usize>> {
@@ -123,14 +189,19 @@ impl ChatEdges {
         let through = self.quotes.partition_point(|&q| q < span.end);
         // Preserve an island entirely inside a plain display name. Only a
         // literal owning one endpoint can separate it from the other.
-        before != through && (before % 2 == 1 || through % 2 == 1)
+        (before != through && (before % 2 == 1 || through % 2 == 1))
+            || self
+                .encoded_at(span)
+                .is_some_and(|child| child.crosses_literal(span))
     }
 
     pub(crate) fn cuts_escape(&self, span: &Range<usize>) -> bool {
         [span.start, span.end].into_iter().any(|edge| {
             let next = self.escapes.partition_point(|r| r.end <= edge);
             self.escapes.get(next).is_some_and(|r| r.start < edge)
-        })
+        }) || self
+            .encoded_at(span)
+            .is_some_and(|child| child.cuts_escape(span))
     }
 }
 

@@ -188,13 +188,13 @@ fn argument_interiors(root: &JsonNode) -> Vec<(Range<usize>, FieldPath)> {
 }
 
 /// Source coordinates at decoded character boundaries. Only escapes change the offset.
-struct ArgumentSource {
+pub(crate) struct ArgumentSource {
     start: usize,
     escapes: Vec<(usize, usize)>,
 }
 
 impl ArgumentSource {
-    fn range(&self, range: &Range<usize>) -> Range<usize> {
+    pub(crate) fn range(&self, range: &Range<usize>) -> Range<usize> {
         let offset = |at| {
             let n = self.escapes.partition_point(|(end, _)| *end <= at);
             self.start + at + self.escapes[..n].last().map_or(0, |(_, extra)| *extra)
@@ -216,29 +216,32 @@ fn argument_tree(
     *remaining = remaining
         .checked_sub(tree.occurrence_count)
         .ok_or(crate::ProtectionError::Provenance)?;
-    let mut escapes = Vec::new();
-    let mut src = 0;
-    for (at, ch) in decoded.char_indices() {
-        if raw.as_bytes()[src] == b'\\' {
-            src += match raw.as_bytes()[src + 1] {
-                b'u' if ch.len_utf8() == 4 => 12, // a UTF-16 surrogate pair
-                b'u' => 6,
-                _ => 2,
-            };
-            let end = at + ch.len_utf8();
-            escapes.push((end, src - end));
-        } else {
-            src += ch.len_utf8();
-        }
-    }
     Ok((
         tree,
-        ArgumentSource {
-            start: interior.start,
-            escapes,
-        },
+        ArgumentSource::new(interior.start, raw, &decoded),
         decoded,
     ))
+}
+
+impl ArgumentSource {
+    pub(crate) fn new(start: usize, raw: &str, decoded: &str) -> Self {
+        let mut escapes = Vec::new();
+        let mut src = 0;
+        for (at, ch) in decoded.char_indices() {
+            if raw.as_bytes()[src] == b'\\' {
+                src += match raw.as_bytes()[src + 1] {
+                    b'u' if ch.len_utf8() == 4 => 12, // a UTF-16 surrogate pair
+                    b'u' => 6,
+                    _ => 2,
+                };
+                let end = at + ch.len_utf8();
+                escapes.push((end, src - end));
+            } else {
+                src += ch.len_utf8();
+            }
+        }
+        Self { start, escapes }
+    }
 }
 
 /// The field context of one stretch of a leaf, from [`field_pieces`].

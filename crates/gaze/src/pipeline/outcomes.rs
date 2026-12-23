@@ -213,6 +213,9 @@ impl Pipeline {
                 .ok_or_else(|| clean_to_raw_mapping_error("unmappable sweep geometry"))?;
             let mut location = carriers.as_ref().map(|doc| (doc, 0));
             if chat && hit.class == PiiClass::Username {
+                if literals.is_document() && location.is_none() {
+                    return Err(ProtectionError::UnsupportedCoverage.into());
+                }
                 let edges = literals.chat_edges()?;
                 if edges.crosses_literal(&raw) {
                     // Punctuation between unrelated fields is not a copy.
@@ -263,6 +266,15 @@ impl Pipeline {
                 }),
             };
             match place {
+                None if chat
+                    && hit.class == PiiClass::Username
+                    && literals.chat_edges()?.unsafe_encoded_repeat(&raw) =>
+                {
+                    refusals.0.push(Refused {
+                        reason: UntransformableReason::NoSafeRendering,
+                        candidate: hit.candidate(),
+                    });
+                }
                 None => kept.push(hit),
                 Some((path, reason)) => {
                     let candidate = hit.candidate().with_field(gaze_types::FieldProvenance::new(

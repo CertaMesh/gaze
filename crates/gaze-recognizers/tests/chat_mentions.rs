@@ -141,6 +141,61 @@ fn prefixed_json_numbers_refuse_discord_repeats_in_this_and_later_turns() {
 }
 
 #[test]
+fn a_username_repeat_in_an_unverifiable_document_fails_closed() {
+    for extra in [
+        r#""x":0,"x":1"#.to_owned(),
+        format!("\"x\":{}", "9".repeat(129)),
+    ] {
+        let raw =
+            format!(r#"{{{extra},"text":"<@11111111111111111>","author_id":11111111111111111}}"#);
+        let session = Session::new(Scope::Ephemeral).unwrap();
+        assert!(matches!(
+            clean_turn(&session, &raw),
+            Err(gaze::Error::Protection(
+                gaze::ProtectionError::UnsupportedCoverage
+            ))
+        ));
+    }
+}
+
+#[test]
+fn encoded_repeats_require_a_string_value() {
+    let session = Session::new(Scope::Ephemeral).unwrap();
+    clean_turn(&session, "<@11111111111111111>").unwrap();
+    for inner in [r#"[11111111111111111]"#, r#"{"11111111111111111":true}"#] {
+        let raw = serde_json::json!({"payload":inner}).to_string();
+        assert!(matches!(
+            clean_turn(&session, &raw),
+            Err(gaze::Error::Protection(
+                gaze::ProtectionError::Untransformable {
+                    reason: gaze::UntransformableReason::NoSafeRendering,
+                    ..
+                }
+            ))
+        ));
+    }
+    let raw = serde_json::json!({"payload":r#"["11111111111111111"]"#}).to_string();
+    let (clean, _) = clean_turn(&session, &raw).unwrap();
+    assert!(!clean.contains("11111111111111111"));
+}
+
+#[test]
+fn an_alias_repeat_cannot_join_encoded_argument_elements() {
+    let session = Session::new(Scope::Ephemeral).unwrap();
+    let seed = r#"<@U07RW7V7TU|abc\",\"def>"#;
+    assert_eq!(clean_turn(&session, seed).unwrap().1.len(), 1);
+    let raw = r#"{"function_call":{"arguments":"{\"items\":[\"<@U07RW7V7TU|abc\",\"def>\"]}"}}"#;
+    let (clean, _) = clean_turn(&session, raw).unwrap();
+    let doc: serde_json::Value = serde_json::from_str(&clean).unwrap();
+    let args: serde_json::Value =
+        serde_json::from_str(doc["function_call"]["arguments"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        args["items"],
+        serde_json::json!(["<@U07RW7V7TU|abc", "def>"])
+    );
+}
+
+#[test]
 fn discord_repeats_refuse_numbers_and_keys_but_allow_strings() {
     use gaze::UntransformableReason::{JsonNumberNoTextOnlyPath, NoSafeRendering};
     for (raw, expected) in [
