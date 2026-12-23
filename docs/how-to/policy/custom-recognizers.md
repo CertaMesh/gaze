@@ -79,19 +79,17 @@ If your support policy treats a title or profession as identifying context, copy
 [support-names.toml](support-names.toml) to your machine. In the policy generated
 by `gaze setup`, add `paths = ["/absolute/path/to/support-names.toml"]` under
 `[policy.rulepacks]` using the file's actual path. Keep `bundled` intact. If `paths`
-already exists, append the file to it. The setup policy's default action tokenizes
-both `name` and `custom:profession`.
+already exists, append the file to it. Keep tokenization enabled for `name` and
+`custom:profession`.
 
-With this file, `Anwalt Dr. Erika Beispiel` becomes `<Custom:profession_1> <Name_1>`
-(session prefixes omitted). Restoring the name brings back its title. Both rules
-require a listed profession immediately before the name. They accept `Dr.`, `Prof.`
-and `Prof. Dr.` followed by one or two capitalized parts. Without a title they
-require two capitalized parts. Edit `locale.professions`
-to match your vocabulary. To keep professions visible, omit the `support.profession`
-recognizer.
+`Anwalt Dr. Erika Beispiel ruft an. Der Anwalt wartet.` becomes
+`<Custom:profession_1> <Name_1> ruft an. Der Anwalt wartet.` (session prefixes
+omitted). The first token restores `Anwalt Dr.` and the second restores `Erika
+Beispiel`. Gaze can replace repeated copies of `Anwalt Dr.` in the same session
+without learning `Anwalt` as a separate value.
 
-These are spelling patterns, not proof that the text names a person. They can mask
-headings or miss initials and longer names. A generic role alone does not trigger
-the rule, but once a role is tokenized, Gaze's repeat-value sweep can also mask
-generic copies in that session. [Evaluate](../evaluate-annotated-data.md) both
-identifying and harmless examples before enabling the file.
+The rule requires a listed profession, `Dr.`, `Prof.` or `Prof. Dr.`, and two
+capitalized name parts on one line. Edit `locale.professions` to change the list.
+The rule skips untitled names and single surnames. It can mistake headings for
+names or cover only part of a longer name. [Evaluate](../evaluate-annotated-data.md)
+both identifying and harmless examples before enabling the file.

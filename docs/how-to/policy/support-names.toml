@@ -14,12 +14,9 @@ locale_basis = "document"
 
 [recognizers.match]
 kind = "regex"
-# Require a role, then either a titled name or two capitalized name parts.
-pattern_template = '''(?x)\b(?i:{locale.professions})[\t\p{Zs}]+(
-    (?:(?:(?:Prof\.[\t\p{Zs}]+)?Dr\.|Prof\.)[\t\p{Zs}]+(?:\p{Lu}[\p{L}\p{M}’'-]+[\t\p{Zs}]+)?
-      | \p{Lu}[\p{L}\p{M}’'-]+[\t\p{Zs}]+)
-    \p{Lu}[\p{L}\p{M}’'-]+
-)\b'''
+pattern_template = '''(?x)\b(?i:{locale.professions})[\t\p{Zs}]+
+    (?:(?:Prof\.[\t\p{Zs}]+)?Dr\.|Prof\.)[\t\p{Zs}]+
+    (\p{Lu}[\p{L}\p{M}’'-]+[\t\p{Zs}]+\p{Lu}[\p{L}\p{M}’'-]+)\b'''
 capture_groups = [1]
 
 [recognizers.scoring]
@@ -34,6 +31,8 @@ locale_basis = "document"
 
 [recognizers.match]
 kind = "regex"
-pattern_template = '''(?x)\b((?i:{locale.professions}))[\t\p{Zs}]+
-    (?:(?:Prof\.[\t\p{Zs}]+)?Dr\.|Prof\.|\p{Lu}[\p{L}\p{M}’'-]+)[\t\p{Zs}]+\p{Lu}[\p{L}\p{M}’'-]+\b'''
+# Keep the title with the role so the sweep never learns the role alone.
+pattern_template = '''(?x)\b((?i:{locale.professions})[\t\p{Zs}]+
+    (?:(?:Prof\.[\t\p{Zs}]+)?Dr\.|Prof\.))[\t\p{Zs}]+
+    \p{Lu}[\p{L}\p{M}’'-]+[\t\p{Zs}]+\p{Lu}[\p{L}\p{M}’'-]+\b'''
 capture_groups = [1]

@@ -859,22 +859,20 @@ fn support_names_preserve_generic_roles_and_restore_titled_names() {
         env!("CARGO_MANIFEST_DIR"),
         "/../../docs/how-to/policy/support-names.toml"
     );
-    let generic = "Der Anwalt hilft. The doctor called. Dr. Beispiel. Anwalt Dr.\nNext line.";
+    let generic = "Der Anwalt hat Recht. Der Anwalt Ihres Vertrauens. The Teacher Training Program. Dr. Beispiel. Anwalt Dr.\nNext line.";
     assert_eq!(
         clean_json_with_args(&["--rulepack-path", pack], generic)["clean_text"],
         generic
     );
 
-    let input = "Zum Anwalt Dr. Erika Beispiel. An attorney Prof. Dr. O’Example replied. Lehrerin Anna Muster kommt.";
+    let input = "Zum Anwalt Dr. Erika Beispiel. Der Anwalt hilft. An attorney Prof. Dr. Alex O’Example replied. Ask the attorney.";
+    assert_eq!(clean_json_with_args(&[], input)["clean_text"], input);
     let result = clean_json_with_args(&["--rulepack-path", pack], input);
     let clean = result["clean_text"].as_str().unwrap();
     let tokens = Regex::new(r"<[0-9a-f]+:").unwrap();
     assert_eq!(
         tokens.replace_all(clean, "<"),
-        concat!(
-            "Zum <Custom:profession_1> <Name_1>. An <Custom:profession_2> <Name_2> replied. ",
-            "<Custom:profession_3> <Name_3> kommt."
-        )
+        "Zum <Custom:profession_1> <Name_1>. Der Anwalt hilft. An <Custom:profession_2> <Name_2> replied. Ask the attorney."
     );
     let (code, stdout, _) = restore_json(result["session_blob"].as_str().unwrap(), clean);
     assert_eq!(code, Some(0));
