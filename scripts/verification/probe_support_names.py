@@ -11,9 +11,11 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import tomllib
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'bench'))
 import gaze_bench_score as score
 
 
