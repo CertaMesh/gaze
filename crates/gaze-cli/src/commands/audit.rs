@@ -195,7 +195,9 @@ pub(crate) fn purge(args: PurgeArgs) -> std::result::Result<(), CliError> {
     let before = parse_iso8601_utc_epoch_ms(&args.before)?;
     let logger = SqliteLogger::new(&args.audit_db).map_err(|_| CliError::Pipeline)?;
     let (matched, deleted) = if args.dry_run {
-        let matched = logger.count_before(before).map_err(|_| CliError::Pipeline)?;
+        let matched = logger
+            .count_before(before)
+            .map_err(|_| CliError::Pipeline)?;
         (matched, 0)
     } else {
         // A separate count can see an older snapshot than the DELETE.
