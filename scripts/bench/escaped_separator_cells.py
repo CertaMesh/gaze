@@ -19,13 +19,17 @@ TEMPLATES = {
 }
 
 
-def records(api, partition):
+def records(api, partition, *, legacy_carriers=False):
     rng = api.Rng(api.PARTITION_SEEDS[partition], "escaped-separator-source")
     cuts = api.Rng(api.PARTITION_SEEDS[partition], "escaped-separator-interior")
     dev = partition == "dev"
     result = []
 
     def emit(layer, family, surface, index, template, cue, raw, label):
+        if not dev and not legacy_carriers and surface.startswith("carrier_html_"):
+            template = (template.replace("SSN: ", "Social Security number: ")
+                        .replace("<p", "<aside").replace("</p>", "</aside>")
+                        .replace("sample", "example").replace("Preview", "Example"))
         text, gold, decoys = api._fill_with_decoys(template, {"C": (cue, None), "V": (raw, label)})
         result.append(api.Record(
             uid=f"agentic-{partition}-{layer}-escsep-{family}-{surface}-{index}", partition=partition,

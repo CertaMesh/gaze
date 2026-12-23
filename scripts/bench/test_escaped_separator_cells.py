@@ -111,15 +111,17 @@ def test_targeted_carrier_locations_and_source_ownership(partition):
             decoded = html.unescape(raw)
             parser = TextNodes()
             parser.feed(r.text)
+            cue, name, visible = (("SSN", "sample", "Preview") if partition == "dev" else
+                                  ("Social Security number", "example", "Example"))
             if case in positive or case == "html_double":
                 assert sum(n.endswith(decoded) for n in parser.nodes) == len(spans)
             elif case == "html_attribute":
-                assert parser.nodes == ["Preview"] and f'data-sample="SSN: {raw}"' in r.text
+                assert parser.nodes == [visible] and f'data-{name}="{cue}: {raw}"' in r.text
             elif case == "html_comment":
-                assert parser.nodes == ["Preview"] and f"<!-- SSN: {raw} -->" in r.text
+                assert parser.nodes == [visible] and f"<!-- {cue}: {raw} -->" in r.text
             elif case == "html_script":
                 # Script data is raw text: no HTML entity decoding takes place here.
-                assert parser.nodes == [f'const sample = "SSN: {raw}";'] and "<script>" in r.text
+                assert parser.nodes == [f'const {name} = "{cue}: {raw}";'] and "<script>" in r.text
         if case == "json_phone_space":
             assert r"\t" in raw and all(s.label == "TELEPHONENUM" for s in spans)
             assert re.fullmatch(r"\+1 \((?:312|415)\)\t5\u200b55-01\d{2}", decoded)
@@ -133,7 +135,7 @@ def test_targeted_carrier_locations_and_source_ownership(partition):
             assert "&amp;#8203;" in raw and "&#8203;" in decoded and "\u200b" not in decoded
             decoded = html.unescape(decoded)
         elif case == "html_doctype":
-            assert r.text.startswith("<!DOCTYPE html>SSN: " + raw)
+            assert r.text.startswith(f"<!DOCTYPE html>{cue}: {raw}")
         elif case == "json_before_cue":
             assert r"\nSSN: " + raw in r.text and any("\nSSN: " + decoded in v for v in strings(doc))
         glyph = {"html_zwj": "\u200d", "json_bom": "\ufeff"}.get(case, "\u200b")
@@ -212,13 +214,14 @@ def test_interior_cut_and_group_boundaries_reconstruct_the_same_value(partition)
 def test_partitions_are_disjoint_and_reproducible():
     sets = []
     for partition, digest in (("dev", "f4dcb1e6ceacfc418f6e56320b50df06ce729e3b5210301c6ee177ce2fe07740"),
-                              ("test", "06a7c5dc31fa3648b16391532cf8b46c5e94fe27e96ea98ded26ba795ec09735")):
+                              ("test", "ed897b0b273422661fbc63fbe2a3654ce80fd6c84105ea0177a61157ca06b5a9")):
         rows = cells.records(api, partition)
         assert hashlib.sha256(api.corpus_bytes(rows)).hexdigest() == digest
         values = {json.loads('"' + r.gold[0].value + '"').replace("\u200b", "")
                   for r in rows if r.layer == "A" and r.surface.endswith("json_unicode_200b")}
         assert len(values) == 4 * api.DOCS_PER_FAMILY
-        sets.append(({r.text for r in rows}, values))
+        templates = {r.text.replace((r.gold or r.decoys)[0].value, "{V}") for r in rows}
+        sets.append(({r.text for r in rows}, values, templates))
     assert all(a.isdisjoint(b) for a, b in zip(*sets))
 
 
@@ -237,7 +240,13 @@ def test_integrated_generator_rebuilds_both_parents():
         added = [r for r in rows if r.surface.startswith(cells.SURFACE_PREFIX)]
         assert rows == api.records_as_of(37, rows) + added
         assert hashlib.sha256(api.corpus_bytes(api.records_as_of(37, rows))).hexdigest() == mentions
-        assert hashlib.sha256(api.corpus_bytes(api.records_as_of(36, rows) + added)).hexdigest() == separators
+        original = api.records_as_of(39, rows)
+        old_separators = [r for r in original if r.surface.startswith(cells.SURFACE_PREFIX)]
+        assert hashlib.sha256(api.corpus_bytes(api.records_as_of(36, rows) + old_separators)).hexdigest() == separators
+        assert api.load_contract(root, version=39).sha256 == "b235cee85e7bfc35de920b94412c45143efd0cffe07e63fda15d50bb0cabcb9a"
+        expected = {"dev": "c82f9583df6f1c08109ded66a52e726e8fb238b57763f2355fb3ff987697ae4f",
+                    "test": "877bb10f7c811adeffbf87b629ccf56da6851732b9d3b7b116cf01f48e8ed1b1"}
+        assert hashlib.sha256(api.corpus_bytes(original)).hexdigest() == expected[partition]
 
 
 def test_separator_branch_rebuilds_original_parents():
@@ -251,9 +260,9 @@ def test_separator_branch_rebuilds_original_parents():
         ("test", "7cc837e874bd220e2b65d911b4895745e496991707274303f53bca0df76c75bb",
          "f44525cc22a5737121f1662b0424d8835f068e1ee07d37917438f26b8c9462ab"),
     ):
-        rows = api.generate(partition)
+        rows = api.records_as_of(39, api.generate(partition))
         added = [r for r in rows if r.surface.startswith(cells.SURFACE_PREFIX)]
-        assert added == cells.records(api, partition)
+        assert added == cells.records(api, partition, legacy_carriers=True)
         frozen = api.records_as_of(36, rows)
         assert len(frozen) == 43_793
         assert hashlib.sha256(api.corpus_bytes(frozen)).hexdigest() == credential

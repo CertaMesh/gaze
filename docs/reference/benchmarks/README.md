@@ -2040,7 +2040,7 @@ Relative to Linux reuse, the [built-in rule certification specification](specifi
 
 The chat branch's [v32 cells](specifications/75331b401559d44ee4aeb1530f625b1231df256be989028b21293250d2cbdffd.json), [rule vocabulary](specifications/a1573ead260cc4e07852bc92a4514bc7c3e09d1697f0218a0b7904f8a5eb5d62.json), [v33 boundary cells](specifications/b12892ef5bd7ae7fcec863583fc3943b9e2e0717222c5f0ada3811ae02a92875.json), [corrected controls](specifications/6344230f48555654e039e7a401e3eef72768eae3a1da32a06128e87b2700fb4d.json) and [per-layer identities](specifications/e89688e904336bc3a4e8de8e90c5c199a1a295f13f9cc5d1d50cc9f2f10ed9ce.json) predate their integration with main's [comma-address](specifications/19722b334c63c29d707352bd4955e71101c71a0f7480d6bda62e4231dbdd6417.json) and [prose-ID populations](specifications/f2680df580d999cb7363c3f4f245bf7acbc5a4a4a0e92517a8cb51c69ba75bd2.json).
 
-For generator v39, the [current specification](specifications/7c8bb758281afdb87cdfd52e13eae3457f9b830762e4d86933739f8e428bc1b7.json) combines the [chat mention](specifications/94f0281ddd82c1a1bb42932eab7e773b9eb2a744d5edf1a1fdb2c31103e7d810.json) and [separator](specifications/37fc74ea50cc8c5a35446e1da51029613161cebba6d0ac1d3bfa981f4b214df5.json) branches. Both called their generator v37. Each adds its own records to the [v36 credential population](specifications/81bfe8f3ac2eb77c3ee342253d0d658bb86cc5a958a37f5a37d3c39beb2451e4.json). Neither includes the clinical branch's v38 records.
+For generator v40, the [current specification](specifications/6cbff79d702a3c0df0ed227fd48d4ee2b574926da80017105639fad482ba1adb.json) separates eight HTML templates shared by dev and test in [v39](specifications/7c8bb758281afdb87cdfd52e13eae3457f9b830762e4d86933739f8e428bc1b7.json). Generator v39 combined the [chat mention](specifications/94f0281ddd82c1a1bb42932eab7e773b9eb2a744d5edf1a1fdb2c31103e7d810.json) and [separator](specifications/37fc74ea50cc8c5a35446e1da51029613161cebba6d0ac1d3bfa981f4b214df5.json) branches. Both called their generator v37. Each adds its own records to the [v36 credential population](specifications/81bfe8f3ac2eb77c3ee342253d0d658bb86cc5a958a37f5a37d3c39beb2451e4.json). Neither includes the clinical branch's v38 records.
 
 Final protection evidence optionally carries `protection_outcome`, serialized
 from `ProtectionOutcome`. `PossiblySensitive(reason)` protection counts
@@ -2678,7 +2678,7 @@ documents per partition**: 20,875 A, 9,677 D and 12,801 R. Both parent
 corpora rebuild byte-for-byte: v33 selects [main's prose-ID contract](scored-labels-agentic-generator-v33.json),
 and v34 selects the [chat branch contract](scored-labels-agentic-chat-prerelease-v34.json).
 
-### Escaped identifier separators (generator v39)
+### Escaped identifier separators (generator v40)
 
 The [separator cells](../../../scripts/bench/escaped_separator_cells.py) place
 invisible characters at group boundaries and between digits of IP addresses,
@@ -2699,9 +2699,10 @@ immediately after an HTML doctype, and ZWJ and BOM separators.
 | --- | ---: | ---: | ---: | ---: |
 | Chat v37, [frozen contract](scored-labels-agentic-generator-v37.json) | 21,235 | 10,007 | 12,891 | 44,133 |
 | New separator records | 1,290 | 1,494 | 1,290 | 4,074 |
-| v39 | 22,525 | 11,501 | 14,181 | 48,207 |
+| v40 | 22,525 | 11,501 | 14,181 | 48,207 |
 
-Removing the chat mention records instead recovers the 47,867 records of
+Restoring the original 16 test records recovers [v39](scored-labels-agentic-generator-v39.json).
+Removing the chat mention records from v39 recovers the 47,867 records of
 [separator v37](scored-labels-agentic-separator-prerelease-v37.json). Both
 parents reconstruct byte-for-byte in dev and test. Use each parent's own
 scoring contract and compare results only within one specification.
