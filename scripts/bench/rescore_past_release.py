@@ -40,8 +40,10 @@ import argparse
 import hashlib
 import os
 import platform
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Sequence
 
@@ -126,6 +128,10 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     subject = parser.add_mutually_exclusive_group(required=True)
     subject.add_argument("--binary", type=Path, help="external binary: exploratory capture only")
     subject.add_argument("--build", action="store_true", help="build the release subject for certification")
+    parser.add_argument("--expected-producer-sha256", metavar="HEX",
+                        help="with --build, require the selected executable to match this lowercase SHA-256 before measurement")
+    parser.add_argument("--expected-validator-sha256", metavar="HEX",
+                        help="pin the shared release validator for the same private-copy capture")
     parser.add_argument("--binary-profile", choices=("debug", "release"), required=True)
     parser.add_argument("--release-tag", help="exact tag required for verified reuse")
     parser.add_argument("--cache-dir", type=Path)
@@ -168,6 +174,10 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="explicit independent contract capture for replay-equivalence checks only",
     )
     args = parser.parse_args(argv)
+    if args.expected_producer_sha256 is not None and not args.build:
+        parser.error("--expected-producer-sha256 requires --build")
+    if (args.expected_producer_sha256 is None) != (args.expected_validator_sha256 is None):
+        parser.error("pinned execution requires both producer and validator SHA-256")
     if (args.scored_labels is not None or args.agentic_scored_labels is not None) and not args.cross_check:
         parser.error("capture once, then use rescore.py; independent capture requires --cross-check")
     return args
@@ -177,10 +187,13 @@ def run(args: argparse.Namespace) -> Path:
     output = args.output.resolve()
     with stages.session(output.parent / "run-evidence.json", scorecard=output,
                         record=output.with_name("observations-v1.jsonl.gz")):
+        if args.expected_producer_sha256 is not None:
+            with tempfile.TemporaryDirectory(prefix="gaze-capture-") as private:
+                return _run(args, Path(private))
         return _run(args)
 
 
-def _run(args: argparse.Namespace) -> Path:
+def _run(args: argparse.Namespace, private: Path | None = None) -> Path:
     benchmark_spec.require_runtime()
     configs = tuple(c for c in args.configs.split(",") if c)
     if not configs or any("opf" in c.lower() for c in configs):
@@ -219,6 +232,23 @@ def _run(args: argparse.Namespace) -> Path:
         build_receipt = subject_build.unqualified("external_binary")
     if not binary.is_file():
         raise PastReleaseError(f"release benchmark binary is missing: {binary}")
+    tools = {}
+
+    def pin_copy(role, source, pin):
+        target = private / role / source.name
+        target.parent.mkdir()
+        shutil.copyfile(source, target)
+        target.chmod(0o500)
+        observed = score.sha256_file(target)
+        tools[role] = {"expected_sha256": pin, "entry_sha256": observed}
+        if observed != pin:
+            raise PastReleaseError(f"{role} SHA-256 mismatch: expected {pin}, observed {observed}")
+        return target
+
+    if private is not None:
+        binary = pin_copy("producer", binary, args.expected_producer_sha256)
+        if build_receipt.get("binary_sha256") != args.expected_producer_sha256:
+            raise PastReleaseError("producer SHA-256 mismatch in canonical build receipt")
 
     davlan = args.model_dir.expanduser().resolve()
     bundles = runner.validate_required_models(HARNESS_ROOT, davlan)
@@ -244,6 +274,8 @@ def _run(args: argparse.Namespace) -> Path:
     documents = score.apply_scored_label_contract(documents, contract)
 
     probe = runner.build_validator_probe(HARNESS_ROOT, release=True)
+    if private is not None:
+        probe = pin_copy("validator", probe, args.expected_validator_sha256)
     metadata, dataset_report = runner.composite_dataset_report(dataiku_report, negative_report)
     prepared = (
         agentic.prepare(HARNESS_ROOT, args.agentic_scored_labels)
@@ -287,7 +319,7 @@ def _run(args: argparse.Namespace) -> Path:
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, agentic.LayerError) as error:
             return None, f"unresolved_release_inputs ({type(error).__name__}: {error})"
 
-    cache_key, reason = ((None, "explicit_no_cache") if args.no_cache else
+    cache_key, reason = ((None, "explicit_no_cache") if args.no_cache or private is not None else
                         (None, "external_binary") if not args.build else read_key())
     if cache_key is None:
         requested = reason in ("explicit_no_cache", "external_binary")
@@ -411,6 +443,14 @@ def _run(args: argparse.Namespace) -> Path:
             "C": agentic.gold_validity_digest(documents, measurements)
         }
     card["subject_build"] = build_receipt
+    if private is not None:
+        with stages.measure("verify_execution_tools", tools=tools):
+            for role, path in (("producer", binary), ("validator", probe)):
+                tools[role]["exit_sha256"] = score.sha256_file(path)
+            for role, receipt in tools.items():
+                if receipt["exit_sha256"] != receipt["expected_sha256"]:
+                    raise PastReleaseError(f"{role} SHA-256 mismatch at exit: {receipt}")
+        card["runner_provenance"]["execution_tools"] = tools
     card["capture_protocol"] = benchmark_spec.capture_protocol(args)
     card["response_validation"] = benchmark_spec.response_validation(args)
     card["benchmark_spec"] = spec

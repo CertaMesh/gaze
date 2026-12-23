@@ -86,6 +86,16 @@ def validate(card, binary_sha256=None):
             raise ValueError("unqualified_subject_build")
     except (KeyError, TypeError, ValueError) as error:
         raise ValueError("unqualified_subject_build") from error
+    tools = card.get("runner_provenance", {}).get("execution_tools")
+    if tools is not None:
+        if not isinstance(tools, dict) or set(tools) != {"producer", "validator"}:
+            raise ValueError("invalid_execution_tools")
+        for role, checks in tools.items():
+            pin = checks.get("expected_sha256") if isinstance(checks, dict) else None
+            if (not re.fullmatch(r"[0-9a-f]{64}", str(pin))
+                    or checks.get("entry_sha256") != pin or checks.get("exit_sha256") != pin
+                    or (role == "producer" and pin != receipt["binary_sha256"])):
+                raise ValueError("invalid_execution_tools")
 
 
 def cargo_build_binary(repo_root: Path, configs: tuple[str, ...], *, release: bool = False) -> Path:
