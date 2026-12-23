@@ -158,6 +158,32 @@ uv run --project scripts/bench python scripts/bench/report_metrics.py \
 
 Without `--dataset` the metadata-only holdout documents are counted as unread.
 
+### How many documents did Gaze protect completely?
+
+The [v0.17.0 candidate scorecard](../../docs/reference/benchmarks/scorecard-v0.17.0-scored-labels-v4.json.gz)
+reports zero leaked bytes in 1,956 of 2,910 holdout documents (67.2%). That
+includes 1,024 deliberately harmless controls. Even a detector that found
+nothing would pass the leak check on every control.
+
+Here is the same `policy-file` run on layer C under contract v4, split by
+what each input tests. This counts every scored byte, including punctuation,
+unlike the letter-and-digit exposure metric above.
+
+| Question | Result |
+| --- | ---: |
+| Did Gaze protect every marked byte in documents with marked data? | 932 of 1,886 (49.4%) |
+| Did Gaze avoid masking scored text in the harmless controls? | 703 of 1,024 (68.7%) |
+
+To reproduce this split, use the [saved observations](../../docs/reference/benchmarks/observations-v0.17.0.jsonl.gz)
+named by the scorecard. Count controls by `negative_category`, not by absence
+of in-contract labels. Here every other document had scored data, so subtract
+1,024 from both 1,956 and 2,910. Of the controls, 321 had false positives.
+All 2,910 observations were present and restored exactly with valid manifests,
+including the 954 with exposed bytes. Keep refusals, missing or invalid results
+and unmarked non-controls separate from successes in other runs.
+
+### Held-out panels
+
 `heldout_panels.py` runs a `gaze` binary and policy over two public corpora
 the project never tunes on and scores them with the same metrics:
 
@@ -873,9 +899,9 @@ The [identity-checker specification](../../docs/reference/benchmarks/specificati
 The [K v9 specification](../../docs/reference/benchmarks/specifications/e0a171dc1281049687dd0c12ce9c9cacc76500b9671dfde98ce67da6a10f2dfd.json) changes only `known_record_cells.py` for K v9. C/A/D/R capture inputs and layer IDs are unchanged.
 The [Linux reuse specification](../../docs/reference/benchmarks/specifications/10370312be79e9cac1520f1dd6df77023f18b0e0de45a878d383d703d6930cc0.json) updates Linux cache resolution and cache diagnostics. The changed capture code gives C/A/D/R new layer IDs without changing their populations.
 The [built-in rule certification specification](../../docs/reference/benchmarks/specifications/f18c03a980243ab1a107d3c772c29c14a03157ce9c224f72028f99b717f91e53.json) adds certification for isolated built-in rule changes measured against the exact main predecessor. Only the certifier digest changes; all four layer IDs bind it.
-The [v35 specification](../../docs/reference/benchmarks/specifications/531d32da294d111ccf38e192d3c8bfce8027559051acde546cf848c192a24911.json) measures the [chat and prose-ID populations](../../docs/reference/benchmarks/specifications/f2680df580d999cb7363c3f4f245bf7acbc5a4a4a0e92517a8cb51c69ba75bd2.json) with the updated harness. See the [chat benchmark history](../../docs/reference/benchmarks/README.md#names-in-chat-chat-branch-v32).
-The [v36 credential specification](../../docs/reference/benchmarks/specifications/e0d587b1dfb74222ad9d88fd1af5f03bd930fb9d8c766f71539a36804c0d850d.json) adds agent-text credentials and benign counterweights, retaining all v35 documents.
-The [current specification](../../docs/reference/benchmarks/specifications/44f91f8c7470f783ea76005d3e8db35a53b1850c475cdca35e0c5883c0cc1425.json) measures those v36 populations with the [Darwin fresh-capture inventory introduced on v35](../../docs/reference/benchmarks/specifications/db362ba5e402ff9ae9b9025df7333063fad6b1a3ba0240e263404986b7a24ad8.json). The opt-in inventory resolves Mach-O imports under every reachable run-path context for each executable. It does not observe dyld loading these images or qualify a capture for cache reuse.
+The [Darwin inventory specification](../../docs/reference/benchmarks/specifications/db362ba5e402ff9ae9b9025df7333063fad6b1a3ba0240e263404986b7a24ad8.json) adds a fresh-capture Darwin inventory for the [same populations](../../docs/reference/benchmarks/specifications/531d32da294d111ccf38e192d3c8bfce8027559051acde546cf848c192a24911.json). The opt-in inventory resolves Mach-O imports under every reachable run-path context for each executable. It does not observe dyld loading these images or qualify a capture for cache reuse.
+The [v35 harness](../../docs/reference/benchmarks/specifications/8ebecde1bcf20d995a78ce02eb9853797eca95b37506ef176e9aff497f07bd68.json) combines the filelock update with the declarations-only comparison in the [offline private-parts driver](private_parts_fixtures.py). The C/A/D/R capture does not use that driver.
+The [current specification](../../docs/reference/benchmarks/specifications/81bfe8f3ac2eb77c3ee342253d0d658bb86cc5a958a37f5a37d3c39beb2451e4.json) adds [v36 credential disclosures and counterweights](../../docs/reference/benchmarks/specifications/44f91f8c7470f783ea76005d3e8db35a53b1850c475cdca35e0c5883c0cc1425.json) to that harness.
 Previous manifests retain their original identities.
 Preserve old manifests when the specification changes. Binary, policy, models, host,
 and measured Git revision remain subject provenance. Changing those subject

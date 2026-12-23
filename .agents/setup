@@ -47,15 +47,19 @@ env -u PYTHONDONTWRITEBYTECODE uv run --project scripts/bench --python 3.13 \
 
 step 'Prebuilt Cargo gate tools'
 # Orbs use Linux x86_64. Verify pinned archives rather than compiling CLI tools.
-install_tool() {
-    local name=$1 version=$2 url=$3 sha=$4 member=$5
-    if [[ "$("$name" --version 2>/dev/null || true)" == "$name $version"* ]]; then
-        return
-    fi
+install_archive() {
+    local name=$1 url=$2 sha=$3 member=$4
     curl --proto '=https' --tlsv1.2 -fsSL --retry 3 "$url" -o "$scratch/tool.tar.gz"
     printf '%s  %s\n' "$sha" "$scratch/tool.tar.gz" | sha256sum -c -
     tar -xzf "$scratch/tool.tar.gz" -C "$scratch" "$member"
     install -m 755 "$scratch/$member" "$HOME/.cargo/bin/$name"
+}
+install_tool() {
+    local name=$1 version=$2
+    if [[ "$("$name" --version 2>/dev/null || true)" == "$name $version"* ]]; then
+        return
+    fi
+    install_archive "$name" "${@:3}"
     "$name" --version
 }
 scratch=$(mktemp -d)
@@ -68,10 +72,27 @@ install_tool cargo-deny 0.20.2 \
     9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f \
     cargo-deny-0.20.2-x86_64-unknown-linux-musl/cargo-deny
 
-step 'Debian-compatible Dylint tools (compiled only when missing)'
-# Upstream GNU binaries require glibc 2.39; Debian 12 has glibc 2.36.
-# Cargo checks its installed-package metadata before doing any build work.
-cargo +"$stable" install --locked --version 6.0.4 cargo-dylint dylint-link
+step 'Dylint tools (prebuilt when glibc allows)'
+# Upstream GNU binaries require glibc 2.39. Compiling both tools takes most of
+# a cold setup, so build from source only on older images such as Debian 12.
+dylint=6.0.4
+if [[ "$(cargo dylint --version 2>/dev/null || true)" != "cargo-dylint $dylint" ]] ||
+    ! command -v dylint-link >/dev/null; then
+    glibc=$(getconf GNU_LIBC_VERSION | cut -d' ' -f2)
+    if [[ "$(printf '2.39\n%s\n' "$glibc" | sort -V | head -1)" == 2.39 ]]; then
+        release=https://github.com/trailofbits/dylint/releases/download/v$dylint
+        install_archive cargo-dylint \
+            "$release/cargo-dylint-x86_64-unknown-linux-gnu-v$dylint.tar.gz" \
+            14195423ac6bfe6b055ffa94e0c48e282e1f5997abd98dfb4ea8bdf4633aec5c \
+            "cargo-dylint-x86_64-unknown-linux-gnu-v$dylint/cargo-dylint"
+        install_archive dylint-link \
+            "$release/dylint-link-x86_64-unknown-linux-gnu-v$dylint.tar.gz" \
+            54ce515583ade02b197bc11f6870fd755c30e04b7e44ea015a507726de05fa1d \
+            "dylint-link-x86_64-unknown-linux-gnu-v$dylint/dylint-link"
+    else
+        cargo +"$stable" install --locked --version "$dylint" cargo-dylint dylint-link
+    fi
+fi
 cargo dylint --version
 # dylint-link is a linker wrapper: --version is forwarded to the C compiler.
 rustup run "$nightly" dylint-link --version
