@@ -1,0 +1,1 @@
+- Cross-revision benchmarks can pin both the producer and validator by SHA-256. Pinned runs bypass the observation cache and reject results if either private copy changes.

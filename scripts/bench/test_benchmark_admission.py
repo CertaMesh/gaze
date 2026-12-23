@@ -194,7 +194,7 @@ def test_history_shares_canonical_gold_admission(tmp_path, evidence):
     assert all(row['status'] == 'unavailable' for row in state['releases'].values())
 
 
-def produced_capture(tmp_path, monkeypatch, evidence, producer, flags, response_factory=None, *, build_release=True):
+def produced_capture(tmp_path, monkeypatch, evidence, producer, flags, response_factory=None, *, build_release=True, observe=None):
     """Run the actual producer and writer; replace only dataset/subject execution."""
     from test_agentic_layers import _success_response
     source = tmp_path / 'candidate'
@@ -211,12 +211,16 @@ def produced_capture(tmp_path, monkeypatch, evidence, producer, flags, response_
     documents = {'C': canonical['available'], 'A': prepared.identifiers,
                  'D': prepared.lookalikes, 'R': prepared.repeats}
     def measurements(_probe, docs, *_args):
+        if observe:
+            observe('validator', _probe)
         return {'schema_version': 1, 'validator_recognizers': [], 'validator_kinds_by_class': {},
                 'documents': {doc.uid: {'gold_validation': [dict(start=span.start, end=span.end, label=span.label,
                      applicable=False, validator_passed=None) for span in (*doc.spans, *doc.excluded_spans)],
                      'predictions': None} for doc in docs}}
     real_run = score.run_config
     def synthetic_responses(*args, **kwargs):
+        if observe and kwargs.get('replay_responses') is None:
+            observe('producer', args[1])
         kwargs.setdefault('replay_responses', {doc.uid: _success_response(doc) for doc in args[3]})
         return real_run(*args, **kwargs)
     if response_factory is None:
@@ -240,7 +244,9 @@ def produced_capture(tmp_path, monkeypatch, evidence, producer, flags, response_
     monkeypatch.setattr(runner, 'composite_dataset_report', lambda *a: ({}, {'integrity': {'sha256': 'd' * 64}}))
     monkeypatch.setattr(runner.subject_build, 'cargo_build_binary', lambda *a, **k: binary)
     monkeypatch.setattr(runner.subject_build, 'build_features', lambda root, configs: runner.subject_build.required_features(configs))
-    monkeypatch.setattr(runner, 'build_validator_probe', lambda *a, **k: binary)
+    probe = folder / 'synthetic-validator'
+    probe.write_bytes(b'validator')
+    monkeypatch.setattr(runner, 'build_validator_probe', lambda *a, **k: probe)
     monkeypatch.setattr(runner, 'validate_required_models', lambda *a: [])
     monkeypatch.setattr(runner, 'policy_ner_provenance', lambda *a: (0.3, []))
     monkeypatch.setattr(runner, 'policy_ner_settings', lambda data, policy, model, threshold: (model, threshold))
@@ -669,6 +675,56 @@ def test_reviewer_skip_build_retained_binary_cannot_certify(tmp_path, evidence, 
     finally:
         if not existed:
             stale.unlink()
+
+
+@pytest.mark.parametrize('drift', [None, 'producer', 'validator'])
+def test_pinned_capture_uses_private_tools_through_all_layers(tmp_path, evidence, monkeypatch, drift):
+    source = tmp_path / 'candidate/synthetic-binary'
+    pin = identity.file_digest(source)
+    import hashlib
+    validator_pin = hashlib.sha256(b'validator').hexdigest()
+    launches = {'producer': [], 'validator': []}
+
+    def observe(role, path):
+        assert path != source and path.is_file() and path.stat().st_mode & 0o222 == 0
+        assert path.name == (source.name if role == 'producer' else 'synthetic-validator')
+        launches[role].append(path)
+        if drift == role and len(launches[role]) == 2:
+            path.chmod(0o700)
+            path.write_bytes(b'changed during measurement')
+            path.chmod(0o500)
+
+    def capture():
+        return produced_capture(tmp_path, monkeypatch, evidence, 'release',
+            ['--expected-producer-sha256', pin, '--expected-validator-sha256', validator_pin], observe=observe)
+
+    if drift:
+        with pytest.raises(past.PastReleaseError, match=drift + ' SHA-256 mismatch'):
+            capture()
+        assert not (tmp_path / 'produced/capture.json').exists()
+        assert not (tmp_path / 'produced/observations-v1.jsonl.gz').exists()
+        return
+    folder = capture()
+    for paths in launches.values():
+        assert len(paths) > 1 and len(set(paths)) == 1 and not paths[0].exists()
+    assert launches['producer'][0] != launches['validator'][0]
+    header, _ = records._read(folder / 'observations-v1.jsonl.gz')
+    assert header['binary_sha256'] == pin
+    assert header['scorecard']['subject_build']['mode'] == 'producer-build'
+    assert header['scorecard']['runner_provenance']['execution_tools'] == {
+        role: {'expected_sha256': digest, 'entry_sha256': digest, 'exit_sha256': digest}
+        for role, digest in [('producer', pin), ('validator', validator_pin)]}
+    capture = folder / 'capture.json'
+    record = folder / 'observations-v1.jsonl.gz'
+    assert cert.admit_capture(capture, record, evidence['benchmark_spec'], ROOT, REVISION)
+    header, rows = records._read(record)
+    card = json.loads(capture.read_bytes())
+    for original in (header['scorecard'], card):
+        original['runner_provenance']['execution_tools']['validator']['exit_sha256'] = pin
+    records._write_rows(record, [header, *rows])
+    capture.write_text(json.dumps(card))
+    with pytest.raises(ValueError, match='invalid_execution_tools'):
+        cert.admit_capture(capture, record, evidence['benchmark_spec'], ROOT, REVISION)
 
 
 @pytest.mark.parametrize('pair_name,side', [('gain', 'base'), ('gain', 'candidate'),

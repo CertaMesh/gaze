@@ -66,6 +66,26 @@ class ModelBundleTest(unittest.TestCase):
 
 
 class ReleaseCheckoutTest(unittest.TestCase):
+    def test_wrong_producer_pin_stops_before_dataset_probe_or_corpus(self):
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+            root = Path(tmp)
+            binary = root / "selected-example"
+            binary.write_bytes(b"unexpected producer")
+            pin = hashlib.sha256(b"expected producer").hexdigest()
+            args = rescore.parse_args([
+                "--release-root", tmp, "--build", "--binary-profile", "release",
+                "--expected-producer-sha256", pin, "--expected-validator-sha256", pin,
+                "--configs", "rule-floor-core",
+                "--output", str(root / "card.json"),
+            ])
+            stack.enter_context(mock.patch.object(rescore.subprocess, "run", return_value=SimpleNamespace(stdout="")))
+            stack.enter_context(mock.patch.object(rescore.subject_build, "build", return_value=(binary, {"binary_sha256": pin})))
+            for owner, operation in ((rescore.dataiku, "verify_dataset"), (rescore.runner, "build_validator_probe"),
+                                     (rescore.score, "collect_validator_measurements"), (rescore.score, "run_config")):
+                stack.enter_context(mock.patch.object(owner, operation, side_effect=AssertionError(operation)))
+            with self.assertRaisesRegex(rescore.PastReleaseError, "producer SHA-256 mismatch"):
+                rescore.run(args)
+
     def test_policy_dependencies_are_available_for_rescored_cards(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
