@@ -46,6 +46,7 @@ Containment checks run first; see [resolution order](#full-conflict-resolution-o
 | `BirthDate` | `custom:birth_date` | 50 | `crates/gaze-types/src/lib.rs` (`PiiClass`, `first_class_table!`); `crates/gaze/src/resolver.rs` (`class_priority`) |
 | `Age` | `custom:age` | 50 | `crates/gaze-types/src/lib.rs` (`PiiClass`, `first_class_table!`); `crates/gaze/src/resolver.rs` (`class_priority`) |
 | `Url` | `custom:url` | 50 | `crates/gaze-types/src/lib.rs` (`PiiClass`, `first_class_table!`); `crates/gaze/src/resolver.rs` (`class_priority`) |
+| `Username` | `custom:username` | 50 | `crates/gaze-types/src/lib.rs` (`PiiClass`, `first_class_table!`); `crates/gaze/src/resolver.rs` (`class_priority`) |
 | `SteuerId` | `custom:steuer_id` | 50 | `crates/gaze-types/src/lib.rs` (`PiiClass`, `first_class_table!`); `crates/gaze/src/resolver.rs` (`class_priority`) |
 | `Passport` | `custom:passport` | 50 | `crates/gaze-types/src/lib.rs` (`PiiClass`, `first_class_table!`); `crates/gaze/src/resolver.rs` (`class_priority`) |
 | `Pan` | `custom:pan` | 50 | `crates/gaze-types/src/lib.rs` (`PiiClass`, `first_class_table!`); `crates/gaze/src/resolver.rs` (`class_priority`) |
