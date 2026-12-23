@@ -362,6 +362,43 @@ fn resync_requires_every_body_and_forbids_revision_preconditions() {
 }
 
 #[test]
+fn declaration_rebuild_reserves_space_before_staging_a_substitution() {
+    let mut d = daemon();
+    open(&mut d, "blocks");
+    let raw = RawBlock {
+        id: "leaf".into(),
+        text: "blue tile".into(),
+        sha256: hash("blue tile"),
+    };
+    let mut result = BlockResult {
+        id: raw.id.clone(),
+        sha256: raw.sha256.clone(),
+        clean_text: raw.text.clone(),
+        manifest: Vec::new(),
+        tokens: Vec::new(),
+        cache_hit: false,
+        validated_generation: 0,
+    };
+    let mut tx = d.v2.sessions["blocks"].session.begin_transaction();
+    let before = tx.semantic_revision();
+    let audit = d.logger.defer_redactions(usize::MAX).unwrap();
+    assert!(matches!(
+        private_parts::protect(
+            &[(0..4, PiiClass::Name)],
+            &raw,
+            &mut result,
+            &mut tx,
+            &audit,
+            1,
+            usize::MAX
+        ),
+        Err(Failure::CacheCapacity)
+    ));
+    assert_eq!(tx.semantic_revision(), before);
+    assert_eq!(audit.mark().unwrap(), 0);
+}
+
+#[test]
 fn private_validation_counts_against_the_same_global_budget_as_the_response() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("audit.db");

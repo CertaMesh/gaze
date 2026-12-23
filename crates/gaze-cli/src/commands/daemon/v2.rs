@@ -884,12 +884,13 @@ impl Daemon {
         };
         let parts = &staging.parts;
         let other_bytes = other_bytes + staging.bytes;
+        let manifest_limit = transaction_manifest_limit(
+            limits,
+            other_manifests,
+            live.session.manifest_allocation_bytes(),
+        );
         transaction
-            .set_manifest_byte_limit(transaction_manifest_limit(
-                limits,
-                other_manifests,
-                live.session.manifest_allocation_bytes(),
-            ))
+            .set_manifest_byte_limit(manifest_limit)
             .map_err(|_| Failure::CacheCapacity)?;
         transaction.enable_deterministic_sweep();
         let initial = transaction.semantic_revision();
@@ -963,9 +964,31 @@ impl Daemon {
                     validated_generation: 0,
                 };
                 if let Some(pieces) = parts.get(&block.id) {
-                    private_parts::protect(pieces, block, &mut result, &mut transaction, &audit)?;
+                    let occupied = check_stage(
+                        limits,
+                        live,
+                        &inventory,
+                        &pass,
+                        transaction.manifest_allocation_bytes(),
+                        other_bytes
+                            .saturating_add(buffered_audit_bytes(&audit, &reports)?)
+                            .saturating_add(result_bytes(std::slice::from_ref(&result))),
+                        other_manifests,
+                        0,
+                    )?;
+                    private_parts::protect(
+                        pieces,
+                        block,
+                        &mut result,
+                        &mut transaction,
+                        &audit,
+                        limits.global_v2_state_bytes - occupied,
+                        manifest_limit,
+                    )?;
                 }
-                pass_audit.push(audit.since(mark).map_err(|_| Failure::Pipeline)?);
+                if !private {
+                    pass_audit.push(audit.since(mark).map_err(|_| Failure::Pipeline)?);
+                }
                 pass.push(result);
                 check_stage(
                     limits,

@@ -748,7 +748,7 @@ impl RedactionLogger for DaemonLogger {
             .map_err(|_| audit_buffer_error())?
             .as_mut()
         {
-            buffer.reserve_entry(entry)?;
+            buffer.reserve_entry(entry, buffer.limit)?;
             buffer.entries.push(entry.clone());
             return Ok(());
         }
@@ -778,7 +778,11 @@ impl AuditBuffer {
             .saturating_add(self.heap_bytes)
     }
 
-    fn reserve_entry(&mut self, entry: &RedactionEntry) -> Result<(), RedactionLogError> {
+    fn reserve_entry(
+        &mut self,
+        entry: &RedactionEntry,
+        limit: usize,
+    ) -> Result<(), RedactionLogError> {
         // The serialized metadata includes every nested field. Charge sixteen
         // times its size for cloned heap members, container and allocator overhead,
         // in addition to the allocated entry slots. Counting never retains JSON.
@@ -797,7 +801,7 @@ impl AuditBuffer {
             .saturating_add(capacity.saturating_mul(std::mem::size_of::<RedactionEntry>()))
             .saturating_add(self.heap_bytes)
             .saturating_add(heap);
-        if requested > self.limit {
+        if requested > self.limit.min(limit) {
             self.exceeded = true;
             return Err(audit_capacity_error());
         }
@@ -832,6 +836,18 @@ fn audit_capacity_error() -> RedactionLogError {
 struct DeferredRedactions<'a>(&'a DaemonLogger);
 
 impl DeferredRedactions<'_> {
+    fn stage_with_limit(
+        &self,
+        entry: RedactionEntry,
+        limit: usize,
+    ) -> Result<usize, RedactionLogError> {
+        let mut slot = self.0.deferred.lock().map_err(|_| audit_buffer_error())?;
+        let buffer = slot.as_mut().expect("active audit scope");
+        buffer.reserve_entry(&entry, limit)?;
+        buffer.entries.push(entry);
+        Ok(buffer.bytes())
+    }
+
     fn bytes(&self) -> Result<usize, RedactionLogError> {
         Ok(self
             .0
@@ -868,7 +884,7 @@ impl DeferredRedactions<'_> {
         let created_at = chrono::Utc::now().timestamp_millis();
         for mut entry in entries.iter().cloned() {
             entry.created_at = created_at;
-            buffer.reserve_entry(&entry)?;
+            buffer.reserve_entry(&entry, buffer.limit)?;
             buffer.entries.push(entry);
         }
         Ok(())

@@ -1,5 +1,6 @@
 //! Owner declarations index original UTF-8 bytes, never detector output.
 use super::*;
+use std::borrow::Cow;
 use std::ops::Range;
 
 pub(super) const MAX_BYTES: usize = 2 * 1024 * 1024;
@@ -150,15 +151,34 @@ pub(super) fn protect(
     result: &mut BlockResult,
     tx: &mut gaze::SessionTransaction<'_>,
     audit: &DeferredRedactions<'_>,
+    available: usize,
+    manifest_limit: usize,
 ) -> Result<()> {
+    let count = result.manifest.len() + pieces.len();
+    let room = available
+        .checked_sub(count * size_of::<EmittedTokenSpan>())
+        .ok_or(Failure::CacheCapacity)?;
+    let unchanged = result
+        .clean_text
+        .len()
+        .saturating_sub(pieces.iter().map(|(r, _)| r.len()).sum());
+    if unchanged > room {
+        return Err(Failure::CacheCapacity);
+    }
+    let initial_manifest = tx.manifest_allocation_bytes();
+    let initial_audit = audit.bytes().map_err(|_| Failure::Pipeline)?;
+    let mut active_manifest_limit = manifest_limit;
     let mut cursor = 0;
     let mut clean_cursor = 0;
-    let mut text = String::new();
-    let mut spans = Vec::new();
+    let mut text = LimitedWriter {
+        bytes: Vec::with_capacity(unchanged),
+        limit: room,
+    };
+    let mut spans = Vec::with_capacity(count);
     let mut declarations = pieces.iter().peekable();
-    let mut existing = result.manifest.iter().peekable();
+    let mut existing = std::mem::take(&mut result.manifest).into_iter().peekable();
     while declarations.peek().is_some() || existing.peek().is_some() {
-        let (range, token, class, prior) = if let Some(s) = existing.peek().filter(|s| {
+        let (mut span, token, prior) = if let Some(s) = existing.peek().filter(|s| {
             declarations
                 .peek()
                 .is_none_or(|(r, _)| s.raw_span.start <= r.start)
@@ -176,10 +196,9 @@ pub(super) fn protect(
                 .filter(|t| tx.contains_token(t))
                 .ok_or(Failure::RestoreFailed)?;
             (
-                range,
-                token.to_owned(),
-                s.class.clone(),
-                existing.next().cloned(),
+                existing.next().expect("peeked span"),
+                Cow::Borrowed(token),
+                true,
             )
         } else {
             let (r, class) = declarations.next().ok_or(Failure::ProtocolInvalid)?;
@@ -188,8 +207,19 @@ pub(super) fn protect(
             }
             let value = &block.text[r.clone()];
             let token = if tx.contains_token(value) {
-                value.to_owned()
+                Cow::Borrowed(value)
             } else {
+                let free = text
+                    .limit
+                    .checked_sub(text.bytes.capacity())
+                    .ok_or(Failure::CacheCapacity)?;
+                let limit =
+                    manifest_limit.min(tx.manifest_allocation_bytes().saturating_add(free / 2));
+                if active_manifest_limit != limit {
+                    tx.set_manifest_byte_limit(limit)
+                        .map_err(|_| Failure::CacheCapacity)?;
+                    active_manifest_limit = limit;
+                }
                 let token = tx.tokenize(class, value).map_err(|err| match err {
                     gaze::Error::SessionCapacity => Failure::CacheCapacity,
                     _ => Failure::Pipeline,
@@ -206,17 +236,37 @@ pub(super) fn protect(
                     Some(tx.audit_session_id().to_owned()),
                 )
                 .with_protection_outcome(gaze_types::ProtectionOutcome::Protected);
-                audit.0.log(&entry).map_err(|_| {
-                    if audit.capacity_exceeded() {
-                        Failure::CacheCapacity
-                    } else {
-                        Failure::Pipeline
-                    }
-                })?;
-                token
+                let manifest_growth = tx
+                    .manifest_allocation_bytes()
+                    .saturating_sub(initial_manifest)
+                    .saturating_mul(2);
+                let after_manifest = room
+                    .checked_sub(manifest_growth)
+                    .ok_or(Failure::CacheCapacity)?;
+                let audit_room = after_manifest
+                    .checked_sub(text.bytes.capacity())
+                    .ok_or(Failure::CacheCapacity)?;
+                let audit_bytes = audit
+                    .stage_with_limit(entry, initial_audit.saturating_add(audit_room))
+                    .map_err(|_| {
+                        if audit.capacity_exceeded() {
+                            Failure::CacheCapacity
+                        } else {
+                            Failure::Pipeline
+                        }
+                    })?;
+                text.limit = after_manifest
+                    .checked_sub(audit_bytes.saturating_sub(initial_audit))
+                    .ok_or(Failure::CacheCapacity)?;
+                Cow::Owned(token)
             };
-            (r.clone(), token, class.clone(), None)
+            (
+                EmittedTokenSpan::new(0..0, r.clone(), class.clone()),
+                token,
+                false,
+            )
         };
+        let range = span.raw_span.clone();
         let gap = block
             .text
             .get(cursor..range.start)
@@ -228,17 +278,17 @@ pub(super) fn protect(
         {
             return Err(Failure::RestoreFailed);
         }
-        text.push_str(gap);
+        text.write_all(gap.as_bytes())
+            .map_err(|_| Failure::CacheCapacity)?;
         clean_cursor += gap.len();
-        let start = text.len();
-        text.push_str(&token);
-        if let Some(mut previous) = prior {
-            if previous.clean_span.start != clean_cursor {
+        let start = text.bytes.len();
+        text.write_all(token.as_bytes())
+            .map_err(|_| Failure::CacheCapacity)?;
+        if prior {
+            if span.clean_span.start != clean_cursor {
                 return Err(Failure::RestoreFailed);
             }
-            clean_cursor = previous.clean_span.end;
-            previous.clean_span = start..text.len();
-            spans.push(previous);
+            clean_cursor = span.clean_span.end;
         } else {
             let value = &block.text[range.clone()];
             if !result
@@ -249,19 +299,21 @@ pub(super) fn protect(
                 return Err(Failure::RestoreFailed);
             }
             clean_cursor += value.len();
-            spans.push(EmittedTokenSpan::new(
-                start..text.len(),
-                range.clone(),
-                class,
-            ));
         }
+        span.clean_span = start..text.bytes.len();
+        spans.push(span);
         cursor = range.end;
     }
     if result.clean_text.get(clean_cursor..) != block.text.get(cursor..) {
         return Err(Failure::RestoreFailed);
     }
-    text.push_str(&block.text[cursor..]);
-    result.clean_text = text;
+    text.write_all(block.text[cursor..].as_bytes())
+        .map_err(|_| Failure::CacheCapacity)?;
+    result.clean_text = String::from_utf8(text.bytes).map_err(|_| Failure::Pipeline)?;
     result.manifest = spans;
+    if active_manifest_limit != manifest_limit {
+        tx.set_manifest_byte_limit(manifest_limit)
+            .map_err(|_| Failure::CacheCapacity)?;
+    }
     Ok(())
 }
