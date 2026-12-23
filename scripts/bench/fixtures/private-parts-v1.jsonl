@@ -1,0 +1,30 @@
+{"id":"A-en-whole","gold":["label: [Qivex]","shelf Qivex"],"pieces":[[0,7,12]]}
+{"id":"A-de-whole","gold":["Kürzel: [Würax]","Fach Würax"],"pieces":[[0,9,15]]}
+{"id":"A-en-two","gold":["box [Niv]","[zo] ready","tag zo"],"pieces":[[0,4,7],[1,0,2]]}
+{"id":"A-de-two","gold":["Fach [Lür]","[ki] frei","Typ ki"],"pieces":[[0,5,9],[1,0,2]]}
+{"id":"A-en-cuts","gold":["[Qe] + [ziv]","tail [om]","mode om"],"pieces":[[0,0,2],[0,5,8],[1,5,7]],"join":"space"}
+{"id":"A-de-cuts","gold":["[Ör] / [wex]","Ende [mu]","Typ mu"],"pieces":[[0,0,3],[0,6,9],[1,5,7]],"join":"newline"}
+{"id":"A-en-empty","gold":["","part [Vixu]","code Vixu"],"pieces":[[0,0,0],[1,5,9]]}
+{"id":"A-de-empty","gold":["","Teil [Jüvo]","Typ Jüvo"],"pieces":[[0,0,0],[1,5,10]]}
+{"id":"D-en-prose","gold":["The spare drawer is empty."],"pieces":[]}
+{"id":"D-de-prose","gold":["Die freie Schublade ist leer."],"pieces":[]}
+{"id":"D-en-code","gold":["package spare.bin","return cache.size();"],"pieces":[]}
+{"id":"D-de-code","gold":["paket.fach","return kiste.laenge();"],"pieces":[]}
+{"id":"D-en-arithmetic","gold":["seven rows: 7 * 6 = 42"],"pieces":[]}
+{"id":"D-de-arithmetic","gold":["fünf Reihen: 5 * 8 = 40"],"pieces":[]}
+{"id":"D-en-records","gold":["tray 37","bin 58","row 16"],"pieces":[]}
+{"id":"D-de-records","gold":["Fach 21","Kiste 54","Reihe 73"],"pieces":[]}
+{"id":"R-en-reverse","gold":["tail [qem]","head [Uvi]","dial qem"],"pieces":[[1,5,8],[0,5,8]]}
+{"id":"R-de-reverse","gold":["Ende [zim]","Anfang [Öku]","Typ zim"],"pieces":[[1,7,11],[0,5,8]]}
+{"id":"R-en-repeat","gold":["[veq]-[veq]","batch veq"],"pieces":[[0,0,3],[0,4,7]]}
+{"id":"R-de-repeat","gold":["[yök]/[yök]","Los yök"],"pieces":[[0,0,4],[0,5,9]]}
+{"id":"R-en-owned","setup":"quvi@example.invalid","gold":["[$issued]","dial 82"],"pieces":[[0,0,"issued-end"]]}
+{"id":"R-de-owned","setup":"zemu@example.invalid","gold":["[$issued]","Fach 72"],"pieces":[[0,0,"issued-end"]]}
+{"id":"R-en-turn","setup":"nux@example.invalid","gold":["shelf nux","label [nux]"],"pieces":[[1,6,9]]}
+{"id":"R-de-turn","setup":"zom@example.invalid","gold":["Fach zom","Wert [zom]"],"pieces":[[1,5,8]]}
+{"id":"F-en-reference","retry":"A-en-two","fault":"missing-block","error":"ProtocolInvalid"}
+{"id":"F-de-overlap","retry":"A-de-cuts","fault":"overlap","error":"ProtocolInvalid"}
+{"id":"F-de-boundary","retry":"A-de-two","fault":"split-utf8","error":"ProtocolInvalid"}
+{"id":"F-en-duplicate","retry":"A-en-cuts","fault":"duplicate-join","error":"ProtocolInvalid"}
+{"id":"F-de-class","retry":"A-de-empty","fault":"unknown-class","error":"ProtocolInvalid"}
+{"id":"F-en-epoch","retry":"A-en-whole","fault":"wrong-epoch","error":"CacheConflict"}

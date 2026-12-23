@@ -113,8 +113,8 @@ def main():
         print(json.dumps(probes[-1]), flush=True)
     name = "raw-field-capture"
     capture_anchors = [
-        ("    parse_validated(ValidatedInput::new(input)?, limits)",
-         "    let raw = input;\n    parse_validated(ValidatedInput::new(input)?, limits)"),
+        ("    parse_validated(ValidatedInput::new(input)?",
+         "    let raw = input;\n    parse_validated(ValidatedInput::new(input)?"),
         ("struct Parser<'a> {", "struct Parser<'a> {\n    raw: &'a [u8],"),
         ("    let mut parser = Parser {", "    let mut parser = Parser {\n        raw,"),
         (ANCHOR, "let character = std::str::from_utf8(&self.raw[start..])\n"
