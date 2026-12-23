@@ -395,7 +395,10 @@ fn parenthesized_phone_does_not_take_the_next_area_code() {
         for first in ["(030) 23125 - 167", "(030) 23125167"] {
             let text = format!("Rückruf: {first}{separator}069/90009-241");
             let cleaned = clean_and_restore(&pipeline, &text);
-            assert_eq!(without_tokens(&cleaned), format!("Rückruf: \0{separator}\0"));
+            assert_eq!(
+                without_tokens(&cleaned),
+                format!("Rückruf: \0{separator}\0")
+            );
             assert_eq!(cleaned.matches(":Custom:phone_").count(), 2);
         }
     }
