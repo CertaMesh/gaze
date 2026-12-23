@@ -1,0 +1,1 @@
+- Audit readers and writers now share the same code tables for actions, conflict tiers, document kinds and fallback reasons. Existing spellings and conflict tier order stay the same.
