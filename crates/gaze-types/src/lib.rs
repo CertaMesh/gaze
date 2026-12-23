@@ -165,6 +165,8 @@ pub enum PiiClass {
     SecurityToken,
     /// Password. Wire spelling `custom:password`.
     Password,
+    /// Account username or handle. Wire spelling `custom:username`.
+    Username,
     /// Payment card number. Wire spelling `custom:credit_card`.
     CreditCard,
     /// VAT identification number. Wire spelling `custom:vat_id`.
@@ -250,6 +252,7 @@ first_class_table! {
     Phone => "phone",
     SecurityToken => "security_token",
     Password => "password",
+    Username => "username",
     CreditCard => "credit_card",
     VatId => "vat_id",
     TaxNumber => "tax_number",
@@ -754,6 +757,7 @@ mod pii_class_tests {
         "phone",
         "security_token",
         "password",
+        "username",
         "credit_card",
         "vat_id",
         "tax_number",
@@ -783,9 +787,13 @@ mod pii_class_tests {
 
     #[test]
     fn shipped_class_names_keep_their_wire_spellings() {
-        assert_eq!(SHIPPED_CLASS_NAMES.len(), 29);
+        assert_eq!(
+            SHIPPED_CLASS_NAMES.len(),
+            PiiClass::first_class_variants().len()
+        );
         for name in SHIPPED_CLASS_NAMES {
             let class = PiiClass::custom(name).expect("shipped class name");
+            assert!(!matches!(class, PiiClass::Custom(_)), "{name}");
             assert_eq!(class.class_name(), format!("Custom:{name}"));
             assert_eq!(class.to_canonical_str(), format!("custom:{name}"));
 
@@ -816,7 +824,6 @@ mod pii_class_tests {
     fn shipped_names_normalize_to_first_class_variants() {
         use std::collections::HashSet;
 
-        assert_eq!(PiiClass::first_class_variants().len(), 29);
         assert!(matches!(PiiClass::custom("phone"), Ok(PiiClass::Phone)));
         assert!(matches!(PiiClass::custom(" Phone "), Ok(PiiClass::Phone)));
         assert_eq!(PiiClass::custom("phone").unwrap(), PiiClass::Phone);
@@ -995,6 +1002,7 @@ mod pii_class_tests {
             "custom:steuer_id",
             "custom:tax_number",
             "custom:url",
+            "custom:username",
             "custom:vat_id",
         ];
         assert_eq!(sorted, expected);
