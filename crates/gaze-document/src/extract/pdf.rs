@@ -16,11 +16,15 @@
 
 use std::io::Cursor;
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 
 use image::ImageFormat;
 use pdfium_render::prelude::{PdfRenderConfig, Pdfium, PdfiumError};
 
 use crate::DocumentError;
+
+/// pdfium is not thread-safe, so documents take turns.
+static PDFIUM_LOCK: Mutex<()> = Mutex::new(());
 
 /// Configuration for one PDF rasterization pass.
 #[non_exhaustive]
@@ -132,10 +136,19 @@ pub fn extract_pages(
     path: &Path,
     config: PdfRasterConfig,
 ) -> Result<Vec<PdfPagePayload>, DocumentError> {
-    let bindings = Pdfium::bind_to_system_library().map_err(|err| {
-        DocumentError::PdfiumNotFound(format!("{}. {}", err, pdfium_install_hint()))
-    })?;
-    let pdfium = Pdfium::new(bindings);
+    let _turn = PDFIUM_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let pdfium = match Pdfium::bind_to_system_library() {
+        Ok(bindings) => Pdfium::new(bindings),
+        // A process can load pdfium only once. `default` then returns the loaded library.
+        Err(PdfiumError::PdfiumLibraryBindingsAlreadyInitialized) => Pdfium::default(),
+        Err(err) => {
+            return Err(DocumentError::PdfiumNotFound(format!(
+                "{}. {}",
+                err,
+                pdfium_install_hint()
+            )))
+        }
+    };
     let document = pdfium
         .load_pdf_from_file(path, None)
         .map_err(map_pdfium_error)?;
