@@ -320,6 +320,37 @@ fn versioned_session_round_trips_two_calls_compaction_and_tool_json() {
 }
 
 #[test]
+fn failed_legacy_clean_keeps_the_live_session_at_capacity() {
+    let (dir, policy) = policy();
+    let path = dir.path().join("audit.db");
+    let mut daemon = Daemon::start_with_args(
+        &policy,
+        &["--session-cap", "1", "--audit-db", path.to_str().unwrap()],
+    );
+    daemon.request(json!({"version":1,"op":"open","session_id":"run"}));
+    let first = daemon.request(
+        json!({"version":1,"op":"clean","session_id":"run","text":"first@example.invalid"}),
+    );
+    assert_ne!(first["clean_text"], "first@example.invalid");
+    let db = rusqlite::Connection::open(path).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER fail BEFORE INSERT ON redaction_log
+        WHEN NEW.source != 'daemon.session_eviction' BEGIN SELECT RAISE(ABORT, 'test'); END;",
+    )
+    .unwrap();
+    let request = json!({"session_id":"new","text":"second@example.invalid"});
+    assert_eq!(daemon.request(request.clone())["error"], "Pipeline");
+    db.execute_batch("DROP TRIGGER fail").unwrap();
+    let restore = json!({"version":1,"op":"restore","session_id":"run","text":first["clean_text"]});
+    assert_eq!(
+        daemon.request(restore.clone())["text"],
+        "first@example.invalid"
+    );
+    assert!(daemon.request(request)["clean_text"].is_string());
+    assert_eq!(daemon.request(restore)["error"], "SessionMissing");
+}
+
+#[test]
 fn interrupted_session_cannot_restore_after_restart() {
     let (_dir, policy) = policy();
     let token = {
