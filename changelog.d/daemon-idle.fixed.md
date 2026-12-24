@@ -1,0 +1,1 @@
+- Legacy and version 1 daemon sessions get their full idle interval after a successful request, even when cleaning or audit writes take longer than the timeout.
