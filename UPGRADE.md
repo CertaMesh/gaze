@@ -56,7 +56,9 @@ name without the `family:` prefix. `PiiClass::Custom(String)` remains for
 classes that Gaze does not ship.
 
 - `PiiClass` is now `#[non_exhaustive]`. A `match` on it outside `gaze-types`
-  needs a wildcard arm, for example `_ if class.is_custom_like() => ...`.
+  needs an unguarded wildcard arm. A guard such as `_ if class.is_custom_like()`
+  can precede that arm, but cannot replace it. Protect unknown classes or
+  refuse the operation.
   Minor releases may add a variant for each newly shipped class; the
   `shipped-class-coverage` gate makes every shipped class a variant.
 - `PiiClass::custom("phone")`, `from_policy_name("custom:phone")`,
@@ -309,16 +311,24 @@ Rust adopters must account for these public API changes:
 - Replace numeric casts of `ProtectionError` with `as_str()` or a match.
   `Untransformable` carries data, so an integer cast no longer compiles.
 - If you store numeric casts of `BoundedRestoreError` or `LabelledValueScanReason`,
-  decode existing numbers using the old mapping before upgrading. For example,
-  `BoundedRestoreError::CapExceeded` moved from 1 to 3, and
-  `LabelledValueScanReason::DateBoundary` moved from 1 to 2. Match named
-  variants and assign your own stable codes instead. Treat unknown errors as
-  refusals.
+  decode old records using the version that wrote them. The same number can
+  now mean a different variant. Match by name and assign your own stable codes.
+  Treat unknown errors as refusals.
 
-The new `ProtectionOutcome`, `FieldProvenance`, and `FieldContext` types declare
-protection outcomes and structured-field evidence for future recognizers.
-Detection behavior is unchanged. See [Protection outcomes and field
-evidence](docs/explanation/detection/outcomes.md) for the contracts.
+| Enum | Variant | 0.17.0 | 1.0 |
+| --- | --- | ---: | ---: |
+| `BoundedRestoreError` | `CapExceeded` | 1 | 3 |
+| `BoundedRestoreError` | `MalformedToken` | 2 | 4 |
+| `LabelledValueScanReason` | `DateBoundary` | 1 | 2 |
+| `LabelledValueScanReason` | `LabelBoundary` | 2 | 3 |
+| `LabelledValueScanReason` | `OtherClassBoundary` | 3 | 4 |
+
+Bundled `field_labelled` recognizers now produce `ProtectionOutcome` values.
+If you receive `ProtectionError::Untransformable { reason, field_path, others }`,
+refuse the operation. Never forward the original input. `others` lists additional
+refused fields in document order. See [Protection outcomes and field
+evidence](docs/explanation/detection/outcomes.md) for `FieldProvenance` and
+`FieldContext`.
 
 ### Breaking: trusted snapshot version 8 for private host identifiers
 
