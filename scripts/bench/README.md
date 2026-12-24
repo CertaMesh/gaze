@@ -513,6 +513,70 @@ uv run --project scripts/bench python scripts/bench/structured_slice.py \
 A record from an older generator or a different corpus is refused.
 `test_structured_input_cells.py` pins the counts on synthetic observations.
 
+## PDF document output
+
+`pdf_document_layer.py` measures what an agent sees after Gaze reads a PDF,
+through `gaze document clean` and through the MCP `gaze_read_file` dispatch. It
+renders one record of every agentic cell a standard PDF font can show, and adds
+letters, invoices, several pages, scanned pages and literal token spellings. The
+corpus is synthetic and pinned by hash. Images run as an identity control. Text,
+JSON, `--session-out` and daemon input is cleaned and restored on both sides,
+and those results must be identical. The candidate must also restore the base's
+session files, so capture the base first and pass it with `--base`.
+
+Two limits apply to both sides. Each document gets a fresh MCP host, because a
+process can currently bind the PDF library only once. The results therefore do
+not show that one server can read several PDFs. Gaze also closes gaps beside `@`
+and inside email domains in every document, as a repair for scanned addresses. The
+measurement does not cover that repair: `printable()` skips a record when the
+repair would change its source text, and the next record of the same cell takes
+its place. The rule reads only the source text, never a side's output, and the
+corpus hash fixes the choice for both sides. It replaces these 22 records:
+
+```text
+agentic-test-A-prosecred-password_en-password_0-1 -> agentic-test-A-prosecred-password_en-password_0-2
+agentic-test-R-prosecred-password_en-password_repeat_0-1 -> agentic-test-R-prosecred-password_en-password_repeat_0-2
+agentic-test-A-chat-name-en-after_handle-0-single_lower -> agentic-test-A-chat-name-en-after_handle-1-single_lower
+agentic-test-A-chat-name-en-after_handle-0-single_title -> agentic-test-A-chat-name-en-after_handle-1-single_title
+agentic-test-A-chat-name-en-after_handle-0-word_lower -> agentic-test-A-chat-name-en-after_handle-1-word_lower
+agentic-test-A-chat-name-en-after_handle-0-word_title -> agentic-test-A-chat-name-en-after_handle-1-word_title
+agentic-test-A-chat-name-en-after_handle-0-pair_lower -> agentic-test-A-chat-name-en-after_handle-1-pair_lower
+agentic-test-A-chat-name-en-after_handle-0-pair_mixed -> agentic-test-A-chat-name-en-after_handle-1-pair_mixed
+agentic-test-A-chat-name-en-after_handle-0-established_single_lower -> agentic-test-A-chat-name-en-after_handle-1-established_single_lower
+agentic-test-A-chat-name-en-after_handle-0-established_pair_lower -> agentic-test-A-chat-name-en-after_handle-1-established_pair_lower
+agentic-test-A-chat-name-en-after_handle-0-established_pair_mixed -> agentic-test-A-chat-name-en-after_handle-1-established_pair_mixed
+agentic-test-D-chat-name-en-after_handle-0-ordinary -> agentic-test-D-chat-name-en-after_handle-1-ordinary
+agentic-test-A-chat-name-de-after_handle-0-single_lower -> agentic-test-A-chat-name-de-after_handle-1-single_lower
+agentic-test-A-chat-name-de-after_handle-0-single_title -> agentic-test-A-chat-name-de-after_handle-1-single_title
+agentic-test-A-chat-name-de-after_handle-0-word_lower -> agentic-test-A-chat-name-de-after_handle-1-word_lower
+agentic-test-A-chat-name-de-after_handle-0-word_title -> agentic-test-A-chat-name-de-after_handle-1-word_title
+agentic-test-A-chat-name-de-after_handle-0-pair_lower -> agentic-test-A-chat-name-de-after_handle-1-pair_lower
+agentic-test-A-chat-name-de-after_handle-0-pair_mixed -> agentic-test-A-chat-name-de-after_handle-1-pair_mixed
+agentic-test-A-chat-name-de-after_handle-0-established_single_lower -> agentic-test-A-chat-name-de-after_handle-1-established_single_lower
+agentic-test-A-chat-name-de-after_handle-0-established_pair_lower -> agentic-test-A-chat-name-de-after_handle-1-established_pair_lower
+agentic-test-A-chat-name-de-after_handle-0-established_pair_mixed -> agentic-test-A-chat-name-de-after_handle-1-established_pair_mixed
+agentic-test-D-chat-name-de-after_handle-0-ordinary -> agentic-test-D-chat-name-de-after_handle-1-ordinary
+```
+
+```bash
+B=scripts/bench/pdf_document_layer.py
+uv run --project scripts/bench python $B build --runtime-root <checkout> --output target/pdf-<side>
+uv run --project scripts/bench python $B capture --build target/pdf-<side> \
+  --pdfium <libpdfium> --output target/pdf-<side>.json
+uv run --project scripts/bench python $B gate target/pdf-base.json target/pdf-candidate.json \
+  --output target/pdf-gate.json
+```
+
+Run `build` and `capture` once per side on the same machine, always with the
+candidate's copy of the script. `gate` uses the rule gate's own decision code,
+with the pages layer in place of layer C. Every corpus label is in both
+contracts, so v2 and v1 count the same bytes here. The records are short, so
+these totals say nothing about the share of ordinary prose in real documents.
+
+The change that hides all ordinary PDF text fails two checks of the gate. The
+[PDF output exception](../../docs/reference/benchmarks/pdf-output-exception.md)
+states the reason, the measured bytes and the limits.
+
 ## Required local models
 
 The runner validates the model bundle before it builds or starts a benchmark
@@ -901,7 +965,8 @@ The [Linux reuse specification](../../docs/reference/benchmarks/specifications/1
 The [built-in rule certification specification](../../docs/reference/benchmarks/specifications/f18c03a980243ab1a107d3c772c29c14a03157ce9c224f72028f99b717f91e53.json) adds certification for isolated built-in rule changes measured against the exact main predecessor. Only the certifier digest changes; all four layer IDs bind it.
 The [Darwin inventory specification](../../docs/reference/benchmarks/specifications/db362ba5e402ff9ae9b9025df7333063fad6b1a3ba0240e263404986b7a24ad8.json) adds a fresh-capture Darwin inventory for the [same populations](../../docs/reference/benchmarks/specifications/531d32da294d111ccf38e192d3c8bfce8027559051acde546cf848c192a24911.json). The opt-in inventory resolves Mach-O imports under every reachable run-path context for each executable. It does not observe dyld loading these images or qualify a capture for cache reuse.
 The [v35 harness](../../docs/reference/benchmarks/specifications/8ebecde1bcf20d995a78ce02eb9853797eca95b37506ef176e9aff497f07bd68.json) combines the filelock update with the declarations-only comparison in the [offline private-parts driver](private_parts_fixtures.py). The C/A/D/R capture does not use that driver.
-The [current specification](../../docs/reference/benchmarks/specifications/d42c890b848d1e4a12072ecece18326617b9091d3e4e0c6f4d765c9b167b118e.json) combines the [v36 credential disclosures and counterweights](../../docs/reference/benchmarks/specifications/81bfe8f3ac2eb77c3ee342253d0d658bb86cc5a958a37f5a37d3c39beb2451e4.json) with the [German clinical cells](../../docs/reference/benchmarks/specifications/3eb677f82ed077611f6d13d26035623e8670a8b09f11636bcd31a76c7f6e7c48.json) in v37. Both sides use all families. The comparison applies only to the combined change.
+The [v37 populations specification](../../docs/reference/benchmarks/specifications/d42c890b848d1e4a12072ecece18326617b9091d3e4e0c6f4d765c9b167b118e.json) combines the [v36 credential disclosures and counterweights](../../docs/reference/benchmarks/specifications/81bfe8f3ac2eb77c3ee342253d0d658bb86cc5a958a37f5a37d3c39beb2451e4.json) with the [German clinical cells](../../docs/reference/benchmarks/specifications/3eb677f82ed077611f6d13d26035623e8670a8b09f11636bcd31a76c7f6e7c48.json) in v37. Both sides use all families. The comparison applies only to the combined change.
+The [current specification](../../docs/reference/benchmarks/specifications/9456bac8c272120a7df042ad1e1c33cde5b006d65e6b7c65e48d53f7dfaaf24d.json) only adds the `pdf_document_layer.py` digest. That script is outside the capture closure, so all four layer IDs are unchanged.
 Previous manifests retain their original identities.
 Preserve old manifests when the specification changes. Binary, policy, models, host,
 and measured Git revision remain subject provenance. Changing those subject
