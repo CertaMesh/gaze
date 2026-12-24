@@ -182,15 +182,19 @@ MUTANTS = (
      "if false && backslashes % 2 == 1 {",
      PROXY_LIB,
      "server::json_carrier_tests::owned_token_in_a_labelled_argument_never_exposes_the_rest"),
-    # A bound repeat overlapping a JSON number or key refuses; it is never dropped raw.
-    ("partial_overlap_dropped", OUTCOMES,
-     "                Some((_, path, reason)) => {",
-     "                Some((range, _, _)) if range != raw => {}\n"
-     "                Some((_, path, reason)) => {",
-     ASSEMBLY_TEST, "repeats_into_numbers_and_keys_refuse_typed"),
 )
 ALL = tuple((name, path, ((before, after),), target, test, {}, None)
-            for name, path, before, after, target, test in MUTANTS) + PRODUCER_MUTANTS
+            for name, path, before, after, target, test in MUTANTS) + (
+    # A bound repeat overlapping a JSON number or key refuses; it is never dropped raw.
+    ("partial_overlap_dropped", OUTCOMES, (
+        ("Some(field) => Some((\n                    field.path.clone(),",
+         "Some(field) => Some((0..text.len(), field.path.clone(),"),
+        (".map(|(_, path, reason)| (path.clone(), reason))",
+         ".map(|(range, path, reason)| (offset + range.start..offset + range.end, path.clone(), reason))"),
+        ("Some((path, reason)) => {",
+         "Some((range, _, _)) if range != raw => {}\n                Some((_, path, reason)) => {"),
+    ), ASSEMBLY_TEST, "repeats_into_numbers_and_keys_refuse_typed", {}, None),
+) + PRODUCER_MUTANTS
 
 
 

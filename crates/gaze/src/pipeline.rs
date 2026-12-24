@@ -1372,6 +1372,8 @@ impl Pipeline {
         // Refusals wait for the repeat sweep, so the one error names every refused field.
         let (pool, mut refusals) =
             self.enforce_outcomes(target, pool, field_name, document_kind)?;
+        let pool =
+            self.prepare_chat_aliases(pool, &normalized, &json_literals, field_name, locale_chain)?;
         let mut whole = {
             let _perf = gaze_types::perf_span!("resolve1_ns");
             recovery::plan(pool, &self.registry, &normalized, text, locale_chain)?
@@ -1381,6 +1383,7 @@ impl Pipeline {
             &mut whole,
             &normalized,
             text,
+            &json_literals,
             field_name,
             locale_chain,
             whole_number,
@@ -1811,6 +1814,93 @@ impl Pipeline {
         })
     }
 
+    /// A display name can itself contain a rule-found value. Leave that
+    /// winner intact so it seeds both this document's sweep and the session
+    /// manifest. The username still covers every byte on either side.
+    fn prepare_chat_aliases(
+        &self,
+        mut pool: crate::resolver::CandidatePool,
+        normalized: &crate::normalize::NormalizedText,
+        literals: &JsonStringLiterals<'_>,
+        field_name: Option<&str>,
+        locales: &[crate::LocaleTag],
+    ) -> Result<crate::resolver::CandidatePool> {
+        let is_alias = |c: &Candidate| {
+            c.source == "username.chat_mention"
+                && normalized
+                    .text
+                    .get(c.span.clone())
+                    .is_some_and(|s| s.contains('|'))
+        };
+        if !pool.originals().iter().any(is_alias) {
+            return Ok(pool);
+        }
+        // Anchor resolution may slice the normalized text. As in recovery::plan,
+        // reject invalid candidate geometry before asking it for winners.
+        if pool
+            .originals()
+            .iter()
+            .any(|c| c.span.is_empty() || normalized.text.get(c.span.clone()).is_none())
+        {
+            return Err(clean_to_raw_mapping_error(
+                "invalid normalized candidate geometry",
+            ));
+        }
+        let baseline = pool
+            .order
+            .iter()
+            .copied()
+            .filter(|&id| !is_alias(&pool.originals()[id]))
+            .collect::<Vec<_>>();
+        let context = build_context(field_name);
+        let inner = self
+            .registry
+            .resolve_pool(&mut pool, &baseline, &normalized.text, locales)
+            .into_iter()
+            .map(|node| node.candidate)
+            .filter(|c| {
+                ManifestEvidence::of(c).propagates()
+                    && self
+                        .resolve_action(&c.class, &context)
+                        .action
+                        .is_protective()
+            })
+            .map(|c| c.span)
+            .collect::<Vec<_>>();
+        let mut prepared = Vec::new();
+        for mut candidate in pool.take_originals() {
+            if !is_alias(&candidate) {
+                prepared.push(candidate);
+                continue;
+            }
+            let raw = crate::normalize::raw_range(candidate.span.clone(), &normalized.spans)
+                .ok_or_else(|| clean_to_raw_mapping_error("unmappable chat mention"))?;
+            if literals.chat_edges()?.crosses_literal(&raw) {
+                continue;
+            }
+            let first = inner.partition_point(|span| span.start < candidate.span.start);
+            for span in &inner[first..] {
+                if span.end > candidate.span.end {
+                    break;
+                }
+                // The rule identifies the entire mention, not its remaining
+                // fragments. Keep those reversible but never sweep them as
+                // standalone usernames in this document or future turns.
+                candidate.evidence = crate::EvidenceKind::Learned;
+                if candidate.span.start < span.start {
+                    let mut prefix = candidate.clone();
+                    prefix.span.end = span.start;
+                    prepared.push(prefix);
+                }
+                candidate.span.start = span.end;
+            }
+            if !candidate.span.is_empty() {
+                prepared.push(candidate);
+            }
+        }
+        Ok(crate::resolver::CandidatePool::new(prepared))
+    }
+
     /// Repeat-value sweep. Copies of this document's rule-found
     /// winners and of the session's rule-found values that no winner covers
     /// join the pool as candidates, and the pool is resolved again, so the
@@ -1825,6 +1915,7 @@ impl Pipeline {
         whole: &mut recovery::WholePlan,
         normalized: &crate::normalize::NormalizedText,
         text: &str,
+        json_literals: &JsonStringLiterals<'_>,
         field_name: Option<&str>,
         locale_chain: &[crate::LocaleTag],
         whole_number: Option<&gaze_types::FieldProvenance>,
@@ -1868,8 +1959,14 @@ impl Pipeline {
                     .is_protective()
             })
         });
-        let uncovered =
-            self.guard_field_bound_repeats(uncovered, normalized, text, whole_number, refusals)?;
+        let uncovered = self.guard_field_bound_repeats(
+            uncovered,
+            normalized,
+            text,
+            json_literals,
+            whole_number,
+            refusals,
+        )?;
         let mut links = BTreeMap::new();
         let mut added = Vec::new();
         for hit in crate::sweep::select(uncovered) {
