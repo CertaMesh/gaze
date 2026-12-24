@@ -31,6 +31,22 @@ This is a critical defect. Never re-tokenize stored manifests to migrate.
 
 ## v0.17.x → unreleased
 
+### Upgrade order
+
+1. Upgrade every snapshot reader before its writers. Test restore with a
+   saved session. A v0.17 reader cannot read new v7 or v8 snapshots, so keep
+   a compatible reader available if you roll back. Never send snapshots to a model.
+2. Update Rust matches and MCP host integrations below. Give each MCP
+   conversation its own session. Keep older snapshots for restore even if an
+   opaque host class requires a fresh conversation.
+3. Declare only trusted tools in `[proxy].restore_tools`. Check that other
+   tool arguments still contain tokens. Handle `SafetyNetFallback` as a
+   refusal; never retry by forwarding the original input.
+4. Test against your provider before switching traffic. Anthropic requests
+   containing bare identifiers such as `toolu_1` can fail with HTTP 502
+   `InvalidToken` before dispatch. See the [supported workflows](docs/reference/f1-supported-workflows.md)
+   and [issue #994](https://github.com/CertaMesh/gaze/issues/994).
+
 ### Action required: install the pinned OPF checkpoint
 
 `gaze clean`, `gaze eval`, `gaze daemon` and `gaze index` now compare the OpenAI
@@ -317,6 +333,14 @@ Rust adopters must account for these public API changes:
 - `ProtectionError::as_str` now takes `&self`. Replace
   `.map(ProtectionError::as_str)` over owned errors with
   `.map(|error| error.as_str())`; ordinary `error.as_str()` calls need no change.
+- Replace numeric casts of `ProtectionError` with `as_str()` or a match.
+  `Untransformable` carries data, so an integer cast no longer compiles.
+- If you store numeric casts of `BoundedRestoreError` or `LabelledValueScanReason`,
+  decode existing numbers using the old mapping before upgrading. For example,
+  `BoundedRestoreError::CapExceeded` moved from 1 to 3, and
+  `LabelledValueScanReason::DateBoundary` moved from 1 to 2. Match named
+  variants and assign your own stable codes instead. Treat unknown errors as
+  refusals.
 
 The new `ProtectionOutcome`, `FieldProvenance`, and `FieldContext` types declare
 protection outcomes and structured-field evidence for future recognizers.

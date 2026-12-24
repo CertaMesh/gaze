@@ -57,17 +57,20 @@ Current subcommands in [`src/commands/mod.rs`](src/commands/mod.rs):
 | Subcommand | Purpose |
 |------------|---------|
 | `clean` | Reads raw UTF-8 text from stdin and emits `{"clean_text","session_blob","stats"}` JSON, or with `--session-out` writes the session to an owner-only file and prints only the clean text. |
-| `setup` | Installs and verifies the pinned NER model, writes a policy, and runs a doctor check. Included in the default build. |
+| `setup` | Installs and verifies the pinned NER and Nym models by default, writes a policy, and runs a doctor check. Included in the default build. |
+| `eval` | Scores annotated JSONL on the owner side without printing document text. |
 | `daemon` | Runs a long-lived JSONL stdio cleaner with one process-level pipeline and per-`session_id` manifests. |
 | `restore` | Reads `{"session_blob","text"}` JSON from stdin and emits restored `{"text"}` JSON, plus `restore_warning` when tolerant restore allows an unknown token. With `--session-file`, reads and prints plain text. |
 | `audit query` | Prints filtered audit metadata rows from a `--audit-db` SQLite log, opened read-only. |
 | `audit export` | Exports filtered audit metadata rows in JSONL (default) for downstream processing. |
+| `audit purge` | Deletes audit rows older than a supplied UTC timestamp. |
 | `audit safety-net query` | Prints filtered `safety_net_log` rows from a `--audit-db` SQLite log, opened read-only. |
 | `document clean` | OCRs PNG/JPG/PDF input into a SafeBundle. Requires `--features document`. |
 | `index ingest/search` | Builds and searches a local owner-side text/Markdown index. Requires `--features index`. |
-| `mcp install` | Installs `gaze mcp serve` into supported MCP client configs. Requires `--features mcp`; the release binary includes it. |
-| `mcp doctor` | Diagnoses MCP runtime dependencies, client config, and AGENTS.md guidance. Requires `--features mcp`; the release binary includes it. |
-| `mcp serve` | Runs the stdio MCP server exposing `gaze_read_file` and `gaze_read_text`. Requires `--features mcp`; the release binary includes it. |
+| `mcp install` | Installs `gaze mcp serve` into supported MCP client configs. Requires `--features mcp`. |
+| `mcp doctor` | Diagnoses MCP runtime dependencies, client config, and AGENTS.md guidance. Requires `--features mcp`. |
+| `mcp serve` | Runs the stdio MCP server exposing `gaze_read_file` and `gaze_read_text`. Requires `--features mcp`. |
+| `mcp bridge` | Applies a tool policy to a downstream MCP server over stdio. Requires `--features mcp`. |
 | `proxy serve/start/stop/status/restart` | Runs or manages the local LLM API proxy. Included in the default build. |
 | `proxy serve --dashboard` | Launches the opt-in, memory-only inspection dashboard child alongside the proxy. Requires `--features dashboard` (default-off); owner-domain capture additionally requires explicit per-domain risk-acknowledgement flags, and any activation failure disables only the dashboard while the proxy keeps serving. On Linux the launcher must hold (or promptly open) the read end of the pairing FIFO, otherwise `gaze proxy serve` blocks in the write-only open before provider startup. Exact flags, pairing display, and failure behavior: [`docs/reference/cli.md`](../../docs/reference/cli.md#dashboard-flags-opt-in-dashboard-cargo-feature). |
 
@@ -323,8 +326,8 @@ is text/Markdown only; OCR/PDF/image ingestion stays with `gaze document`.
 ## MCP installation
 
 The `mcp` feature embeds the rmcp stdio server into the `gaze` binary and
-registers `gaze-document` tools. The release binaries include it. To build it
-from source:
+registers `gaze-document` tools. The release workflow enables it, but the
+v0.17.0 binaries and default Cargo install omit it. To build it from source:
 
 ```console
 $ cargo install gaze-cli --version 0.17.0 --features mcp

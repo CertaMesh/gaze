@@ -1858,13 +1858,18 @@ fn daemon_lru_eviction_audit_failure_surfaces_on_stderr() {
     // Break the audit DB.
     let _breaker = break_audit_db(&audit_db, audit_dir.path());
 
-    // Second request creates a new session, evicting the first via LRU. The
-    // eviction audit write fails (surfaced on stderr); the pipeline call for
-    // the second session also fails (surfaced as a Pipeline error on stdout).
+    // The failed clean must leave the slot available for an explicit open.
+    // Only that open evicts the first session and attempts the eviction audit.
     writeln!(
         guard.0.stdin.as_mut().unwrap(),
         "{}",
         json!({"session_id":"lru-new@pii-test.invalid","text":"alice@example.invalid"})
+    )
+    .unwrap();
+    writeln!(
+        guard.0.stdin.as_mut().unwrap(),
+        "{}",
+        json!({"version":1,"op":"open","session_id":"lru-new@pii-test.invalid"})
     )
     .unwrap();
     guard.0.stdin.as_mut().unwrap().flush().unwrap();
@@ -1910,11 +1915,11 @@ fn daemon_lru_eviction_audit_failure_surfaces_on_stderr() {
         "raw caller session ID must not appear in stderr: {stderr_text}"
     );
     // stdout: first response is Clean, second is Pipeline error (audit DB
-    // broken, pipeline redaction-log write fails).
+    // broken, pipeline redaction-log write fails), third opens the session.
     assert_eq!(
         stdout_lines.len(),
-        2,
-        "stdout should have two responses, got: {stdout_lines:?}"
+        3,
+        "stdout should have three responses, got: {stdout_lines:?}"
     );
     let resp0: Value = serde_json::from_str(&stdout_lines[0]).unwrap();
     assert!(
@@ -1930,6 +1935,8 @@ fn daemon_lru_eviction_audit_failure_surfaces_on_stderr() {
         resp1.get("clean_text").is_none(),
         "Pipeline error must not carry clean_text: {resp1}"
     );
+    let opened: Value = serde_json::from_str(&stdout_lines[2]).unwrap();
+    assert_eq!(opened["op"], "open");
     // No eviction audit row in the DB.
     assert_eq!(
         eviction_row_count(&audit_db),
