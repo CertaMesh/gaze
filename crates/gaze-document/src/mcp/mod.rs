@@ -138,7 +138,7 @@ impl GazeReadFile {
                 }),
             )
             .with_description(
-                "Read an image or PDF through OCR and Gaze pseudonymization before MCP return.",
+                "Read an image or PDF with Gaze. PDF output always replaces all text, including headings and ordinary prose, with tokens.",
             )
             .with_output_schema(response_schema())
             .with_carriers(
@@ -302,7 +302,20 @@ fn read_file_response(path: &Path, ctx: &ToolCtx<'_>) -> Result<DocumentToolResp
     let (ocr_result, pdf_page_count, _) =
         crate::bundle::run_ocr(path, kind, &backend).map_err(map_document_error)?;
     let normalized = crate::ocr::normalize_ocr_artifacts(&ocr_result.text);
-    let clean_text = redact_document_text(&normalized, ctx)?;
+    let clean_text = if kind == InputKind::Pdf {
+        let resources = ctx.resources();
+        crate::bundle::protect_extracted_text(
+            kind,
+            normalized,
+            resources.session(),
+            resources.locale_chain(),
+            resources.dictionaries(),
+        )
+        .map_err(map_document_error)?
+        .0
+    } else {
+        redact_document_text(&normalized, ctx)?
+    };
     Ok(DocumentToolResponse {
         clean_markdown: crate::bundle::format_clean_markdown(&clean_text, kind),
         manifest_id: ctx.call_id().to_string(),
@@ -1051,5 +1064,31 @@ mod tests {
         assert_no_raw_fixture_values(clean_markdown);
         assert_eq!(payload["file_metadata"]["source_kind"], "image");
         assert!(!payload["manifest_id"].as_str().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn pdf_response_keeps_source_text_in_the_owner_session() {
+        let harness = Harness::new();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/synthetic_doc.pdf");
+        let payload = match harness
+            .dispatch("gaze_read_file", json!({"path": fixture}))
+            .await
+        {
+            Ok(payload) => payload,
+            Err(DispatchError::ToolError(ToolError::BackendUnavailable(message))) => {
+                eprintln!("SKIP: document backend unavailable: {message}");
+                return;
+            }
+            Err(other) => panic!("unexpected dispatch error: {other:?}"),
+        };
+        let (_, body) = payload["clean_markdown"]
+            .as_str()
+            .unwrap()
+            .split_once("---\n\n")
+            .unwrap();
+        assert!(!body.contains("Bill to"));
+        let restored = harness.session.restore_strict_text(body).unwrap();
+        assert!(restored.contains("Bill to: Jane Doe"));
+        assert_no_raw_fixture_values(body);
     }
 }

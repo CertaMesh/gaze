@@ -4,6 +4,11 @@ use std::ops::Range;
 use std::sync::{Arc, OnceLock, RwLock, RwLockWriteGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod acl;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod staging;
+
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use hmac::{Hmac, Mac};
 use rand::RngCore;
@@ -143,6 +148,23 @@ pub enum Scope {
 pub struct SensitiveSnapshot(Vec<u8>);
 
 impl SensitiveSnapshot {
+    /// Atomically write a session for `gaze restore --session-file`. The file
+    /// is owner-only (0600, no extended ACL). Unsupported platforms refuse.
+    pub fn write_owner_file(&self, path: &std::path::Path, overwrite: bool) -> std::io::Result<()> {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            use base64::Engine;
+            let blob = base64::engine::general_purpose::STANDARD.encode(&self.0);
+            let body = format!("{{\"session_blob\":\"{blob}\"}}\n");
+            staging::write(path, overwrite, body.as_bytes())
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        {
+            let _ = (path, overwrite);
+            Err(std::io::ErrorKind::Unsupported.into())
+        }
+    }
+
     pub fn into_bytes(self) -> Vec<u8> {
         self.0
     }

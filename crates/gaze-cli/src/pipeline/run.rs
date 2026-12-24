@@ -193,40 +193,33 @@ pub(crate) fn run_clean(options: CleanOptions<'_>) -> std::result::Result<(), Cl
         ),
     };
 
-    let entries = wire_ordered_entries(session.snapshot_entries(), &clean_text, &manifest)
-        .into_iter()
-        .map(EntryJson::from)
-        .collect();
     let snapshot: SensitiveSnapshot = session.export().map_err(|_| CliError::Pipeline)?;
-    let session_blob = BASE64.encode(snapshot.into_bytes());
-
-    let response = CleanResponse {
-        clean_text,
-        session_blob,
-        entries,
-        stats: Stats {
-            detections: counter.detections.load(Ordering::Relaxed),
-            locale_chain: locale_chain.to_strings(),
-            dictionaries_loaded: dictionary_stats
-                .into_iter()
-                .map(LoadedDictionaryStats::from)
-                .collect(),
-            context_source: options.context_json.map(|_| "cli".to_string()),
-        },
-        leak_report: LeakReportResponse::from(&leak_report),
-    };
-    // Text mode: the session goes to the owner-only file and stdout carries the
-    // clean text alone, never the session or the raw `entries` values.
-    let stdout = match &options.session_out {
-        Some(session_out) => {
-            session_out.write(&response.session_blob)?;
-            response.clean_text.into_bytes()
-        }
-        None => {
-            let mut json = serde_json::to_vec(&response).map_err(|_| CliError::Pipeline)?;
-            json.push(b'\n');
-            json
-        }
+    let stdout = if let Some(session_out) = &options.session_out {
+        session_out.write(&snapshot)?;
+        clean_text.into_bytes()
+    } else {
+        let entries = wire_ordered_entries(session.snapshot_entries(), &clean_text, &manifest)
+            .into_iter()
+            .map(EntryJson::from)
+            .collect();
+        let response = CleanResponse {
+            clean_text,
+            session_blob: BASE64.encode(snapshot.into_bytes()),
+            entries,
+            stats: Stats {
+                detections: counter.detections.load(Ordering::Relaxed),
+                locale_chain: locale_chain.to_strings(),
+                dictionaries_loaded: dictionary_stats
+                    .into_iter()
+                    .map(LoadedDictionaryStats::from)
+                    .collect(),
+                context_source: options.context_json.map(|_| "cli".to_string()),
+            },
+            leak_report: LeakReportResponse::from(&leak_report),
+        };
+        let mut json = serde_json::to_vec(&response).map_err(|_| CliError::Pipeline)?;
+        json.push(b'\n');
+        json
     };
     // Surface family-class notices only once the clean succeeded: on an error
     // path there is no output, and the notice must not corrupt the single-line
