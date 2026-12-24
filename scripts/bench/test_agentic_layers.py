@@ -30,6 +30,10 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # generator_version and these hashes together: a silent corpus change would
 # make base and candidate scorecards measure different documents.
 PINNED_CORPUS_SHA256 = {
+    "dev": "bfe5087ed8709812b10988704cc0e77f3a0a843741ce361a620deb18fe8d711e",
+    "test": "5daedfbbb8713e9eb299436907588c74afd7f57052951b74c310345937367f35",
+}
+V37_CORPUS_SHA256 = {
     "dev": "3f41748b9cfba7a445a24ba73ee4a04a38e2d1b7d79b3f914dd51c63a56dda25",
     "test": "09aae01fc96aaa859ca0c3c4e0945842d0deef516e85792c02780df565cda35f",
 }
@@ -165,7 +169,9 @@ class GeneratorTests(unittest.TestCase):
 
     def test_previous_partition_documents_are_byte_identical(self) -> None:
         for partition, records in self.corpora.items():
-            clinical = [r for r in records if not r.surface.startswith(agentic.prose_credentials.AGENT_TEXT_PREFIX)]
+            v37 = agentic.records_as_of(37, records)
+            self.assertEqual(hashlib.sha256(agentic.corpus_bytes(v37)).hexdigest(), V37_CORPUS_SHA256[partition])
+            clinical = [r for r in v37 if not r.surface.startswith(agentic.prose_credentials.AGENT_TEXT_PREFIX)]
             self.assertEqual(hashlib.sha256(agentic.corpus_bytes(clinical)).hexdigest(), CLINICAL_ONLY_SHA256[partition])
             v36 = agentic.records_as_of(36, records)
             self.assertEqual(hashlib.sha256(agentic.corpus_bytes(v36)).hexdigest(), V36_CORPUS_SHA256[partition])
@@ -497,6 +503,11 @@ class RepeatSliceTests(unittest.TestCase):
     def test_layer_a_and_d_records_carry_no_decoy_key(self) -> None:
         # Address cells record their benign designators as decoys.
         for record in agentic.generate("test"):
+            if record.layer == "D" and record.surface.startswith(agentic.escaped_separators.SURFACE_PREFIX):
+                decoy, = record.decoys
+                self.assertFalse(record.gold)
+                self.assertEqual(record.text.encode()[decoy.start:decoy.end], decoy.value.encode())
+                continue
             if record.surface == "inventory_count_csv":
                 (count,) = record.decoys
                 self.assertEqual(record.gold, ())
