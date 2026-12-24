@@ -524,9 +524,10 @@ JSON, `--session-out` and daemon input is cleaned and restored on both sides,
 and those results must be identical. The candidate must also restore the base's
 session files, so capture the base first and pass it with `--base`.
 
-Two limits apply to both sides. Each document gets a fresh MCP host, because a
-process can currently bind the PDF library only once. The results therefore do
-not show that one server can read several PDFs. Gaze also closes gaps beside `@`
+Two limits apply to both sides. Each document gets a fresh MCP host, because
+older revisions fail on the second PDF in a process. The results therefore do not
+show how one server handles several PDFs; `one_server_reads_several_pdfs` in
+`crates/gaze-document/tests/mcp_stdio.rs` covers that. Gaze also closes gaps beside `@`
 and inside email domains in every document, as a repair for scanned addresses. The
 measurement does not cover that repair: `printable()` skips a record when the
 repair would change its source text, and the next record of the same cell takes
