@@ -1,0 +1,1 @@
+- Failed legacy and version 1 daemon cleans no longer add mappings to a conversation’s restore session.

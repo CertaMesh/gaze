@@ -97,6 +97,32 @@ fn assert_error(value: &Value, variant: &str) {
 }
 
 #[test]
+fn processing_a_clean_is_not_session_idle_time() {
+    struct AuditClock(Arc<Mutex<Option<Instant>>>);
+    impl RedactionLogger for AuditClock {
+        fn log(&self, _: &RedactionEntry) -> std::result::Result<(), RedactionLogError> {
+            *self.0.lock().unwrap() = Some(Instant::now());
+            Ok(())
+        }
+    }
+
+    let mut d = daemon();
+    let last_audit = Arc::new(Mutex::new(None));
+    d.pipeline = d
+        .pipeline
+        .with_redaction_logger(AuditClock(last_audit.clone()));
+    for request in [
+        json!({"session_id":"run","text":"first@example.invalid"}),
+        json!({"version":1,"op":"clean","session_id":"run","text":"next@example.invalid"}),
+    ] {
+        let result = send(&mut d, request);
+        assert!(result["clean_text"].is_string());
+        let during_clean = last_audit.lock().unwrap().take().unwrap();
+        assert!(d.sessions["run"].last_seen >= during_clean);
+    }
+}
+
+#[test]
 fn caller_value_too_short_refuses_before_changing_block_state() {
     let mut d = daemon();
     let opened = open(&mut d, "short-record");

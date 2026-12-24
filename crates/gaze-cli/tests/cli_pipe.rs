@@ -1501,6 +1501,32 @@ action = "preserve"
 }
 
 #[test]
+fn audit_export_refuses_to_overwrite_its_database() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("audit.sqlite");
+    clean_ok_with_args(
+        &["--audit-db", db.to_str().unwrap()],
+        "sample@example.invalid",
+    );
+    let before = fs::read(&db).unwrap();
+    let alias = dir.path().join("report.jsonl");
+    fs::hard_link(&db, &alias).unwrap();
+    for output in [&db, &alias] {
+        let result = Command::cargo_bin("gaze")
+            .unwrap()
+            .args(["audit", "export", "--audit-db"])
+            .arg(&db)
+            .arg("--output")
+            .arg(output)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(4));
+        assert!(result.stdout.is_empty());
+        assert_eq!(fs::read(&db).unwrap(), before);
+    }
+}
+
+#[test]
 fn s4_audit_query_and_export_return_filtered_metadata_rows() {
     let dir = tempdir().unwrap();
     let audit_path = dir.path().join("audit.sqlite");
