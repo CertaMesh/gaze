@@ -304,10 +304,10 @@ async fn one_server_reads_several_pdfs() {
             .call_tool(CallToolRequestParams::new("gaze_read_file").with_arguments(arguments))
             .await
             .expect("file tool call returns");
-        // Only the first read can mean that pdfium is not installed.
-        if index == 0 && result.is_error == Some(true) {
+        if result.is_error == Some(true) {
             let text = &result.content[0].as_text().unwrap().text;
-            assert_eq!(text, "backend-unavailable");
+            // Only the first read can mean that pdfium is not installed.
+            assert_eq!((index, text.as_str()), (0, "backend-unavailable"));
             eprintln!("SKIP: {text}");
             break;
         }
@@ -318,6 +318,7 @@ async fn one_server_reads_several_pdfs() {
             .restore_strict_text(payload["clean_markdown"].as_str().unwrap())
             .expect("restore");
         assert!(restored.contains(&format!("{name}@example.invalid")));
+        assert_eq!(restored.matches("@example.invalid").count(), 1);
     }
 
     client.cancel().await.expect("client cancels");

@@ -23,8 +23,9 @@ use pdfium_render::prelude::{PdfRenderConfig, Pdfium, PdfiumError};
 
 use crate::DocumentError;
 
+/// A process can load pdfium only once, so it stays loaded after the first PDF.
 /// pdfium is not thread-safe, so documents take turns.
-static PDFIUM_LOCK: Mutex<()> = Mutex::new(());
+static PDFIUM: Mutex<Option<Pdfium>> = Mutex::new(None);
 
 /// Configuration for one PDF rasterization pass.
 #[non_exhaustive]
@@ -136,17 +137,14 @@ pub fn extract_pages(
     path: &Path,
     config: PdfRasterConfig,
 ) -> Result<Vec<PdfPagePayload>, DocumentError> {
-    let _turn = PDFIUM_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-    let pdfium = match Pdfium::bind_to_system_library() {
-        Ok(bindings) => Pdfium::new(bindings),
-        // A process can load pdfium only once. `default` then returns the loaded library.
-        Err(PdfiumError::PdfiumLibraryBindingsAlreadyInitialized) => Pdfium::default(),
-        Err(err) => {
-            return Err(DocumentError::PdfiumNotFound(format!(
-                "{}. {}",
-                err,
-                pdfium_install_hint()
-            )))
+    let mut library = PDFIUM.lock().unwrap_or_else(PoisonError::into_inner);
+    let pdfium = match &mut *library {
+        Some(pdfium) => pdfium,
+        empty => {
+            let bindings = Pdfium::bind_to_system_library().map_err(|err| {
+                DocumentError::PdfiumNotFound(format!("{}. {}", err, pdfium_install_hint()))
+            })?;
+            empty.insert(Pdfium::new(bindings))
         }
     };
     let document = pdfium
