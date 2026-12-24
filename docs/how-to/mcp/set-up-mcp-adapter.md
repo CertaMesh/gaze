@@ -11,8 +11,8 @@ responses.
 
 ## Prerequisites
 
-- A `gaze` binary with the `mcp` and `document` features. The release
-  binaries include both.
+- A `gaze` binary with `mcp`, which also enables `document`. Check with
+  `gaze mcp --help`. The v0.17.0 binaries and default Cargo install omit MCP.
 - A supported MCP client installed: Claude Code, Claude Desktop, or Cursor.
 - Optional: Tesseract and pdfium when `gaze_read_file` will read image or PDF
   documents.
