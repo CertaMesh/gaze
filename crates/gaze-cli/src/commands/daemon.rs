@@ -411,9 +411,10 @@ impl Daemon {
             .map(|(pipeline, dictionaries)| (pipeline, dictionaries))
             .unwrap_or((&self.pipeline, &self.dictionaries));
         let policy = safety_net_policy(self.safety_net_mode, self.safety_net_fallback);
+        let mut transaction = session.begin_transaction();
         let (clean_doc, manifest, leak_report) = pipeline
-            .clean_with_safety_net_policy_detect_context(
-                session,
+            .clean_transaction_with_safety_net_policy_detect_context(
+                &mut transaction,
                 RawDocument::Text(text),
                 self.locale_chain.as_slice(),
                 dictionaries,
@@ -434,6 +435,9 @@ impl Daemon {
             gaze::CleanDocument::Text(text) => text,
             _ => return Err((session_id, DaemonError::Invariant)),
         };
+        transaction
+            .commit()
+            .map_err(|_| (session_id.clone(), DaemonError::Invariant))?;
         let tokens = wire_ordered_entries(session.snapshot_entries(), &clean_text, &manifest)
             .into_iter()
             .map(TokenJson::from)
