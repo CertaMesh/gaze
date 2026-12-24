@@ -183,6 +183,11 @@ impl SubprocessOpenAiFilterConfig {
     /// Verifies the checkpoint bundle against `sha256` instead of
     /// [`OPF_CHECKPOINT_BUNDLE_SHA256`], and turns verification on. For callers that ship
     /// their own checkpoint; the `gaze` CLI always uses the pin.
+    ///
+    /// Compute `sha256` the same way as the pin, as lowercase hex: the SHA-256 of a
+    /// `<sha256>  <file>` line per file in [`REQUIRED_OPF_ARTIFACTS`], in that order. The
+    /// directory must contain those files and no `*.safetensors` file other than
+    /// `model.safetensors`.
     pub fn with_expected_checkpoint_bundle_sha256(mut self, sha256: impl Into<String>) -> Self {
         self.verify_checkpoint_bundle_sha256 = true;
         self.expected_checkpoint_bundle_sha256 = Some(sha256.into());

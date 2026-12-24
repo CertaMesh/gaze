@@ -65,11 +65,17 @@ can surface as `Runtime` instead. To diagnose either generic error, set
   which now downloads Hugging Face revision
   `7ffa9a043d54d1be65afb281eddf0ffbe629385b`, or check an existing one with
   `gaze setup --safety-net opf`.
-- A checkpoint you fine-tuned or converted yourself no longer loads. Keep it
-  separate: pass `--checkpoint-dir` with an empty directory to the fetch script,
-  set `OPF_CHECKPOINT` to that directory for setup and point `--opf-checkpoint`
+- If you build Gaze with `safety-net-openai`, the command line no longer runs
+  a checkpoint you fine-tuned or converted yourself: `gaze clean`, `gaze eval`,
+  `gaze daemon` and `gaze index` refuse it, and the CLI has no option to accept
+  another digest. Library callers can keep their own checkpoint by passing
+  its bundle digest to
+  `SubprocessOpenAiFilterConfig::with_expected_checkpoint_bundle_sha256`.
+  Keep the pinned checkpoint separate from your own: pass
+  `--checkpoint-dir` with an empty directory to the fetch script, set
+  `OPF_CHECKPOINT` to that directory for setup and point `--opf-checkpoint`
   there at runtime. Extra `.safetensors` files also cause a refusal because OPF
-  opens every weight shard in the directory. The CLI has no bypass.
+  opens every weight shard in the directory.
 
 Gaze reads the full checkpoint before each OPF launch, including subsequent
 documents in a batch. Detection output with the pinned checkpoint does not change.

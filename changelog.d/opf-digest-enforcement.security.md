@@ -5,3 +5,7 @@
   `gaze setup --safety-net opf` checked it, and any checkpoint loaded at
   runtime. `scripts/fetch/fetch-openai-privacy-filter.sh` now downloads the
   checkpoint from a pinned Hugging Face revision.
+- Builds with `safety-net-openai` no longer run a fine-tuned or converted OPF
+  checkpoint from the command line, and the CLI has no option to accept another
+  digest. Library callers can pass their own checkpoint's digest to
+  `SubprocessOpenAiFilterConfig::with_expected_checkpoint_bundle_sha256`.
