@@ -212,6 +212,12 @@ placeholders. See [`[proxy]`](../../reference/policy.md#proxy).
 
 ## What the proxy does not cover
 
+The Anthropic Messages adapter can refuse a request containing a bare
+identifier such as `toolu_1`, even in a key or ordinary prose. It returns
+HTTP 502 `InvalidToken` during `RequestTransform` without contacting the
+provider. Handle this as a refusal. Do not retry directly against the provider.
+See [issue #994](https://github.com/CertaMesh/gaze/issues/994).
+
 The proxy supports provider API keys (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`,
 `GOOGLE_API_KEY`). ChatGPT Plus, Claude.ai, and Gemini Advanced use browser
 sessions/cookies and web endpoints; those are outside this contract.
