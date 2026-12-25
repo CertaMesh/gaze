@@ -1,11 +1,10 @@
 //! Document ingestion + safe-bundle generation for the Gaze runtime.
 //!
 //! `gaze-document` turns a single image (PNG / JPG) or PDF into a
-//! [`SafeBundle`]: tokenized Markdown, a restorable [`gaze::Manifest`], and a
-//! structured OCR + PII [`BundleReport`]. Agent-safe files and owner-only
-//! restore material are written to separate output directories. PII detection
-//! flows through the standard [`gaze::Pipeline`] so the manifest stays
-//! canonical and reversible (Axis 2 reversibility).
+//! [`SafeBundle`]: tokenized Markdown, a [`gaze::Manifest`] of token spans,
+//! and a structured OCR + PII [`BundleReport`]. PDF bodies contain only tokens
+//! and ASCII whitespace, even for ordinary prose. To restore the normalized
+//! extracted text, keep the PDF session (`owner/session.json`) private.
 //!
 //! # Quickstart
 //!

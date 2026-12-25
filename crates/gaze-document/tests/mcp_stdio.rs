@@ -269,3 +269,58 @@ async fn stdio_document_tools_return_clean_payloads() {
     client.cancel().await.expect("client cancels");
     server_task.await.expect("server finishes");
 }
+
+#[tokio::test]
+async fn one_server_reads_several_pdfs() {
+    let host = Arc::new(EnvelopeHost::new());
+    let frontend = RmcpFrontend::stdio(Arc::new(FixedPrincipalResolver::agent("stdio-test")));
+    let handler = frontend.into_server_handler(host.clone());
+    let (client_stream, server_stream) = duplex(64 * 1024);
+    let server_task = tokio::spawn(async move {
+        let running = rmcp::serve_server(handler, server_stream)
+            .await
+            .expect("server initializes");
+        running.waiting().await.expect("server task joins")
+    });
+    let client = ().serve(client_stream).await.expect("client initializes");
+
+    // A name of the same length keeps the byte offsets in the PDF valid.
+    let first = include_bytes!("../testdata/synthetic_doc.pdf").to_vec();
+    let mut second = first.clone();
+    let at = second
+        .windows(8)
+        .position(|bytes| bytes == b"jane.doe")
+        .expect("name in fixture");
+    second[at..at + 8].copy_from_slice(b"john.roe");
+    let dir = tempfile::tempdir().expect("tempdir");
+    for (index, (name, pdf)) in [("jane.doe", first), ("john.roe", second)]
+        .into_iter()
+        .enumerate()
+    {
+        let path = dir.path().join(format!("{name}.pdf"));
+        std::fs::write(&path, pdf).expect("write pdf");
+        let arguments = json!({ "path": path }).as_object().unwrap().clone();
+        let result = client
+            .call_tool(CallToolRequestParams::new("gaze_read_file").with_arguments(arguments))
+            .await
+            .expect("file tool call returns");
+        if result.is_error == Some(true) {
+            let text = &result.content[0].as_text().unwrap().text;
+            // Only the first read can mean that pdfium is not installed.
+            assert_eq!((index, text.as_str()), (0, "backend-unavailable"));
+            eprintln!("SKIP: {text}");
+            break;
+        }
+        let payload = parse_success_payload(result);
+        assert_clean_response(&payload, "pdf");
+        let restored = host
+            .session
+            .restore_strict_text(payload["clean_markdown"].as_str().unwrap())
+            .expect("restore");
+        assert!(restored.contains(&format!("{name}@example.invalid")));
+        assert_eq!(restored.matches("@example.invalid").count(), 1);
+    }
+
+    client.cancel().await.expect("client cancels");
+    server_task.await.expect("server finishes");
+}
