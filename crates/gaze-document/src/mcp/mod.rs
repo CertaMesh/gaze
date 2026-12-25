@@ -1076,6 +1076,10 @@ mod tests {
         {
             Ok(payload) => payload,
             Err(DispatchError::ToolError(ToolError::BackendUnavailable(message))) => {
+                assert!(
+                    std::env::var_os("GAZE_PDFIUM_REQUIRED").is_none(),
+                    "GAZE_PDFIUM_REQUIRED is set, but: {message}"
+                );
                 eprintln!("SKIP: document backend unavailable: {message}");
                 return;
             }
