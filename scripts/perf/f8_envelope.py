@@ -22,8 +22,16 @@ example.
 Subcommands:
 
     measure  run the workload against one binary and write a receipt
-    check    gate a receipt against docs/reference/benchmarks/f8-budgets.json
+    check    judge one receipt against docs/reference/benchmarks/f8-budgets.json
     compare  require two receipts to have identical output digests
+    gate     the release gate: a candidate receipt against its main-base receipt
+
+A budget listed under an envelope's `report_only` keeps its target and is still
+reported by `check`, but does not fail one receipt. `gate` holds it with its
+guard instead: `candidate_not_worse_than_base` requires the candidate value to be
+no higher than the base value, unrounded and without tolerance. Every other
+budget gates the candidate absolutely, whatever the base measured. One receipt is
+never release evidence for an envelope with report-only budgets.
 
 Only envelopes with `release_gate: true` gate a release. The others still get a
 published, measured receipt; `check` judges it the same way and says it does
@@ -64,7 +72,7 @@ count as foreign load. It has not been validated against the foreign CPU rule on
 the shared-vCPU orb, so it stays as it was. `check` recomputes quietness from the probes
 and fails a receipt that is not quiet, that was measured against other budgets,
 another platform or extra daemon flags, that misses any budgeted measurement,
-or that exceeds any budget. Budgets are fixed before measuring; never edit them to fit
+or that exceeds any gating budget. Budgets are fixed before measuring; never edit them to fit
 a result.
 
 Usage (from the repository root):
@@ -73,6 +81,7 @@ Usage (from the repository root):
         --envelope laptop --output target/f8/laptop.json
     python3 scripts/perf/f8_envelope.py check target/f8/laptop.json
     python3 scripts/perf/f8_envelope.py compare base.json candidate.json
+    python3 scripts/perf/f8_envelope.py gate base.json candidate.json
 """
 from __future__ import annotations
 
@@ -734,9 +743,20 @@ def cold_start(args, policy: Path, stderr: Path) -> tuple[float, str]:
         daemon.close()
 
 
+def laptop_identity() -> dict:
+    # A boot-specific identifier binds the pair without publishing a persistent device ID.
+    boot = subprocess.check_output(["sysctl", "-n", "kern.bootsessionuuid"], text=True).strip()
+    if not re.fullmatch(r"[0-9a-fA-F-]{36}", boot):
+        raise RuntimeError("cannot identify the laptop boot session")
+    cpu = subprocess.check_output(["sysctl", "-n", "machdep.cpu.brand_string"], text=True).strip()
+    return {"boot_sha256": sha256_text(boot), "cpu": cpu}
+
+
 def measure(args) -> dict:
     budgets = json.loads(BUDGETS.read_text())
     envelope = budgets["envelopes"][args.envelope]
+    identity = laptop_identity() if args.envelope == "laptop" and platform.system() == "Darwin" else {}
+    harness_sha256 = sha256_file(Path(__file__))
     concurrency = args.concurrency or envelope["workload"]["concurrent_sessions"]
     meter = ForeignCpu(time.monotonic())
     meter.sample()
@@ -827,6 +847,7 @@ def measure(args) -> dict:
     return {
         "schema": SCHEMA,
         "envelope": args.envelope,
+        "harness_sha256": harness_sha256,
         "budgets_sha256": sha256_file(BUDGETS),
         "binary_sha256": sha256_file(args.binary),
         "policy_sha256": policy_sha,
@@ -836,7 +857,7 @@ def measure(args) -> dict:
                      "concurrent_sessions": concurrency, "history_turns": HISTORY_TURNS,
                      "history_bytes_target": HISTORY_BYTES, "new_message_max_bytes": NEW_MESSAGE_MAX,
                      "daemon_args": [], "pipeline_ids_distinct": len(pipeline_ids)},
-        "host": {"os": platform.system(), "release": platform.release(), "machine": platform.machine(),
+        "host": {**identity, "os": platform.system(), "release": platform.release(), "machine": platform.machine(),
                  "cpu_count": os.cpu_count(), "probes": probes, "foreign_cpu": foreign_cpu},
         "quiet_rule": QUIET_RULES[args.envelope],
         "quiet": host_quiet(args.envelope, probes, foreign_cpu),
@@ -872,47 +893,178 @@ def host_quiet(envelope: str, probes: list[dict], foreign_cpu: dict | None) -> b
     return load1_quiet(probes)
 
 
-def check(receipt: dict, budgets: dict) -> list[str]:
-    """Every failure as text; empty means the receipt passes its envelope."""
-    failures = []
+def evaluate(receipt: dict, budgets: dict) -> dict[str, list[str]]:
+    """Judge one receipt: `invalid` (not usable evidence), `misses` (gating budgets
+    exceeded) and `reports` (report-only budgets exceeded, gated only by `gate`)."""
+    invalid, misses, reports = [], [], []
     if receipt.get("schema") != SCHEMA:
-        return [f"unknown receipt schema {receipt.get('schema')!r}"]
-    envelope = budgets["envelopes"].get(receipt["envelope"])
+        return {"invalid": [f"unknown receipt schema {receipt.get('schema')!r}"], "misses": [], "reports": []}
+    envelope = budgets["envelopes"].get(receipt.get("envelope"))
     if envelope is None:
-        return [f"unknown envelope {receipt['envelope']!r}"]
+        return {"invalid": [f"unknown envelope {receipt.get('envelope')!r}"], "misses": [], "reports": []}
+    shape = sample_shape_problems(receipt)
+    if shape:
+        # A percentile over a truncated or malformed sample list can hide a regression: stop here.
+        return {"invalid": shape, "misses": [], "reports": []}
     probes = receipt.get("host", {}).get("probes") or []
     if QUIET_RULES[receipt["envelope"]] == "foreign-cpu-v1":
         reasons = foreign_cpu_failures(receipt.get("host", {}).get("foreign_cpu"))
         if reasons:
-            failures.append(f"host was not quiet ({'; '.join(reasons)}); the receipt is diagnostic only")
+            invalid.append(f"host was not quiet ({'; '.join(reasons)}); the receipt is diagnostic only")
     elif not load1_quiet(probes):
-        failures.append("host was not quiet at every probe; the receipt is diagnostic only")
+        invalid.append("host was not quiet at every probe; the receipt is diagnostic only")
     cpus = receipt.get("host", {}).get("cpu_count") or 0
     if probes and (probes[0].get("own_cores", 0.0) != 0.0
                    or not all(0.0 <= p.get("own_cores", 0.0) <= cpus for p in probes)):
-        failures.append("probe own_cores out of range; the receipt is diagnostic only")
+        invalid.append("probe own_cores out of range; the receipt is diagnostic only")
     if receipt.get("budgets_sha256") != sha256_file(BUDGETS):
-        failures.append("receipt was measured against a different budgets file")
+        invalid.append("receipt was measured against a different budgets file")
     if receipt.get("workload", {}).get("daemon_args"):
-        failures.append("receipt used extra daemon flags; the envelope uses the setup profile only")
+        invalid.append("receipt used extra daemon flags; the envelope uses the setup profile only")
     if receipt.get("policy_source") != "gaze setup --non-interactive":
-        failures.append("receipt policy was not written by the binary's own gaze setup")
+        invalid.append("receipt policy was not written by the binary's own gaze setup")
     host = receipt.get("host", {})
     if (host.get("os"), host.get("machine")) != PLATFORMS[receipt["envelope"]]:
-        failures.append(f"platform {host.get('os')}/{host.get('machine')} does not match the envelope")
+        invalid.append(f"platform {host.get('os')}/{host.get('machine')} does not match the envelope")
     workload = envelope["workload"]
     if receipt["workload"]["concurrent_sessions"] != workload["concurrent_sessions"]:
-        failures.append("concurrent session count differs from the envelope workload")
+        invalid.append("concurrent session count differs from the envelope workload")
     if len(receipt["samples_ms"]["cold_start"]) < COLD_RUNS_MIN:
-        failures.append(f"cold_start: fewer than {COLD_RUNS_MIN} runs (not a pass)")
+        invalid.append(f"cold_start: fewer than {COLD_RUNS_MIN} runs (not a pass)")
     observed = metrics(receipt)
+    steady, peak = observed["steady_rss_bytes"], observed["peak_rss_bytes"]
+    rss = [f"{name}: {value} is not positive (not a pass)"
+           for name, value in (("steady_rss_bytes", steady), ("peak_rss_bytes", peak)) if finite(value) and value <= 0]
+    if finite(steady) and finite(peak) and peak < steady:
+        rss.append(f"peak_rss_bytes {peak} is below steady_rss_bytes {steady} (not a pass)")
+    if rss:
+        # A zero, negative or inverted RSS would pass a ceiling: judge no budget on it.
+        return {"invalid": invalid + rss, "misses": [], "reports": []}
+    report_only = envelope.get("report_only", {})
     for name, limit in envelope["budgets"].items():
         value = observed.get(name)
-        if value is None:
-            failures.append(f"{name}: missing measurement (not a pass)")
+        if not finite(value):
+            # A missing or malformed report-only value fails closed too: the paired guard needs it.
+            invalid.append(f"{name}: missing measurement (not a pass)")
         elif value > limit:
-            failures.append(f"{name}: {value:.1f} exceeds budget {limit}")
-    return failures
+            if name in report_only:
+                reports.append(f"{name}: {value:.1f} misses target {limit} (report-only; paired guard in gate)")
+            else:
+                misses.append(f"{name}: {value:.1f} exceeds budget {limit}")
+    return {"invalid": invalid, "misses": misses, "reports": reports}
+
+
+def positive_int(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def sample_shape_problems(receipt: dict) -> list[str]:
+    """The sample lists must be exactly what `measure` produces for the declared workload:
+    samples x turns turn values, one re-clean and one restore value per sample, and every
+    observation (cold starts included) a finite, nonnegative number."""
+    workload = receipt.get("workload")
+    samples_ms = receipt.get("samples_ms")
+    if not isinstance(workload, dict) or not isinstance(samples_ms, dict):
+        return ["workload or samples_ms missing (not a pass)"]
+    problems = [f"workload.{key} must be a positive integer (not a pass)"
+                for key in ("samples", "turns_per_sample", "concurrent_sessions") if not positive_int(workload.get(key))]
+    if not isinstance(workload.get("seed"), int) or isinstance(workload.get("seed"), bool):
+        problems.append("workload.seed must be an integer (not a pass)")
+    if problems:
+        return problems
+    samples, turns = workload["samples"], workload["turns_per_sample"]
+    if samples % workload["concurrent_sessions"]:
+        problems.append("workload.samples is not a multiple of concurrent_sessions (not a pass)")
+    expected = {"turn": samples * turns, "reclean": samples, "restore": samples, "cold_start": None}
+    for name, count in expected.items():
+        values = samples_ms.get(name)
+        if not isinstance(values, list):
+            problems.append(f"samples_ms.{name} missing (not a pass)")
+            continue
+        if count is not None and len(values) != count:
+            problems.append(f"samples_ms.{name}: {len(values)} values, the workload produces {count} (not a pass)")
+        if not all(finite(v) and v >= 0 for v in values):
+            problems.append(f"samples_ms.{name}: every value must be a finite nonnegative number (not a pass)")
+    return problems
+
+
+def finite(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def check(receipt: dict, budgets: dict) -> list[str]:
+    """Every failure of one receipt as text; empty means it is valid and meets every
+    gating budget. Report-only budgets never fail here: only `gate` judges them."""
+    verdict = evaluate(receipt, budgets)
+    return verdict["invalid"] + verdict["misses"]
+
+
+def gate(base: dict, cand: dict, budgets: dict) -> dict:
+    """The F8 release gate: a candidate receipt judged against its own main-base receipt.
+
+    The candidate must be valid and meet every gating budget; base misses of absolute
+    budgets never excuse it. The base must be valid evidence too. Both must be distinct
+    measurements (different commit and binary) of the same envelope and workload with
+    byte-identical output. Each report-only budget is held by its guard: the candidate
+    value must not exceed the base value, compared unrounded and without tolerance.
+    """
+    failures, guards = [], []
+    b, c = evaluate(base, budgets), evaluate(cand, budgets)
+    failures += [f"base invalid: {f}" for f in b["invalid"]]
+    failures += [f"candidate invalid: {f}" for f in c["invalid"]]
+    failures += [f"candidate: {f}" for f in c["misses"]]
+    if base.get("envelope") != cand.get("envelope"):
+        failures.append("receipts are for different envelopes")
+    sides = [r.get("workload") if isinstance(r.get("workload"), dict) else {} for r in (base, cand)]
+    if cand.get("envelope") == "laptop":
+        harness = sha256_file(Path(__file__))
+        for name, receipt, workload in zip(("base", "candidate"), (base, cand), sides):
+            host = receipt.get("host", {})
+            if (host.get("cpu") != "Apple M5 Max" or not host.get("release")
+                    or not isinstance(host.get("cpu_count"), int) or host["cpu_count"] <= 0
+                    or not re.fullmatch(r"[0-9a-f]{64}", str(host.get("boot_sha256")))):
+                failures.append(f"{name}: missing or invalid laptop identity")
+            if receipt.get("harness_sha256") != harness:
+                failures.append(f"{name}: receipt does not match this F8 harness")
+            if (workload.get("history_turns"), workload.get("history_bytes_target"),
+                    workload.get("new_message_max_bytes")) != (HISTORY_TURNS, HISTORY_BYTES, NEW_MESSAGE_MAX):
+                failures.append(f"{name}: workload does not match this F8 generator")
+        if any(base.get("host", {}).get(k) != cand.get("host", {}).get(k)
+               for k in ("boot_sha256", "release", "cpu_count")):
+            failures.append("laptop receipts must come from the same boot and hardware configuration")
+    for field in ("commit", "binary_sha256"):
+        if not base.get(field) or not cand.get(field):
+            failures.append(f"{field} missing; a pair needs both sides' provenance")
+        elif base[field] == cand[field]:
+            failures.append(f"base and candidate share {field}; one receipt is not a pair")
+    keys = ("seed", "samples", "turns_per_sample", "concurrent_sessions")
+    if any(k not in w for w in sides for k in keys):
+        failures.append("workload fields missing on a side; the workloads cannot be matched")
+    elif [sides[0][k] for k in keys] != [sides[1][k] for k in keys]:
+        failures.append("receipts used different workloads")
+    if not base.get("output_sha256") or base.get("output_sha256") != cand.get("output_sha256"):
+        failures.append("outputs differ")
+    envelope = budgets["envelopes"].get(cand.get("envelope"), {})
+    for name, rule in envelope.get("report_only", {}).items():
+        if rule.get("guard") != "candidate_not_worse_than_base":
+            failures.append(f"{name}: unknown report-only guard {rule.get('guard')!r}")
+            continue
+        # Only a well-formed side has a value; a malformed one fails below as missing.
+        bv, cv = (metrics(r).get(name) if not sample_shape_problems(r) else None for r in (base, cand))
+        target = envelope["budgets"].get(name)
+        guard = {"name": name, "target": target, "base": bv, "candidate": cv,
+                 "delta": cv - bv if finite(bv) and finite(cv) else None,
+                 "base_meets_target": finite(bv) and bv <= target,
+                 "candidate_meets_target": finite(cv) and cv <= target,
+                 "known_miss": rule.get("known_miss")}
+        if not (finite(bv) and finite(cv)):
+            failures.append(f"{name}: missing or malformed on a side; the guard cannot pass")
+        elif cv > bv:
+            failures.append(f"{name}: candidate {cv:.1f} is worse than base {bv:.1f}")
+        guards.append(guard)
+    return {"pass": not failures, "failures": failures, "guards": guards,
+            "base_misses": b["misses"], "base_reports": b["reports"], "candidate_reports": c["reports"],
+            "release_gate": envelope.get("release_gate", True)}
 
 
 def main() -> int:
@@ -934,6 +1086,9 @@ def main() -> int:
     d = sub.add_parser("compare")
     d.add_argument("base", type=Path)
     d.add_argument("candidate", type=Path)
+    g = sub.add_parser("gate", help="the release gate: a candidate receipt against its main-base receipt")
+    g.add_argument("base", type=Path)
+    g.add_argument("candidate", type=Path)
     args = parser.parse_args()
 
     if args.command == "measure":
@@ -946,14 +1101,32 @@ def main() -> int:
     if args.command == "check":
         receipt = json.loads(args.receipt.read_text())
         budgets = json.loads(BUDGETS.read_text())
-        failures = check(receipt, budgets)
+        verdict = evaluate(receipt, budgets)
+        failures = verdict["invalid"] + verdict["misses"]
         print(json.dumps(metrics(receipt), indent=2))
         for failure in failures:
             print(f"FAIL {failure}")
+        for report in verdict["reports"]:
+            print(f"REPORT {report}")
         print("F8 PASS" if not failures else "F8 FAIL")
-        if not budgets["envelopes"].get(receipt["envelope"], {}).get("release_gate", True):
+        envelope = budgets["envelopes"].get(receipt["envelope"], {})
+        if envelope.get("report_only"):
+            print("note: one receipt is not release evidence for this envelope; its report-only budgets "
+                  "are gated by `gate <base> <candidate>`")
+        if not envelope.get("release_gate", True):
             print(f"note: the {receipt['envelope']} envelope is a published receipt and does not gate the release")
         return 1 if failures else 0
+    if args.command == "gate":
+        base, cand = (json.loads(p.read_text()) for p in (args.base, args.candidate))
+        result = gate(base, cand, json.loads(BUDGETS.read_text()))
+        print(json.dumps({k: result[k] for k in ("guards", "base_misses", "base_reports", "candidate_reports")},
+                         indent=2))
+        for failure in result["failures"]:
+            print(f"FAIL {failure}")
+        print("F8 GATE PASS" if result["pass"] else "F8 GATE FAIL")
+        if not result["release_gate"]:
+            print("note: this envelope is a published receipt and does not gate the release")
+        return 0 if result["pass"] else 1
     base, cand = (json.loads(p.read_text()) for p in (args.base, args.candidate))
     keys = ("seed", "samples", "turns_per_sample", "concurrent_sessions")
     if [base["workload"][k] for k in keys] != [cand["workload"][k] for k in keys]:
