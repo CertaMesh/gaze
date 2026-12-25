@@ -23,6 +23,10 @@ jobs:
   dylint:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      # The UI test builds dylint_driver from crates.io without a lockfile. Prefer dependency
+      # versions whose rust-version the pinned nightly supports (cargo-platform 0.3.5 needs 1.97).
+      CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # 1.96.0
