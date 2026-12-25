@@ -2369,6 +2369,34 @@ fn assert_no_raw_audit_pii(bytes: &[u8]) {
 }
 
 #[test]
+fn audit_purge_counts_the_rows_it_actually_matches_under_contention() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("audit.sqlite");
+    clean_ok_with_args(
+        &["--audit-db", path.to_str().unwrap()],
+        "sample@example.invalid",
+    );
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch("BEGIN IMMEDIATE; UPDATE redaction_log SET created_at = 1;")
+        .unwrap();
+    let child = std::process::Command::new(assert_cmd::cargo::cargo_bin("gaze"))
+        .args(["audit", "purge", "--audit-db"])
+        .arg(&path)
+        .arg("--before=2000-01-01T00:00:00Z")
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Readers can still see the old timestamp while the purge waits for our write lock.
+    sleep(Duration::from_millis(250));
+    conn.execute_batch("COMMIT").unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["deleted"], 1);
+    assert_eq!(report["matched"], report["deleted"]);
+}
+
+#[test]
 fn t23_audit_purge_counts_deletes_and_restore_still_round_trips() {
     let dir = tempdir().unwrap();
     let audit_path = dir.path().join("audit.sqlite");
