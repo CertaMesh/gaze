@@ -58,6 +58,18 @@ for every major OS / arch are published by
 
 Image-only workflows (PNG / JPG) do not need pdfium.
 
+Do not use `pdfium-render` directly in a process that also cleans PDFs with
+Gaze. This is not supported:
+
+- `pdfium-render` can load pdfium only once per process. If your code loads it
+  first, Gaze returns `DocumentError::PdfiumNotFound` for every PDF, even though
+  pdfium is installed. If Gaze loads it first, your own `Pdfium::bind_to_*` calls
+  fail. If both load it at the same moment, one may panic.
+- pdfium is not thread-safe. Gaze lets its own PDFs take turns, but it cannot
+  hold back other pdfium calls in the process.
+
+Run your own pdfium work in a separate process.
+
 ## Quickstart (library)
 
 ```rust,no_run
