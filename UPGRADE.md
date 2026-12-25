@@ -47,6 +47,39 @@ This is a critical defect. Never re-tokenize stored manifests to migrate.
    `InvalidToken` before dispatch. See the [supported workflows](docs/reference/f1-supported-workflows.md)
    and [issue #994](https://github.com/CertaMesh/gaze/issues/994).
 
+### Action required: install the pinned OPF checkpoint
+
+`gaze clean`, `gaze eval`, `gaze daemon` and `gaze index` now compare the OpenAI
+Privacy Filter checkpoint with the pinned bundle digest before they start `opf`,
+as `gaze setup --safety-net opf` already did. Any other checkpoint is refused:
+`gaze clean`, `gaze eval` and `gaze index ingest` exit `3` with
+`{"error":"SafetyNet","exit":3,"variant":"ModelIntegrityMismatch"}`, `gaze daemon`
+answers with the same variant, and `gaze index search` exits `2` with
+`index search failed closed`. With `--safety-net-registry`, a failed OPF check
+can surface as `Runtime` instead. To diagnose either generic error, set
+`OPF_CHECKPOINT` to the directory you passed at runtime and run
+`gaze setup --safety-net opf` in a setup-enabled build. Builds without the
+`safety-net-openai` feature are unaffected.
+
+- Install the pinned checkpoint with `scripts/fetch/fetch-openai-privacy-filter.sh`,
+  which now downloads Hugging Face revision
+  `7ffa9a043d54d1be65afb281eddf0ffbe629385b`, or check an existing one with
+  `gaze setup --safety-net opf`.
+- If you build Gaze with `safety-net-openai`, the command line no longer runs
+  a checkpoint you fine-tuned or converted yourself: `gaze clean`, `gaze eval`,
+  `gaze daemon` and `gaze index` refuse it, and the CLI has no option to accept
+  another digest. Library callers can keep their own checkpoint by passing
+  its bundle digest to
+  `SubprocessOpenAiFilterConfig::with_expected_checkpoint_bundle_sha256`.
+  Keep the pinned checkpoint separate from your own: pass
+  `--checkpoint-dir` with an empty directory to the fetch script, set
+  `OPF_CHECKPOINT` to that directory for setup and point `--opf-checkpoint`
+  there at runtime. Extra `.safetensors` files also cause a refusal because OPF
+  opens every weight shard in the directory.
+
+Gaze reads the full checkpoint before each OPF launch, including subsequent
+documents in a batch. Detection output with the pinned checkpoint does not change.
+
 ### Action required: match the first-class `PiiClass` variants
 
 Every class a shipped rulepack emits is now its own `PiiClass` variant, for

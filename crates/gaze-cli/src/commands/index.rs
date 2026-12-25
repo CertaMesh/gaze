@@ -204,7 +204,7 @@ pub(crate) fn search(args: SearchArgs) -> Result<(), CliError> {
                 }
             }
             BridgeSearchOutcome::Allowed(_) => {}
-            BridgeSearchOutcome::Denied(reason) => return Err(index_denied(reason)),
+            BridgeSearchOutcome::Denied(reason) => return Err(index_denied(reason, &args.net)),
         }
     }
 
@@ -353,9 +353,11 @@ fn register_index_safety_net(
                         "--safety-net openai-filter requires --opf-checkpoint or {OPF_CHECKPOINT_ENV}"
                     ))
                 })?;
-            let config = SubprocessOpenAiFilterConfig::new(command)
-                .with_checkpoint_path(checkpoint)
-                .with_timeout(Duration::from_millis(net.safety_net_timeout_ms));
+            let config = crate::pipeline::run::pin_opf_checkpoint(
+                SubprocessOpenAiFilterConfig::new(command),
+            )
+            .with_checkpoint_path(checkpoint)
+            .with_timeout(Duration::from_millis(net.safety_net_timeout_ms));
             Ok(builder.register_safety_net(OpenAiFilterSafetyNet::new(config)))
         }
         Some(IndexSafetyNet::Nym) => {
@@ -405,8 +407,16 @@ fn map_bridge_error(err: BridgeError) -> CliError {
     }
 }
 
-fn index_denied(reason: DenyReason) -> CliError {
-    CliError::PolicyConfigDetail(format!("index search failed closed: {reason:?}"))
+fn index_denied(reason: DenyReason, net: &IndexSafetyNetArgs) -> CliError {
+    // The bridge maps several failures to TranslatorFailed, so suggest a check, not a diagnosis.
+    let hint = if matches!(reason, DenyReason::TranslatorFailed)
+        && net.safety_net == Some(IndexSafetyNet::OpenaiFilter)
+    {
+        "; check the OPF checkpoint against the pinned bundle (fine-tuned models are unsupported)"
+    } else {
+        ""
+    };
+    CliError::PolicyConfigDetail(format!("index search failed closed: {reason:?}{hint}"))
 }
 
 fn index_failed() -> CliError {

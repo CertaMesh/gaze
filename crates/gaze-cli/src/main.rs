@@ -13,6 +13,9 @@ mod io;
 mod logger;
 #[cfg(feature = "setup")]
 mod model_setup;
+#[cfg(all(test, feature = "safety-net-openai"))]
+#[path = "../tests/support/opf_checkpoint.rs"]
+mod opf_checkpoint;
 #[cfg(feature = "perf-timers")]
 mod perf;
 mod pipeline;

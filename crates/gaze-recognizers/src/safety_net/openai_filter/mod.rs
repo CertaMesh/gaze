@@ -62,7 +62,7 @@ impl OpenAiFilterSafetyNet {
 
     fn backend(&self) -> Result<Arc<SubprocessOpenAiFilterBackend>, SafetyNetError> {
         match self.backend.get_or_init(|| {
-            SubprocessOpenAiFilterBackend::new(self.config.clone())
+            SubprocessOpenAiFilterBackend::prepare(self.config.clone())
                 .map(Arc::new)
                 .map_err(Arc::new)
         }) {
