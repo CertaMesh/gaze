@@ -1,0 +1,1 @@
+- Add an opt-in [support ticket rulepack](docs/how-to/policy/support-names.toml) that groups a German or English profession with its academic title before a two-part name. Default policies are unchanged.

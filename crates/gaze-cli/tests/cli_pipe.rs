@@ -857,6 +857,35 @@ fn t01_roundtrip_email_tokenized_then_restored() {
 }
 
 #[test]
+fn support_names_preserve_generic_roles_and_restore_titled_names() {
+    let pack = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/how-to/policy/support-names.toml"
+    );
+    let generic = "Der Anwalt hat Recht. Der Anwalt Ihres Vertrauens. The Teacher Training Program. Dr. Beispiel. Anwalt Dr.\nNext line.";
+    assert_eq!(
+        clean_json_with_args(&["--rulepack-path", pack], generic)["clean_text"],
+        generic
+    );
+
+    let input = "Zum Anwalt Dr. Erika Beispiel. Der Anwalt hilft. An attorney Prof. Dr. Alex O’Example replied. Ask the attorney.";
+    assert_eq!(clean_json_with_args(&[], input)["clean_text"], input);
+    let result = clean_json_with_args(&["--rulepack-path", pack], input);
+    let clean = result["clean_text"].as_str().unwrap();
+    let tokens = Regex::new(r"<[0-9a-f]+:").unwrap();
+    assert_eq!(
+        tokens.replace_all(clean, "<"),
+        "Zum <Custom:profession_1> <Name_1>. Der Anwalt hilft. An <Custom:profession_2> <Name_2> replied. Ask the attorney."
+    );
+    let (code, stdout, _) = restore_json(result["session_blob"].as_str().unwrap(), clean);
+    assert_eq!(code, Some(0));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&stdout).unwrap()["text"],
+        input
+    );
+}
+
+#[test]
 fn clean_json_emits_top_level_entries_for_detections() {
     let v = clean_json_with_args(
         &[],

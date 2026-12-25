@@ -1,0 +1,38 @@
+schema_version = "0.1.0"
+rulepack_id = "support-names"
+rulepack_version = "0.1.0"
+default_locales = ["global"]
+
+[locale.professions]
+names = ["Anwalt", "Anwältin", "Rechtsanwalt", "Rechtsanwältin", "Arzt", "Ärztin", "Lehrer", "Lehrerin", "Ingenieur", "Ingenieurin", "lawyer", "attorney", "doctor", "teacher", "engineer"]
+
+[[recognizers]]
+id = "support.name"
+class = "Name"
+locales = ["global"]
+locale_basis = "document"
+
+[recognizers.match]
+kind = "regex"
+pattern_template = '''(?x)\b(?i:{locale.professions})[\t\p{Zs}]+
+    (?:(?:Prof\.[\t\p{Zs}]+)?Dr\.|Prof\.)[\t\p{Zs}]+
+    (\p{Lu}[\p{L}\p{M}’'-]+[\t\p{Zs}]+\p{Lu}[\p{L}\p{M}’'-]+)\b'''
+capture_groups = [1]
+
+[recognizers.scoring]
+base = 0.9
+priority = 100
+
+[[recognizers]]
+id = "support.profession"
+class = "custom:profession"
+locales = ["global"]
+locale_basis = "document"
+
+[recognizers.match]
+kind = "regex"
+# Keep the title with the role so the sweep never learns the role alone.
+pattern_template = '''(?x)\b((?i:{locale.professions})[\t\p{Zs}]+
+    (?:(?:Prof\.[\t\p{Zs}]+)?Dr\.|Prof\.))[\t\p{Zs}]+
+    \p{Lu}[\p{L}\p{M}’'-]+[\t\p{Zs}]+\p{Lu}[\p{L}\p{M}’'-]+\b'''
+capture_groups = [1]
