@@ -738,6 +738,7 @@
     "docs/reference/benchmarks/password-code-credentials/mechanism-gate-v3.json",
     "docs/reference/benchmarks/password-code-credentials/mechanism-gate-v4.json",
     "docs/reference/benchmarks/password-code-credentials/mechanism-main-equivalence.json",
+    "docs/reference/benchmarks/password-code-credentials/portable-policy-pins.json",
     "docs/reference/benchmarks/password-code-credentials/post-capture-merge-proof.json",
     "docs/reference/benchmarks/password-code-credentials/source-escapes/README.md",
     "docs/reference/benchmarks/password-code-credentials/source-escapes/commands.json",

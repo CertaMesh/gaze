@@ -103,6 +103,8 @@ From a committed checkout with no target directory, run:
 uv run --project scripts/bench --python 3.13 python docs/reference/benchmarks/password-code-credentials/json-prefixes/verify.py
 ```
 
-The model-free replay reproduces 16 scorecards and eight gates from four value-free archives. It verifies exact execution-policy snapshots against both runner and parameter hashes, then materializes only the mechanism policies required by the unchanged gate. Existing policy files must match. Models, private corpus and pre-existing policies are unnecessary. [Policy manifest](policies.json), [verification](verification.json), [empty-checkout proof](empty-checkout-verification.json), [CI input audit](ci-input-audit.json).
+The model-free replay reproduces 16 scorecards and eight gates from four value-free archives. Models, private corpus and pre-existing policies are unnecessary. [Verification](verification.json), [empty-checkout proof](empty-checkout-verification.json), [CI input audit](ci-input-audit.json).
+
+The [policy manifest](policies.json) retains each execution `sha256` in the filename and checks it against both scorecard provenance fields for every contract. The snapshots replace the original home directory with `~`. Replay checks their bytes against `portable_sha256`, not the execution digest. It materializes only mechanism policies at the recorded relative paths and uses the portable digests only in the in-memory gate inputs. Existing files must match the portable bytes.
 
 The [document identity and gain decomposition](measurement-identity-and-gain.json) checks identical document arrays across all four captures. The whole PR gain includes earlier credential cells. Residual leakage bounds the result to the committed corpus. No complete-detection claim is made for arbitrary text.
