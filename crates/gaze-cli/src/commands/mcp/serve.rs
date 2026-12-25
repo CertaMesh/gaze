@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
@@ -200,9 +201,11 @@ impl FileManifestStore {
         self.dir.join(format!("{}.terminal.json", handle.id()))
     }
 
-    fn write_record(&self, path: &Path, record: &ManifestRecord) -> Result<(), ManifestError> {
-        let bytes = serde_json::to_vec_pretty(record).map_err(ManifestError::backend)?;
-        std::fs::write(path, bytes).map_err(ManifestError::backend)
+    fn write_record(&self, path: &Path, record: &ManifestRecord) -> std::io::Result<()> {
+        let mut staged = tempfile::NamedTempFile::new_in(&self.dir)?;
+        staged.write_all(&serde_json::to_vec_pretty(record)?)?;
+        staged.persist_noclobber(path)?;
+        Ok(())
     }
 }
 
@@ -226,7 +229,15 @@ impl ManifestStore for FileManifestStore {
             redacted_args: ctx.redacted_args.clone(),
             started_at_unix_ms: unix_ms(ctx.started_at),
         };
-        self.write_record(&self.path_for(handle), &record)?;
+        let path = self.path_for(handle);
+        if let Err(error) = self.write_record(&path, &record) {
+            // Another server can own this call ID even when our handle set is empty.
+            if error.kind() == std::io::ErrorKind::AlreadyExists && path.is_file() {
+                self.finish_handle(handle)?;
+                return Err(ManifestError::DuplicateCallId(handle));
+            }
+            return Err(ManifestError::backend(error));
+        }
         Ok(handle)
     }
 
@@ -243,6 +254,7 @@ impl ManifestStore for FileManifestStore {
                 snapshot,
             },
         )
+        .map_err(ManifestError::backend)
     }
 
     async fn fail_call(
@@ -258,6 +270,7 @@ impl ManifestStore for FileManifestStore {
                 reason,
             },
         )
+        .map_err(ManifestError::backend)
     }
 }
 
@@ -388,6 +401,15 @@ mod manifest_store_tests {
             ));
             let handle = result?;
             let bytes = std::fs::read(path).unwrap();
+            let reopened = FileManifestStore::new(self.store.dir.clone()).unwrap();
+            let mut duplicate = ctx;
+            duplicate.principal_id = "another-synthetic-agent";
+            assert!(matches!(
+                reopened.begin_call(duplicate).await,
+                Err(ManifestError::DuplicateCallId(h)) if h == handle
+            ));
+            assert_consumed(&reopened, handle).await;
+            assert_eq!(std::fs::read(self.store.path_for(handle)).unwrap(), bytes);
             let record: Value = serde_json::from_slice(&bytes).unwrap();
             assert_eq!(
                 record,
