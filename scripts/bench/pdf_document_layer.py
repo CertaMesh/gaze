@@ -189,9 +189,17 @@ def printable(text):
     )
 
 
+def generated_records():
+    """The agentic records behind the PDF corpus and the non-PDF controls, pinned to generator v37.
+
+    Later generator versions add cells; they must not change what this layer measures.
+    """
+    return agentic.records_as_of(37, agentic.generate(agentic.PUBLISHED_PARTITION))
+
+
 def cases():
     result, seen = [], set()
-    for record in agentic.generate(agentic.PUBLISHED_PARTITION):
+    for record in generated_records():
         if record.cell not in seen and printable(record.text):
             seen.add(record.cell)
             result.append(Case(record.to_document(), (record.text,)))
@@ -423,7 +431,7 @@ def observe_controls(binary, work, earlier=None):
             daemon.stdin.flush()
             return json.loads(daemon.stdout.readline())
 
-        for record in agentic.generate(agentic.PUBLISHED_PARTITION)[::CONTROL_STEP]:
+        for record in generated_records()[::CONTROL_STEP]:
             text, row = record.text, {}
             code, out, err = run(["clean"], text)
             envelope = json.loads(out) if code == 0 else {}

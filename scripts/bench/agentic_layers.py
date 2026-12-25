@@ -57,9 +57,10 @@ import issuer_credential_cells as issuer_credentials
 import prose_credential_cells as prose_credentials
 import chat_name_cells as chat_names
 import prose_record_id_cells as prose_record_ids
+import escaped_separator_cells as escaped_separators
 
 
-GENERATOR_VERSION = 37
+GENERATOR_VERSION = 38
 PARTITIONS = ("dev", "test")
 PUBLISHED_PARTITION = "test"
 PARTITION_SEEDS = {"dev": 2026092601, "test": 2026092602}
@@ -4553,6 +4554,7 @@ GENERATOR_ADDITIONS = {
     35: (chat_names.SURFACE_PREFIX, chat_names.BOUNDARY_PREFIX),
     36: prose_credentials.AGENT_TEXT_PREFIX,
     37: "clinical_de_",
+    38: escaped_separators.SURFACE_PREFIX,
 }
 
 
@@ -4602,6 +4604,7 @@ def records_as_of(version: int, records: Iterable[Record]) -> list[Record]:
 
 # The committed contract each older generator version was scored under.
 HISTORICAL_CONTRACTS = {
+    37: Path("docs/reference/benchmarks/scored-labels-agentic-generator-v37.json"),
     36: Path("docs/reference/benchmarks/scored-labels-agentic-generator-v36.json"),
     35: Path("docs/reference/benchmarks/scored-labels-agentic-generator-v35.json"),
     34: Path("docs/reference/benchmarks/scored-labels-agentic-chat-prerelease-v34.json"),
@@ -4905,6 +4908,7 @@ def generate(partition: str) -> list[Record]:
         + chat_names.boundary_records(sys.modules[__name__], partition)
         + prose_credentials.agent_text_records(sys.modules[__name__], partition)
         + _clinical_de_records(partition)
+        + escaped_separators.records(sys.modules[__name__], partition)
     )
     check_lookalike_pairs(records)
     check_address_cells(records)

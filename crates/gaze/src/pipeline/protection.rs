@@ -8,7 +8,7 @@ pub struct ProtectionContext<'a> {
     dictionaries: &'a DictionaryBundle,
     field: Option<gaze_types::FieldContext<'a>>,
     tabular_rows: &'a [Range<usize>],
-    structured_carrier: bool,
+    carrier: Option<&'a encoded::Carrier<'a>>,
 }
 
 impl<'a> ProtectionContext<'a> {
@@ -21,7 +21,7 @@ impl<'a> ProtectionContext<'a> {
             dictionaries,
             field: None,
             tabular_rows: &[],
-            structured_carrier: false,
+            carrier: None,
         }
     }
     /// Attach the validated scalar location for this complete input leaf.
@@ -595,8 +595,13 @@ impl Pipeline {
         } else {
             Vec::new()
         };
+        // Parse before splitting: a gap alone cannot distinguish values from keys or script text.
+        let carrier = clipped
+            .then(|| encoded::Carrier::scan(input, DocumentKind::Text))
+            .transpose()
+            .map_err(|_| ProtectionError::Primary)?;
         let context = ProtectionContext {
-            structured_carrier: clipped && JsonStringLiterals::scan(input).is_document(),
+            carrier: carrier.as_ref(),
             tabular_rows: &rows,
             ..context
         };
@@ -917,7 +922,6 @@ impl Pipeline {
         }
         let mut target = ProtectionTarget::Staged(transaction);
         let mut detection = DetectContext::new(context.locale_chain, context.dictionaries);
-        detection.structured_carrier = context.structured_carrier;
         let tabular = |byte| {
             let i = context.tabular_rows.partition_point(|row| row.end <= byte);
             context
@@ -935,6 +939,7 @@ impl Pipeline {
                 detection,
                 None,
                 context.field,
+                context.carrier.map(|carrier| (carrier, range)),
             )
             .map_err(|error| match error {
                 // A typed refusal keeps its reason and fields; anything else stays opaque.
