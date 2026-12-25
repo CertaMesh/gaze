@@ -98,9 +98,17 @@ fn sse_handles_every_chunk_boundary_split_utf8_and_split_manifest_tokens() {
 
 #[test]
 fn sse_interleaved_indices_keep_text_and_partial_json_isolated() {
-    let codec = AnthropicMessagesCodec;
     let (snapshot, token) = snapshot_with_email();
-    let closing_partial = serde_json::to_string(&format!("{token}\"}}")).unwrap();
+    let input = serde_json::json!({"email":token,"note":"Grüße 🦀\""}).to_string();
+    for (split, _) in input.char_indices().skip(1) {
+        check_tool_split(&snapshot, &token, input.split_at(split));
+    }
+}
+
+fn check_tool_split(snapshot: &gaze::CommittedSessionSnapshot, token: &str, parts: (&str, &str)) {
+    let codec = AnthropicMessagesCodec;
+    let opening_partial = serde_json::to_string(parts.0).unwrap();
+    let closing_partial = serde_json::to_string(parts.1).unwrap();
     let stream = [
         frame(
             "message_start",
@@ -109,7 +117,7 @@ fn sse_interleaved_indices_keep_text_and_partial_json_isolated() {
         frame("content_block_start", r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#),
         frame("content_block_start", r#"{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_1","name":"lookup","input":{}}}"#),
         frame("content_block_delta", &format!(r#"{{"type":"content_block_delta","index":0,"delta":{{"type":"text_delta","text":"{token}"}}}}"#)),
-        frame("content_block_delta", r#"{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"email\":\""}}"#),
+        frame("content_block_delta", &format!(r#"{{"type":"content_block_delta","index":1,"delta":{{"type":"input_json_delta","partial_json":{opening_partial}}}}}"#)),
         frame("content_block_delta", &format!(r#"{{"type":"content_block_delta","index":1,"delta":{{"type":"input_json_delta","partial_json":{closing_partial}}}}}"#)),
         frame("content_block_stop", r#"{"type":"content_block_stop","index":1}"#),
         frame("content_block_stop", r#"{"type":"content_block_stop","index":0}"#),
@@ -123,26 +131,27 @@ fn sse_interleaved_indices_keep_text_and_partial_json_isolated() {
     let restore = |tools| {
         let mut residual = SyntheticResidualValidator;
         let mut context = ResponseTransformContext::new(
-            &snapshot,
+            snapshot,
             &mut residual,
             WireFormat::Sse,
             CodecLimits::default(),
         );
         context.set_restore_tools(tools);
         let proved = codec
-            .restore_sse_chunks([&stream[..]], &mut context)
+            .restore_sse_chunks(stream.chunks(1), &mut context)
             .unwrap();
         String::from_utf8(proved.bytes().to_vec()).unwrap()
     };
     // A declared tool's streamed input restores beside the text.
     let output = restore(&declared);
     assert_eq!(output.matches(EMAIL).count(), 2);
-    assert!(!output.contains(&token));
+    assert!(!output.contains(token));
+    assert!(output.contains("Grüße 🦀"));
     // Any other tool's input keeps the token; the text still restores.
     let output = restore(&undeclared);
     assert_eq!(output.matches(EMAIL).count(), 1);
     assert!(
-        output.contains(&format!(r#"\"email\":\"{token}\"}}"#)),
+        output.contains(&format!(r#"\"email\":\"{token}\""#)),
         "{output}"
     );
 }

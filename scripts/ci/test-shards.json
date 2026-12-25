@@ -46,6 +46,7 @@
     "gaze-pii::audit_safety_net_raw_span",
     "gaze-pii::bounded_request_restore",
     "gaze-pii::canary_e2e",
+    "gaze-pii::concurrent_roundtrip",
     "gaze-pii::contracts",
     "gaze-pii::custom_class_validation",
     "gaze-pii::docs_policy_blocks",
