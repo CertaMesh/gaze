@@ -308,6 +308,10 @@ async fn one_server_reads_several_pdfs() {
             let text = &result.content[0].as_text().unwrap().text;
             // Only the first read can mean that pdfium is not installed.
             assert_eq!((index, text.as_str()), (0, "backend-unavailable"));
+            assert!(
+                std::env::var_os("GAZE_PDFIUM_REQUIRED").is_none(),
+                "GAZE_PDFIUM_REQUIRED is set, but the PDF backend is unavailable"
+            );
             eprintln!("SKIP: {text}");
             break;
         }

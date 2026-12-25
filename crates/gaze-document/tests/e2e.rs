@@ -43,7 +43,9 @@ fn testdata_dir() -> PathBuf {
 fn skip_reason(err: &DocumentError) -> Option<&'static str> {
     match err {
         DocumentError::TesseractNotFound(_) => Some("tesseract not installed"),
-        DocumentError::PdfiumNotFound(_) => Some("pdfium dynamic library not installed"),
+        DocumentError::PdfiumNotFound(_) if std::env::var_os("GAZE_PDFIUM_REQUIRED").is_none() => {
+            Some("pdfium dynamic library not installed")
+        }
         _ => None,
     }
 }

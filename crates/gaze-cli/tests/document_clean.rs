@@ -13,6 +13,15 @@ fn fixture_path() -> std::path::PathBuf {
         .join("synthetic_image.png")
 }
 
+fn backend_missing(stderr: &str) -> bool {
+    let pdfium_missing = stderr.contains("pdfium dynamic library not found");
+    assert!(
+        !pdfium_missing || std::env::var_os("GAZE_PDFIUM_REQUIRED").is_none(),
+        "GAZE_PDFIUM_REQUIRED is set, but: {stderr}"
+    );
+    pdfium_missing || stderr.contains("tesseract binary not found")
+}
+
 fn run_document_clean(args: &[String]) -> Option<Value> {
     let output = Command::cargo_bin("gaze")
         .expect("gaze binary")
@@ -24,9 +33,7 @@ fn run_document_clean(args: &[String]) -> Option<Value> {
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        if stderr.contains("tesseract binary not found")
-            || stderr.contains("pdfium dynamic library not found")
-        {
+        if backend_missing(&stderr) {
             eprintln!("SKIP: document backend missing: {stderr}");
             return None;
         }
@@ -254,9 +261,7 @@ fn pdf_failed_output_does_not_publish_a_session_through_an_agent_link() {
         .output()
         .unwrap();
     let error = String::from_utf8_lossy(&result.stderr);
-    if error.contains("pdfium dynamic library not found")
-        || error.contains("tesseract binary not found")
-    {
+    if backend_missing(&error) {
         eprintln!("SKIP: document backend missing: {error}");
         return;
     }
