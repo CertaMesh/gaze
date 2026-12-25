@@ -1334,6 +1334,14 @@ It plans, runs and gates the candidate against the previous release; the
 [release skill](../../../.claude/skills/release/SKILL.md) lists the benchmarks
 and the gate rule. The commands below are the steps it runs for the own corpus.
 
+For external comparisons, set `external_harness_root` in the release inputs
+to a clean Gaze checkout at the exact harness revision in the previous quality
+receipts. Use that checkout's scoring code and the same pinned drivers for
+both releases. Each runtime still supplies its own binary and setup policy.
+If the old harness cannot validate the candidate's responses, measure both
+releases with one compatible harness and retain the old evidence separately.
+Never relabel an old receipt. Omitting the path uses the candidate checkout.
+
 The release candidate is captured fresh, with `--no-cache`. Past releases and
 competitors are admitted only by verified reuse whose full key matches; a miss
 recomputes and never falls back to a nearby entry. Reusable captures carry
