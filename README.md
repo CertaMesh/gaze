@@ -9,8 +9,11 @@ then restores them in the reply. The model sees `<Name_N>`; your server keeps
 the originals in a restore manifest. The goal is zero PII bytes reaching the
 model outside that contract.
 
-Pre-1.0: the API is stabilizing. Older minor-version manifests restore on newer
-minors ([UPGRADE.md](UPGRADE.md)).
+This page describes the source checkout. The quickstart installs
+[v0.17.0](https://github.com/CertaMesh/gaze/releases/tag/v0.17.0), which has
+different safety-net and tool restore defaults.
+Read [UPGRADE.md](UPGRADE.md) before mixing versions, especially for proxy
+tool calls and session snapshots.
 
 ![Gaze replaces personal details before the model and restores them after; the manifest stays on your server.](docs/assets/gaze-promise-loop.svg)
 
@@ -62,9 +65,10 @@ Gaze v0.17.0 leaks 9,717 PII bytes on our holdout under contract v4 (byte-micro 
 4. The `gaze setup` policy runs local Nym to find missed PII and tokenize it.
 5. Restore replaces issued placeholders with originals. Unknown placeholders are refused.
 
-Gaze fails closed on missing configured models and unknown rules. Unresolvable safety-net
-suspects become one-way `[REDACTED:<class>]` markers or cause refusal. Only
-`tolerant` development mode lets them through.
+Gaze fails closed on missing configured models and unknown rules. With a safety
+net enabled, this checkout defaults to `resolve` with a `refuse` fallback:
+Gaze tries reversible tokenization and refuses if that fails. The v0.17.0
+default fallback writes one-way markers instead. See [safety-net modes](docs/explanation/safety-net/safety-net-modes.md).
 
 [How Gaze works](docs/explanation/how-gaze-works.md) covers the seven steps,
 a support ticket and safety-net modes.
@@ -141,7 +145,9 @@ cd gaze
 cargo install --path crates/gaze-cli
 ```
 
-Pre-built binaries are attached to each [GitHub release](https://github.com/CertaMesh/gaze/releases), with a matching `.sha256` file:
+The [release workflow](.github/workflows/release-build.yml) builds these binaries
+with a matching `.sha256` file. The [v0.17.0 release](https://github.com/CertaMesh/gaze/releases/tag/v0.17.0)
+has only the first two targets and does not include MCP.
 
 | Platform | Artifact |
 | --- | --- |
@@ -152,7 +158,13 @@ Pre-built binaries are attached to each [GitHub release](https://github.com/Cert
 Use the arm64 Linux binary in arm64 containers, including containers on Apple
 Silicon. Other targets: `cargo build --release -p gaze-cli`.
 
-For the LLM API proxy, after the quickstart:
+Before using the proxy with tools, verify which build you installed. The
+published v0.17.0 proxy restores originals into all tool arguments. To restrict
+restore to [declared tools](docs/how-to/proxy/set-up-proxy.md#declare-the-tools-that-receive-originals),
+build this checkout with `cargo build --locked -p gaze-cli` and run
+`./target/debug/gaze` instead of `gaze` below. Until the version bump, both
+builds report `0.17.0`, so `--version` alone cannot distinguish them.
+After the quickstart, start the proxy:
 
 ```sh
 gaze proxy start --policy gaze.toml
@@ -164,8 +176,9 @@ Claude Code also needs an explicit beta allowlist. See
 [proxy setup](docs/how-to/proxy/set-up-proxy.md#point-your-sdk-at-the-proxy)
 for the flags, supported request shapes, and documented refusals.
 
-For MCP hosts (Claude Code, Claude Desktop, Cursor), the release binary
-includes `gaze mcp`. From a source checkout, build it with the `mcp` feature:
+For MCP hosts (Claude Code, Claude Desktop, Cursor), check `gaze mcp --help`.
+The default Cargo install omits MCP. From a source checkout, build it with
+the `mcp` feature, which also enables `document`:
 
 ```sh
 cargo install --path crates/gaze-cli --features mcp

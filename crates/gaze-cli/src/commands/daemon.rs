@@ -318,18 +318,13 @@ impl Daemon {
                 None => return DaemonResponse::error("JsonMalformed", "malformed JSON line"),
             },
             (Some(1), Some("open")) if request.text.is_none() && request.context.0.is_none() => {
-                self.evict_idle_sessions();
-                if self.sessions.contains_key(&session_id) {
-                    Err((session_id.clone(), DaemonError::SessionExists))
-                } else {
-                    self.ensure_session(&session_id)
-                        .map(|()| DaemonResponse::Opened {
-                            version: 1,
-                            session_id: session_id.clone(),
-                            op: "open",
-                        })
-                        .map_err(|error| (session_id.clone(), error))
-                }
+                self.open_session(&session_id)
+                    .map(|()| DaemonResponse::Opened {
+                        version: 1,
+                        session_id: session_id.clone(),
+                        op: "open",
+                    })
+                    .map_err(|error| (session_id.clone(), error))
             }
             (Some(1), Some("clean")) => match request.text {
                 Some(text) => self.clean_request(session_id.clone(), text, true, request.context),
@@ -358,7 +353,13 @@ impl Daemon {
             (Some(_), _) => Err((session_id.clone(), DaemonError::ProtocolVersion)),
         };
         match result {
-            Ok(response) => response,
+            Ok(response) => {
+                // As in v2, time spent cleaning or waiting on audit is not idle time.
+                if let Some(entry) = self.sessions.get_mut(&session_id) {
+                    entry.last_seen = Instant::now();
+                }
+                response
+            }
             Err((_, error)) => DaemonResponse::failure(version, &error),
         }
     }
@@ -398,25 +399,28 @@ impl Daemon {
             .transpose()
             .map_err(|error| (session_id.clone(), DaemonError::Cli(error)))?;
 
-        if versioned {
-            self.touch_session(&session_id)
-        } else {
-            self.ensure_session(&session_id)
-        }
-        .map_err(|err| (session_id.clone(), err))?;
-        let session = &self
-            .sessions
-            .get(&session_id)
-            .expect("session inserted")
-            .session;
+        // A legacy first clean implicitly opens a session. Delay its eviction
+        // of another conversation until the clean and audit have succeeded.
+        let pending = match self.touch_session(&session_id) {
+            Ok(()) => None,
+            Err(DaemonError::SessionMissing) if !versioned => Some(
+                Session::from_policy(&self.policy)
+                    .map_err(|_| (session_id.clone(), DaemonError::Invariant))?,
+            ),
+            Err(error) => return Err((session_id, error)),
+        };
+        let session = pending
+            .as_ref()
+            .unwrap_or_else(|| &self.sessions[&session_id].session);
         let (pipeline, dictionaries) = request_inputs
             .as_ref()
             .map(|(pipeline, dictionaries)| (pipeline, dictionaries))
             .unwrap_or((&self.pipeline, &self.dictionaries));
         let policy = safety_net_policy(self.safety_net_mode, self.safety_net_fallback);
+        let mut transaction = session.begin_transaction();
         let (clean_doc, manifest, leak_report) = pipeline
-            .clean_with_safety_net_policy_detect_context(
-                session,
+            .clean_transaction_with_safety_net_policy_detect_context(
+                &mut transaction,
                 RawDocument::Text(text),
                 self.locale_chain.as_slice(),
                 dictionaries,
@@ -437,10 +441,16 @@ impl Daemon {
             gaze::CleanDocument::Text(text) => text,
             _ => return Err((session_id, DaemonError::Invariant)),
         };
+        transaction
+            .commit()
+            .map_err(|_| (session_id.clone(), DaemonError::Invariant))?;
         let tokens = wire_ordered_entries(session.snapshot_entries(), &clean_text, &manifest)
             .into_iter()
             .map(TokenJson::from)
             .collect();
+        if let Some(session) = pending {
+            self.insert_session(&session_id, session);
+        }
         Ok(DaemonResponse::Clean {
             version: versioned.then_some(1),
             op: versioned.then_some("clean"),
@@ -494,16 +504,18 @@ impl Daemon {
         Ok(())
     }
 
-    fn ensure_session(&mut self, session_id: &str) -> std::result::Result<(), DaemonError> {
+    fn open_session(&mut self, session_id: &str) -> std::result::Result<(), DaemonError> {
         self.evict_idle_sessions();
-        if let Some(entry) = self.sessions.get_mut(session_id) {
-            entry.last_seen = Instant::now();
-            self.lru.retain(|existing| existing != session_id);
-            self.lru.push_back(session_id.to_string());
-            return Ok(());
+        if self.sessions.contains_key(session_id) {
+            return Err(DaemonError::SessionExists);
         }
-        self.make_session_room();
         let session = Session::from_policy(&self.policy).map_err(|_| DaemonError::Invariant)?;
+        self.insert_session(session_id, session);
+        Ok(())
+    }
+
+    fn insert_session(&mut self, session_id: &str, session: Session) {
+        self.make_session_room();
         self.sessions.insert(
             session_id.to_string(),
             SessionEntry {
@@ -512,7 +524,6 @@ impl Daemon {
             },
         );
         self.lru.push_back(session_id.to_string());
-        Ok(())
     }
 
     fn evict_idle_sessions(&mut self) {
@@ -587,11 +598,11 @@ fn clean_options(args: &Args) -> CleanOptions<'_> {
         // so `None` ("no CLI override") still leaves the operator able to set them.
         //
         // `session_ttl` additionally has no live consumer on this path: only `run_clean`
-        // passes it to `Session::from_policy_with_ttl_override`, while `ensure_session`
-        // builds every session with `Session::from_policy`, which supplies `None`. Adding
+        // passes it to `Session::from_policy_with_ttl_override`, while the daemon
+        // builds sessions with `Session::from_policy`, which supplies `None`. Adding
         // a `--session-ttl` flag and wiring it only here would therefore be accepted and
         // then silently ignored -- strictly worse than not offering it. Closing that gap
-        // means threading the override into `ensure_session`, not adding a flag.
+        // means threading the override into session creation, not adding a flag.
         //
         // `--session-ttl` would also read as governing the daemon's own session registry,
         // which `--session-idle-timeout` and `--session-cap` own instead.
@@ -748,7 +759,7 @@ impl RedactionLogger for DaemonLogger {
             .map_err(|_| audit_buffer_error())?
             .as_mut()
         {
-            buffer.reserve_entry(entry)?;
+            buffer.reserve_entry(entry, buffer.limit)?;
             buffer.entries.push(entry.clone());
             return Ok(());
         }
@@ -778,7 +789,11 @@ impl AuditBuffer {
             .saturating_add(self.heap_bytes)
     }
 
-    fn reserve_entry(&mut self, entry: &RedactionEntry) -> Result<(), RedactionLogError> {
+    fn reserve_entry(
+        &mut self,
+        entry: &RedactionEntry,
+        limit: usize,
+    ) -> Result<(), RedactionLogError> {
         // The serialized metadata includes every nested field. Charge sixteen
         // times its size for cloned heap members, container and allocator overhead,
         // in addition to the allocated entry slots. Counting never retains JSON.
@@ -797,7 +812,7 @@ impl AuditBuffer {
             .saturating_add(capacity.saturating_mul(std::mem::size_of::<RedactionEntry>()))
             .saturating_add(self.heap_bytes)
             .saturating_add(heap);
-        if requested > self.limit {
+        if requested > self.limit.min(limit) {
             self.exceeded = true;
             return Err(audit_capacity_error());
         }
@@ -832,6 +847,18 @@ fn audit_capacity_error() -> RedactionLogError {
 struct DeferredRedactions<'a>(&'a DaemonLogger);
 
 impl DeferredRedactions<'_> {
+    fn stage_with_limit(
+        &self,
+        entry: RedactionEntry,
+        limit: usize,
+    ) -> Result<usize, RedactionLogError> {
+        let mut slot = self.0.deferred.lock().map_err(|_| audit_buffer_error())?;
+        let buffer = slot.as_mut().expect("active audit scope");
+        buffer.reserve_entry(&entry, limit)?;
+        buffer.entries.push(entry);
+        Ok(buffer.bytes())
+    }
+
     fn bytes(&self) -> Result<usize, RedactionLogError> {
         Ok(self
             .0
@@ -868,7 +895,7 @@ impl DeferredRedactions<'_> {
         let created_at = chrono::Utc::now().timestamp_millis();
         for mut entry in entries.iter().cloned() {
             entry.created_at = created_at;
-            buffer.reserve_entry(&entry)?;
+            buffer.reserve_entry(&entry, buffer.limit)?;
             buffer.entries.push(entry);
         }
         Ok(())
@@ -1221,8 +1248,8 @@ action = "preserve"
         };
         let mut legacy = make_daemon();
         let mut bounded = make_daemon();
-        assert!(legacy.ensure_session("run-a").is_ok());
-        assert!(bounded.ensure_session("run-a").is_ok());
+        assert!(legacy.open_session("run-a").is_ok());
+        assert!(bounded.open_session("run-a").is_ok());
         // Share the empty session identity so random token prefixes do not
         // obscure byte-for-byte wire parity.
         bounded.sessions.get_mut("run-a").unwrap().session =

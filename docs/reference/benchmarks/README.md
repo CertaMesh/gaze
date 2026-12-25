@@ -2040,7 +2040,9 @@ Relative to Linux reuse, the [built-in rule certification specification](specifi
 
 The chat branch's [v32 cells](specifications/75331b401559d44ee4aeb1530f625b1231df256be989028b21293250d2cbdffd.json), [rule vocabulary](specifications/a1573ead260cc4e07852bc92a4514bc7c3e09d1697f0218a0b7904f8a5eb5d62.json), [v33 boundary cells](specifications/b12892ef5bd7ae7fcec863583fc3943b9e2e0717222c5f0ada3811ae02a92875.json), [corrected controls](specifications/6344230f48555654e039e7a401e3eef72768eae3a1da32a06128e87b2700fb4d.json) and [per-layer identities](specifications/e89688e904336bc3a4e8de8e90c5c199a1a295f13f9cc5d1d50cc9f2f10ed9ce.json) predate their integration with main's [comma-address](specifications/19722b334c63c29d707352bd4955e71101c71a0f7480d6bda62e4231dbdd6417.json) and [prose-ID populations](specifications/f2680df580d999cb7363c3f4f245bf7acbc5a4a4a0e92517a8cb51c69ba75bd2.json).
 
-For generator v35, the [current specification](specifications/3fb10fc45e9fbedfe9c42ca66a41cd9c3d220756884ed42a7d267e226dab88eb.json) retains the populations and scoring contracts of the [Darwin inventory specification](specifications/db362ba5e402ff9ae9b9025df7333063fad6b1a3ba0240e263404986b7a24ad8.json) and pins the benchmark lockfile with filelock 4.3.0.
+For generator v37, the [v37 populations specification](specifications/d42c890b848d1e4a12072ecece18326617b9091d3e4e0c6f4d765c9b167b118e.json) adds 60 German birth-date and phone positives and 50 benign clinical controls per partition to the [v36 credential populations](specifications/81bfe8f3ac2eb77c3ee342253d0d658bb86cc5a958a37f5a37d3c39beb2451e4.json). Generator v37 reconstructs v35 and both standalone branches, including [clinical alone](specifications/3eb677f82ed077611f6d13d26035623e8670a8b09f11636bcd31a76c7f6e7c48.json), byte-for-byte in dev and test. Relative to it, the [PDF output specification](specifications/9456bac8c272120a7df042ad1e1c33cde5b006d65e6b7c65e48d53f7dfaaf24d.json) only adds the digest of `pdf_document_layer.py`, which measures PDF output. All four layer IDs are unchanged.
+
+For generator v38, the [separator specification](specifications/54c9ed7a553a06e1c88389a396df8a90d4c67a0f29a9e681bd3e5bdec3d20447.json) adds separator cells to the PDF output specification's [credential and clinical population](specifications/d42c890b848d1e4a12072ecece18326617b9091d3e4e0c6f4d765c9b167b118e.json). Both that parent and the [separator branch](specifications/37fc74ea50cc8c5a35446e1da51029613161cebba6d0ac1d3bfa981f4b214df5.json) called their generator v37. Each added its own records to the [v36 credential population](specifications/81bfe8f3ac2eb77c3ee342253d0d658bb86cc5a958a37f5a37d3c39beb2451e4.json). The [separator specification without the PDF script](specifications/005d0acc0c0bf97b622829a7d9c155875e33df928d23e023c9e4bd5cbc9a9fff.json) has the same four layer IDs. The separate chat mention previews (v37, v39 and v40) are outside this lineage. Relative to the separator specification, the [current specification](specifications/66835f6125e3dd0339c93354bb86eb448c027104bcd390ec923b3567cc68f6b6.json) builds the PDF corpus and its non-PDF controls from the generator v37 records only, so the PDF layer stays as main measures it; its four layer IDs are those of the separator specification.
 
 Final protection evidence optionally carries `protection_outcome`, serialized
 from `ProtectionOutcome`. `PossiblySensitive(reason)` protection counts
@@ -2677,6 +2679,40 @@ Generator v35 adds 140 A and 24 D chat messages to main's v33, for **43,353
 documents per partition**: 20,875 A, 9,677 D and 12,801 R. Both parent
 corpora rebuild byte-for-byte: v33 selects [main's prose-ID contract](scored-labels-agentic-generator-v33.json),
 and v34 selects the [chat branch contract](scored-labels-agentic-chat-prerelease-v34.json).
+
+### Escaped identifier separators (generator v38)
+
+The [separator cells](../../../scripts/bench/escaped_separator_cells.py) place
+invisible characters at group boundaries and between digits of IP addresses,
+SSNs, IBANs and phone numbers. Each character is written as a JSON Unicode
+escape or an HTML decimal, hexadecimal or named character reference. Gold in A
+and both occurrences in R cover the whole original spelling. Layer D contains
+format-matched public references and placeholders, benign escaped text, and
+2+3+3 digit view counts, including literal zero-width spaces. Literal glyphs
+do not count as new positives.
+
+Targeted pairs distinguish a separator decoded once from literal escape notation
+between the same digits. Public schema keys, attributes, comments and scripts
+are not JSON string values or visible HTML text. Positives include a JSON
+newline before the SSN cue, a tab escape within a phone number, SSN text
+immediately after an HTML doctype, and ZWJ and BOM separators.
+
+| Documents per partition | A | D | R | Total |
+| --- | ---: | ---: | ---: | ---: |
+| Credentials and clinical v37, [frozen contract](scored-labels-agentic-generator-v37.json) | 21,195 | 9,907 | 12,801 | 43,903 |
+| New separator records | 1,290 | 1,494 | 1,290 | 4,074 |
+| v38 | 22,485 | 11,401 | 14,091 | 47,977 |
+
+Removing the clinical cells and restoring the original 16 HTML test records
+that shared templates with dev recovers the 47,867 records of
+[separator v37](scored-labels-agentic-separator-prerelease-v37.json). Both
+parents reconstruct byte-for-byte in dev and test. Use each parent's own
+scoring contract and compare results only within one specification.
+
+The [separator branch's v34 specification](specifications/c5841f0311095d92579dd3c10b05f0126c20f7f0740ea44de0e902055b7d8854.json)
+contains the v33 prose-ID population and the separator cells, without chat.
+It retains its [own contract](scored-labels-agentic-separator-prerelease-v34.json)
+and is distinct from chat v34. Results from the two cannot be compared.
 
 ### Measured adjacency layer history
 

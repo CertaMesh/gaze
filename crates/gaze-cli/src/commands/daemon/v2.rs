@@ -18,6 +18,8 @@ use sha2::{Digest, Sha256};
 use super::*;
 
 const PROFILE: &str = "text-blocks-v1";
+const PRIVATE_PROFILE: &str = "private-parts-v1";
+mod private_parts;
 const MAX_COUNTER: u64 = 9_007_199_254_740_991;
 const TOMBSTONE_TTL: Duration = Duration::from_secs(60);
 const TOMBSTONE_CAP: usize = 1_000;
@@ -150,6 +152,7 @@ impl Registry {
 
 struct Live {
     session: Session,
+    profile: &'static str,
     session_epoch: String,
     projection_id: String,
     revision: u64,
@@ -410,7 +413,7 @@ impl Registry {
             daemon_epoch: &self.daemon_epoch,
             session_epoch: &live.session_epoch,
             pipeline_id: &self.pipeline_id,
-            framing_profile: PROFILE,
+            framing_profile: live.profile,
             projection_id: &live.projection_id,
             conversation_revision: live.revision,
             manifest_generation: live.generation,
@@ -533,6 +536,11 @@ impl Daemon {
         let op = r.string("op")?;
         let session_id = r.id("session_id")?;
         let request_id = r.id("request_id")?;
+        let profile = match r.string("framing_profile")?.as_str() {
+            PROFILE => PROFILE,
+            PRIVATE_PROFILE => PRIVATE_PROFILE,
+            _ => return Err(Failure::ProtocolInvalid),
+        };
         let specific: &[&str] = match op.as_str() {
             "open" => &["cache"],
             "clean_blocks" => &[
@@ -561,6 +569,12 @@ impl Daemon {
             "pipeline_id",
         ];
         if r.0.keys().any(|key| {
+            if profile == PRIVATE_PROFILE
+                && matches!(op.as_str(), "clean_blocks" | "resync")
+                && key == "private_parts"
+            {
+                return false;
+            }
             !common.contains(&key.as_str())
                 && !specific.contains(&key.as_str())
                 && (op == "open" || !operation_common.contains(&key.as_str()))
@@ -568,15 +582,12 @@ impl Daemon {
             return Err(Failure::ProtocolInvalid);
         }
         let projection_id = r.id("projection_id")?;
-        if r.string("framing_profile")? != PROFILE {
-            return Err(Failure::ProtocolInvalid);
-        }
         let digest = self.v2.digest(line);
         if op == "open" {
             if r.string("cache")? != "blocks" {
                 return Err(Failure::ProtocolInvalid);
             }
-            return self.v2_open(session_id, request_id, projection_id, digest);
+            return self.v2_open(session_id, request_id, projection_id, profile, digest);
         }
         let seq = r.counter("request_seq")?;
         r.string("daemon_epoch")?;
@@ -599,7 +610,10 @@ impl Daemon {
         if !self.v2.epochs_match(r, live) {
             return Err(Failure::CacheConflict);
         }
-        if r.string("pipeline_id")? != self.v2.pipeline_id || projection_id != live.projection_id {
+        if r.string("pipeline_id")? != self.v2.pipeline_id
+            || projection_id != live.projection_id
+            || profile != live.profile
+        {
             return Err(Failure::ProtocolInvalid);
         }
         if let Some(receipt) = &live.receipt {
@@ -658,6 +672,7 @@ impl Daemon {
         session_id: String,
         request_id: String,
         projection_id: String,
+        profile: &'static str,
         digest: [u8; 32],
     ) -> Result<Box<RawValue>> {
         if self.sessions.contains_key(&session_id) {
@@ -688,7 +703,7 @@ impl Daemon {
             daemon_epoch: &self.v2.daemon_epoch,
             session_epoch: &epoch,
             pipeline_id: &self.v2.pipeline_id,
-            framing_profile: PROFILE,
+            framing_profile: profile,
             projection_id: &projection_id,
             conversation_revision: 0,
             manifest_generation: 0,
@@ -704,13 +719,18 @@ impl Daemon {
                     request_seq: None,
                     current,
                 },
-                capabilities: ["block-cache-v1"],
+                capabilities: [if profile == PRIVATE_PROFILE {
+                    PRIVATE_PROFILE
+                } else {
+                    "block-cache-v1"
+                }],
                 limits: self.v2.limits,
             },
             self.v2.limits.v2_response_frame_bytes,
         )?;
         let live = Live {
             session,
+            profile,
             session_epoch: epoch,
             projection_id,
             revision: 0,
@@ -821,12 +841,14 @@ impl Daemon {
                     Ok::<_, Failure>((pipeline, dictionaries))
                 })
                 .transpose()?;
-        let inventory = inventory(r, live, op == "resync", limits)?;
+        let private = live.profile == PRIVATE_PROFILE;
+        let inventory = inventory(r, live, private || op == "resync", limits)?;
         let context_digest = self
             .v2
             .digest(r.0.get("context").map_or("", |raw| raw.get()));
         // A resync or an inventory without new or changed blocks runs fully.
-        let reuse = op == "clean_blocks"
+        let reuse = !private
+            && op == "clean_blocks"
             && live
                 .cache
                 .as_ref()
@@ -850,18 +872,31 @@ impl Daemon {
             0,
         )?;
         let mut transaction = live.session.begin_transaction();
+        let staging = if private {
+            private_parts::prepare(
+                r,
+                &inventory,
+                &transaction,
+                limits.global_v2_state_bytes - base_bytes,
+            )?
+        } else {
+            private_parts::Staging::default()
+        };
+        let parts = &staging.parts;
+        let other_bytes = other_bytes + staging.bytes;
+        let manifest_limit = transaction_manifest_limit(
+            limits,
+            other_manifests,
+            live.session.manifest_allocation_bytes(),
+        );
         transaction
-            .set_manifest_byte_limit(transaction_manifest_limit(
-                limits,
-                other_manifests,
-                live.session.manifest_allocation_bytes(),
-            ))
+            .set_manifest_byte_limit(manifest_limit)
             .map_err(|_| Failure::CacheCapacity)?;
         transaction.enable_deterministic_sweep();
         let initial = transaction.semantic_revision();
         let audit = self
             .logger
-            .defer_redactions(limits.global_v2_state_bytes.saturating_sub(base_bytes))
+            .defer_redactions(limits.global_v2_state_bytes - base_bytes - staging.bytes)
             .map_err(|_| Failure::Pipeline)?;
         let mut results = None;
         // Later passes re-clean blocks whose raw text is unchanged; reuse their inference.
@@ -874,7 +909,7 @@ impl Daemon {
             let mut pass_audit = Vec::new();
             for (index, block) in inventory.iter().enumerate() {
                 let mark = audit.mark().map_err(|_| Failure::Pipeline)?;
-                let hit = match live.cached(block).filter(|_| reuse) {
+                let hit = match if reuse { live.cached(block) } else { None } {
                     Some(cached) => transaction
                         .reuse_unaffected(&block.text, &cached.clean_text)
                         .map_err(|error| protection_failure(pipeline, error))?
@@ -918,9 +953,8 @@ impl Daemon {
                 };
                 enforce_safety_net_mode(&report, policy)
                     .map_err(|error| Failure::Protection(DaemonError::Cli(error).variant()))?;
-                pass_audit.push(audit.since(mark).map_err(|_| Failure::Pipeline)?);
                 reports.push(report);
-                pass.push(BlockResult {
+                let mut result = BlockResult {
                     id: block.id.clone(),
                     sha256: block.sha256.clone(),
                     clean_text,
@@ -928,7 +962,34 @@ impl Daemon {
                     tokens: Vec::new(),
                     cache_hit: false,
                     validated_generation: 0,
-                });
+                };
+                if let Some(pieces) = parts.get(&block.id) {
+                    let occupied = check_stage(
+                        limits,
+                        live,
+                        &inventory,
+                        &pass,
+                        transaction.manifest_allocation_bytes(),
+                        other_bytes
+                            .saturating_add(buffered_audit_bytes(&audit, &reports)?)
+                            .saturating_add(result_bytes(std::slice::from_ref(&result))),
+                        other_manifests,
+                        0,
+                    )?;
+                    private_parts::protect(
+                        pieces,
+                        block,
+                        &mut result,
+                        &mut transaction,
+                        &audit,
+                        limits.global_v2_state_bytes - occupied,
+                        manifest_limit,
+                    )?;
+                }
+                if !private {
+                    pass_audit.push(audit.since(mark).map_err(|_| Failure::Pipeline)?);
+                }
+                pass.push(result);
                 check_stage(
                     limits,
                     live,
@@ -943,6 +1004,19 @@ impl Daemon {
             let snapshot = transaction.snapshot_entries();
             for index in 0..pass.len() {
                 let result = &mut pass[index];
+                // An unchanged issued token keeps its mapping's class even when the
+                // owner declared a different one. Use the same snapshot as `tokens`.
+                if parts.contains_key(&result.id) {
+                    for span in &mut result.manifest {
+                        let token = &result.clean_text[span.clean_span.clone()];
+                        if inventory[index].text.get(span.raw_span.clone()) == Some(token) {
+                            let entry = snapshot
+                                .binary_search_by(|e| e.token.as_str().cmp(token))
+                                .map_err(|_| Failure::RestoreFailed)?;
+                            span.class = snapshot[entry].class.clone();
+                        }
+                    }
+                }
                 let entries = snapshot
                     .iter()
                     .filter(|entry| result.clean_text.contains(&entry.token))
@@ -970,10 +1044,31 @@ impl Daemon {
         }
         let (mut results, reports, block_audit) = results.ok_or(Failure::CacheConvergence)?;
         let generation = live.generation + u64::from(initial != transaction.semantic_revision());
-        for ((result, raw), ran) in results.iter_mut().zip(&inventory).zip(&ran) {
+        for (i, ((result, raw), ran)) in results.iter_mut().zip(&inventory).zip(&ran).enumerate() {
             result.cache_hit = !ran;
             result.validated_generation = generation;
             validate_result(&transaction, result, raw)?;
+            if private {
+                let expected = &staging.expected[i];
+                let restored = transaction
+                    .restore_strict_text_bounded(&result.clean_text, expected.len())
+                    .map_err(|_| Failure::RestoreFailed)?;
+                if &restored != expected {
+                    return Err(Failure::RestoreFailed);
+                }
+                for (extent, _) in parts.get(&raw.id).into_iter().flatten() {
+                    let index = result
+                        .manifest
+                        .partition_point(|span| span.raw_span.end <= extent.start);
+                    if !result.manifest.get(index).is_some_and(|s| {
+                        s.raw_span.start <= extent.start
+                            && s.raw_span.end >= extent.end
+                            && transaction.contains_token(&result.clean_text[s.clean_span.clone()])
+                    }) {
+                        return Err(Failure::RestoreFailed);
+                    }
+                }
+            }
         }
         #[derive(Serialize)]
         struct Cleaned<'a> {
@@ -1027,7 +1122,8 @@ impl Daemon {
         // The inventory must remain available for hash-only requests. Only
         // retain the optional results if the whole pass fits alongside it.
         let bytes = result_bytes(&results).saturating_add(audit_bytes);
-        let retain = self.can_reuse_blocks
+        let retain = !private
+            && self.can_reuse_blocks
             && raw_bytes(&inventory).saturating_add(bytes) <= limits.session_cache_bytes;
         let audit_session_id = live.session.audit_session_id().to_string();
         let prepared = transaction.prepare_commit().map_err(|error| match error {

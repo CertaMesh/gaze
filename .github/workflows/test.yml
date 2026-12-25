@@ -30,6 +30,8 @@ env:
   # Full PR integration until the queue and required checks are activated.
   # Python compares this value exactly; only 'enabled' selects the fast PR lane.
   GAZE_CI_FAST_LANE: ${{ vars.GAZE_CI_FAST_LANE }}
+  # PDF tests skip without pdfium. In CI a missing pdfium must fail them.
+  GAZE_PDFIUM_REQUIRED: '1'
 
 jobs:
   plan:
@@ -520,6 +522,11 @@ jobs:
       - name: Initialize private Python startup caches
         # Fresh uv installs can contain stale encodings caches; capture admission refuses them.
         run: env -u PYTHONDONTWRITEBYTECODE uv run --project scripts/bench --python 3.13 --group comparison-test python -c pass
+      - name: Verify registered specification and saved JSON workflow outcomes
+        run: >-
+          uv run --project scripts/bench --python 3.13 --group comparison-test python -m pytest -v
+          scripts/bench/test_benchmark_spec.py::test_registered_current_specification_matches_the_measuring_tree
+          scripts/bench/test_check_json_tool_replay.py
       - name: Run benchmark scorer and comparator tests
         run: uv run --project scripts/bench --python 3.13 --group comparison-test python -m pytest -q scripts/bench --durations=30
       # Outside scripts/bench so the latency harness is not a detection-benchmark input.

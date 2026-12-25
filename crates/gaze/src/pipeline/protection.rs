@@ -8,7 +8,7 @@ pub struct ProtectionContext<'a> {
     dictionaries: &'a DictionaryBundle,
     field: Option<gaze_types::FieldContext<'a>>,
     tabular_rows: &'a [Range<usize>],
-    structured_carrier: bool,
+    carrier: Option<&'a encoded::Carrier<'a>>,
 }
 
 impl<'a> ProtectionContext<'a> {
@@ -21,7 +21,7 @@ impl<'a> ProtectionContext<'a> {
             dictionaries,
             field: None,
             tabular_rows: &[],
-            structured_carrier: false,
+            carrier: None,
         }
     }
     /// Attach the validated scalar location for this complete input leaf.
@@ -554,6 +554,28 @@ impl Pipeline {
         input: &str,
         context: ProtectionContext<'_>,
     ) -> std::result::Result<String, ProtectionError> {
+        self.protect_transaction_leaf(transaction, input, context, None)
+    }
+
+    /// Protect a leaf with the same owned-token and field-provenance checks as
+    /// `protect_text_transaction`, resolving uncovered net findings reversibly.
+    pub fn protect_resolving_text_transaction(
+        &self,
+        transaction: &mut SessionTransaction<'_>,
+        input: &str,
+        context: ProtectionContext<'_>,
+        max_expanded_bytes: usize,
+    ) -> std::result::Result<String, ProtectionError> {
+        self.protect_transaction_leaf(transaction, input, context, Some(max_expanded_bytes))
+    }
+
+    fn protect_transaction_leaf(
+        &self,
+        transaction: &mut SessionTransaction<'_>,
+        input: &str,
+        context: ProtectionContext<'_>,
+        resolve_limit: Option<usize>,
+    ) -> std::result::Result<String, ProtectionError> {
         #[cfg(feature = "bundled-recognizers")]
         let _inference_request = gaze_recognizers::inference_request();
         self.validate_protection_context(context)?;
@@ -573,8 +595,13 @@ impl Pipeline {
         } else {
             Vec::new()
         };
+        // Parse before splitting: a gap alone cannot distinguish values from keys or script text.
+        let carrier = clipped
+            .then(|| encoded::Carrier::scan(input, DocumentKind::Text))
+            .transpose()
+            .map_err(|_| ProtectionError::Primary)?;
         let context = ProtectionContext {
-            structured_carrier: clipped && JsonStringLiterals::scan(input).is_document(),
+            carrier: carrier.as_ref(),
             tabular_rows: &rows,
             ..context
         };
@@ -672,8 +699,45 @@ impl Pipeline {
                 Error::Protection(error) => error,
                 _ => ProtectionError::SafetyNet,
             })?;
-        reject_unprotected_suspects(&clean, manifest, report.report)
-            .map_err(|refusal| refusal.error)?;
+        let mut report = report.report;
+        if report.suspects.is_empty() {
+            return Ok(clean);
+        }
+        if let Err(refusal) = reject_unprotected_suspects(&clean, manifest, report.clone()) {
+            let Some(limit) = resolve_limit else {
+                return Err(refusal.error);
+            };
+            let mut resolved = CleanText {
+                text: clean,
+                manifest: spans,
+            };
+            self.apply_safety_net_policy(
+                &mut target,
+                &mut resolved,
+                &mut report,
+                DocumentKind::Text,
+                context.locale_chain,
+                None,
+                BOUNDARY_DECISION,
+                None,
+            )
+            .map_err(|error| BoundaryRefusal::from_resolve_error(error, &report).error)?;
+            if transaction
+                .restore_strict_text_bounded(&resolved.text, limit)
+                .map_err(|_| ProtectionError::Provenance)?
+                != expected
+            {
+                return Err(ProtectionError::Provenance);
+            }
+            self.admit_boundary_text_transaction(
+                transaction,
+                &resolved.text,
+                context.locale_chain,
+                context.dictionaries,
+            )
+            .map_err(|e| e.error)?;
+            return Ok(resolved.text);
+        }
         Ok(clean)
     }
 
@@ -858,7 +922,6 @@ impl Pipeline {
         }
         let mut target = ProtectionTarget::Staged(transaction);
         let mut detection = DetectContext::new(context.locale_chain, context.dictionaries);
-        detection.structured_carrier = context.structured_carrier;
         let tabular = |byte| {
             let i = context.tabular_rows.partition_point(|row| row.end <= byte);
             context
@@ -876,6 +939,7 @@ impl Pipeline {
                 detection,
                 None,
                 context.field,
+                context.carrier.map(|carrier| (carrier, range)),
             )
             .map_err(|error| match error {
                 // A typed refusal keeps its reason and fields; anything else stays opaque.

@@ -31,6 +31,55 @@ This is a critical defect. Never re-tokenize stored manifests to migrate.
 
 ## v0.17.x → unreleased
 
+### Upgrade order
+
+1. Upgrade every snapshot reader before its writers. Test restore with a
+   saved session. A v0.17 reader cannot read new v7 or v8 snapshots, so keep
+   a compatible reader available if you roll back. Never send snapshots to a model.
+2. Update Rust matches and MCP host integrations below. Give each MCP
+   conversation its own session. Keep older snapshots for restore even if an
+   opaque host class requires a fresh conversation.
+3. Declare only trusted tools in `[proxy].restore_tools`. Check that other
+   tool arguments still contain tokens. Handle `SafetyNetFallback` as a
+   refusal; never retry by forwarding the original input.
+4. Test against your provider before switching traffic. Anthropic requests
+   containing bare identifiers such as `toolu_1` can fail with HTTP 502
+   `InvalidToken` before dispatch. See the [supported workflows](docs/reference/f1-supported-workflows.md)
+   and [issue #994](https://github.com/CertaMesh/gaze/issues/994).
+
+### Action required: install the pinned OPF checkpoint
+
+`gaze clean`, `gaze eval`, `gaze daemon` and `gaze index` now compare the OpenAI
+Privacy Filter checkpoint with the pinned bundle digest before they start `opf`,
+as `gaze setup --safety-net opf` already did. Any other checkpoint is refused:
+`gaze clean`, `gaze eval` and `gaze index ingest` exit `3` with
+`{"error":"SafetyNet","exit":3,"variant":"ModelIntegrityMismatch"}`, `gaze daemon`
+answers with the same variant, and `gaze index search` exits `2` with
+`index search failed closed`. With `--safety-net-registry`, a failed OPF check
+can surface as `Runtime` instead. To diagnose either generic error, set
+`OPF_CHECKPOINT` to the directory you passed at runtime and run
+`gaze setup --safety-net opf` in a setup-enabled build. Builds without the
+`safety-net-openai` feature are unaffected.
+
+- Install the pinned checkpoint with `scripts/fetch/fetch-openai-privacy-filter.sh`,
+  which now downloads Hugging Face revision
+  `7ffa9a043d54d1be65afb281eddf0ffbe629385b`, or check an existing one with
+  `gaze setup --safety-net opf`.
+- If you build Gaze with `safety-net-openai`, the command line no longer runs
+  a checkpoint you fine-tuned or converted yourself: `gaze clean`, `gaze eval`,
+  `gaze daemon` and `gaze index` refuse it, and the CLI has no option to accept
+  another digest. Library callers can keep their own checkpoint by passing
+  its bundle digest to
+  `SubprocessOpenAiFilterConfig::with_expected_checkpoint_bundle_sha256`.
+  Keep the pinned checkpoint separate from your own: pass
+  `--checkpoint-dir` with an empty directory to the fetch script, set
+  `OPF_CHECKPOINT` to that directory for setup and point `--opf-checkpoint`
+  there at runtime. Extra `.safetensors` files also cause a refusal because OPF
+  opens every weight shard in the directory.
+
+Gaze reads the full checkpoint before each OPF launch, including subsequent
+documents in a batch. Detection output with the pinned checkpoint does not change.
+
 ### Action required: match the first-class `PiiClass` variants
 
 Every class a shipped rulepack emits is now its own `PiiClass` variant, for
@@ -290,6 +339,14 @@ Rust adopters must account for these public API changes:
 - `ProtectionError::as_str` now takes `&self`. Replace
   `.map(ProtectionError::as_str)` over owned errors with
   `.map(|error| error.as_str())`; ordinary `error.as_str()` calls need no change.
+- Replace numeric casts of `ProtectionError` with `as_str()` or a match.
+  `Untransformable` carries data, so an integer cast no longer compiles.
+- If you store numeric casts of `BoundedRestoreError` or `LabelledValueScanReason`,
+  decode existing numbers using the old mapping before upgrading. For example,
+  `BoundedRestoreError::CapExceeded` moved from 1 to 3, and
+  `LabelledValueScanReason::DateBoundary` moved from 1 to 2. Match named
+  variants and assign your own stable codes instead. Treat unknown errors as
+  refusals.
 
 The new `ProtectionOutcome`, `FieldProvenance`, and `FieldContext` types declare
 protection outcomes and structured-field evidence for future recognizers.

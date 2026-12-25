@@ -1,3 +1,4 @@
+mod encoded;
 mod lineage;
 mod occurrence;
 mod outcomes;
@@ -829,7 +830,7 @@ impl Pipeline {
             RawDocument::Text(text) => {
                 // The same field context every text clean passes: a whole-JSON document's
                 // labelled fields bind here too.
-                let fields = document_field_spans(&text, &self.caller_fields);
+                let fields = document_field_spans(&text, &self.caller_fields)?;
                 Ok(CleanDocument::Text(
                     self.redact_text_with_manifest_uncached(
                         target,
@@ -955,7 +956,7 @@ impl Pipeline {
             }
             RawDocument::Text(text) => {
                 let mut report = LeakReport::default();
-                let fields = document_field_spans(&text, &self.caller_fields);
+                let fields = document_field_spans(&text, &self.caller_fields)?;
                 let clean = self.clean_text_target(
                     target,
                     &text,
@@ -1074,7 +1075,7 @@ impl Pipeline {
         let decision = policy.decision();
         let mut target = ProtectionTarget::Live(session);
         let mut protection_trace = ProtectionTraceCollector::new(text);
-        let fields = document_field_spans(text, &self.caller_fields);
+        let fields = document_field_spans(text, &self.caller_fields)?;
         let mut clean = self.redact_text_with_manifest_uncached(
             &mut target,
             text,
@@ -1322,6 +1323,7 @@ impl Pipeline {
             context,
             protection_trace,
             field,
+            None,
         )
     }
 
@@ -1335,16 +1337,30 @@ impl Pipeline {
         context: DetectContext<'_>,
         mut protection_trace: Option<&mut ProtectionTraceCollector<'_>>,
         field: Option<gaze_types::FieldContext<'_>>,
+        carrier: Option<(&encoded::Carrier<'_>, Range<usize>)>,
     ) -> Result<CleanText> {
         let locale_chain = context.locale_chain;
         gaze_types::perf_count!("input_bytes", text.len());
         let normalized = normalize(text);
         // Where each captured value sits decides the spelling its token records.
-        let json_literals = JsonStringLiterals::scan(text);
+        let local;
+        let (carrier, window) = match carrier {
+            Some(window) => window,
+            None => {
+                local = encoded::Carrier::scan(text, document_kind)?;
+                (&local, 0..text.len())
+            }
+        };
+        let offset = window.start;
+        let spelling = |span: &Range<usize>, raw: &str| {
+            carrier
+                .literals
+                .spelling(&(offset + span.start..offset + span.end), raw)
+        };
         let spans = &normalized.spans;
         let mut ctx = context.with_source_spans(spans);
         ctx.structured_carrier |=
-            document_kind == DocumentKind::Structured || json_literals.is_document();
+            document_kind == DocumentKind::Structured || carrier.literals.is_document();
         // Field spans arrive in source coordinates; recognizers read the normalized view.
         let projected;
         let field = match field {
@@ -1366,9 +1382,19 @@ impl Pipeline {
             }
             _ => None,
         };
-        let (pool, vetoed) = self
+        let (mut pool, mut vetoed) = self
             .registry
             .detect_candidate_pool(&normalized.text, &ctx)?;
+        if !carrier.edits.is_empty() {
+            self.add_encoded_identifiers(
+                &normalized,
+                &carrier.edits,
+                window,
+                &ctx,
+                &mut pool,
+                &mut vetoed,
+            )?;
+        }
         // Refusals wait for the repeat sweep, so the one error names every refused field.
         let (pool, mut refusals) =
             self.enforce_outcomes(target, pool, field_name, document_kind)?;
@@ -1571,7 +1597,7 @@ impl Pipeline {
                         &detection.family,
                         &detection.detection.class,
                         &raw,
-                        json_literals.spelling(&detection.detection.span, &raw),
+                        spelling(&detection.detection.span, &raw),
                     )?;
                     target.record_evidence(
                         Some(&detection.family),
@@ -1586,7 +1612,7 @@ impl Pipeline {
                     let fake = target.format_preserving_fake(
                         &detection.detection.class,
                         &raw,
-                        json_literals.spelling(&detection.detection.span, &raw),
+                        spelling(&detection.detection.span, &raw),
                     )?;
                     target.record_evidence(
                         None,
@@ -1678,7 +1704,7 @@ impl Pipeline {
                         &cell.family,
                         &cell.class,
                         &text[cell.raw.clone()],
-                        json_literals.spelling(&cell.raw, &text[cell.raw.clone()]),
+                        spelling(&cell.raw, &text[cell.raw.clone()]),
                     )?,
                     Action::Redact => crate::redaction_marker(&cell.class),
                     Action::Generalize => generalize_token(&cell.class),

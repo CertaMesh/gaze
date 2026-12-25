@@ -57,9 +57,10 @@ import issuer_credential_cells as issuer_credentials
 import prose_credential_cells as prose_credentials
 import chat_name_cells as chat_names
 import prose_record_id_cells as prose_record_ids
+import escaped_separator_cells as escaped_separators
 
 
-GENERATOR_VERSION = 35
+GENERATOR_VERSION = 38
 PARTITIONS = ("dev", "test")
 PUBLISHED_PARTITION = "test"
 PARTITION_SEEDS = {"dev": 2026092601, "test": 2026092602}
@@ -4490,6 +4491,34 @@ def _coverage_records(partition: str) -> list[Record]:
     return records
 
 
+def _clinical_de_records(partition: str) -> list[Record]:
+    rng = Rng(PARTITION_SEEDS[partition], "clinical-de")
+    dev = partition == "dev"
+    records = []
+    for i in range(DOCS_PER_FAMILY):
+        dob = _de_date(_birth_parts(rng, partition))
+        # BNetzA media landlines, Bonn notice 148/2021. Area and subscriber
+        # digits are preserved; only their presentation varies.
+        area, prefix = ("030", "23125") if dev else ("069", "90009")
+        tail = rng.digits(3)
+        for layer, family, shape, template, value, label in [
+            ("A", "birth_date", "star", "Personalien: (* {V})" if dev else "Patientin, * {V}", dob, "DATEOFBIRTH"),
+            ("A", "birth_date", "header", "Personalien:\n* {V}" if dev else "Stammdaten:\r\n* {V}", dob, "DATEOFBIRTH"),
+            ("A", "birth_date", "geb", "Aufnahme, geb. {V}" if dev else "Stammdaten: geb. {V}.", dob, "DATEOFBIRTH"),
+            ("A", "phone", "paren", "Rückruf: {V}" if dev else "Erreichbar unter {V}.", f"({area}) {prefix} - {tail}", "TELEPHONENUM"),
+            ("A", "phone", "grouped", "Tel. {V}" if dev else "Durchwahl: {V}", f"({area}) {prefix}{'.' if dev else '/'}{tail}", "TELEPHONENUM"),
+            ("A", "phone", "slash", "Kontakt: {V}" if dev else "Telefon der Patientin: {V}", f"{area}/{prefix}-{tail}", "TELEPHONENUM"),
+            ("D", "birth_date", "bullet", "* {V}: Untersuchung" if dev else "* {V}, Kontrolltermin", dob, None),
+            ("D", "birth_date", "date", "Aufnahme am {V}" if dev else "Entlassung am {V}", dob, None),
+            ("D", "phone", "lab", "Blutdruck: {V} mmHg" if dev else "RR {V} mmHg im Sitzen", f"{rng.between(100, 145)}/{rng.between(60, 95)}", None),
+            ("D", "phone", "dose", "Dosierung: {V}" if dev else "Einnahmeschema {V} Tabletten", f"{rng.between(1, 2)}-0-{rng.between(0, 2)}", None),
+            ("D", "phone", "range", "Referenzbereich {V} mg/dl" if dev else "Laborbereich {V} mg/dl", f"({area}) {rng.between(100, 150)} - {rng.between(200, 250)}", None),
+        ]:
+            records.append(_coverage_record(partition, layer, "clinical_" + family, "clinical_de_" + shape, i,
+                                            template, {"V": (value, label)}, "de", "DE"))
+    return records
+
+
 # The surface prefix each generator version added. Every earlier document stays
 # byte identical, so an older corpus is a filter of the current one, with
 # the v16 BSN label, v18 personal-ID gold and v30 card-twin corrections
@@ -4523,6 +4552,9 @@ GENERATOR_ADDITIONS = {
     32: ("address_gap_", "inventory_count_"),
     33: prose_record_ids.SURFACE_PREFIX,
     35: (chat_names.SURFACE_PREFIX, chat_names.BOUNDARY_PREFIX),
+    36: prose_credentials.AGENT_TEXT_PREFIX,
+    37: "clinical_de_",
+    38: escaped_separators.SURFACE_PREFIX,
 }
 
 
@@ -4572,6 +4604,9 @@ def records_as_of(version: int, records: Iterable[Record]) -> list[Record]:
 
 # The committed contract each older generator version was scored under.
 HISTORICAL_CONTRACTS = {
+    37: Path("docs/reference/benchmarks/scored-labels-agentic-generator-v37.json"),
+    36: Path("docs/reference/benchmarks/scored-labels-agentic-generator-v36.json"),
+    35: Path("docs/reference/benchmarks/scored-labels-agentic-generator-v35.json"),
     34: Path("docs/reference/benchmarks/scored-labels-agentic-chat-prerelease-v34.json"),
     33: Path("docs/reference/benchmarks/scored-labels-agentic-generator-v33.json"),
     32: Path("docs/reference/benchmarks/scored-labels-agentic-generator-v32.json"),
@@ -4871,6 +4906,9 @@ def generate(partition: str) -> list[Record]:
         + prose_record_ids.records(sys.modules[__name__], partition)
         + chat_names.records(sys.modules[__name__], partition)
         + chat_names.boundary_records(sys.modules[__name__], partition)
+        + prose_credentials.agent_text_records(sys.modules[__name__], partition)
+        + _clinical_de_records(partition)
+        + escaped_separators.records(sys.modules[__name__], partition)
     )
     check_lookalike_pairs(records)
     check_address_cells(records)
