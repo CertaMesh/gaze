@@ -343,10 +343,14 @@ Rust adopters must account for these public API changes:
   `.map(|error| error.as_str())`; ordinary `error.as_str()` calls need no change.
 - Replace numeric casts of `ProtectionError` with `as_str()` or a match.
   `Untransformable` carries data, so an integer cast no longer compiles.
-- If you store numeric casts of `BoundedRestoreError` or `LabelledValueScanReason`,
-  decode old records using the version that wrote them. The same number can
-  now mean a different variant. Match by name and assign your own stable codes.
-  Treat unknown errors as refusals.
+- An exhaustive `match` on `gaze_proxy::ProxyErrorCode` needs an arm for the new
+  `ProviderOriginPii`: the provider's response was refused, so never forward it.
+  An exhaustive `match` on `gaze_assembly::BuildError` needs an arm for the new
+  `Untransformable`: treat it as a build failure.
+- If you store numeric casts of `BoundedRestoreError`, `LabelledValueScanReason`
+  or `ProxyErrorCode`, decode old records using the version that wrote them.
+  The same number can now mean a different variant. Match by name and assign
+  your own stable codes. Treat unknown errors as refusals.
 
 | Enum | Variant | 0.17.0 | 1.0 |
 | --- | --- | ---: | ---: |
@@ -355,6 +359,7 @@ Rust adopters must account for these public API changes:
 | `LabelledValueScanReason` | `DateBoundary` | 1 | 2 |
 | `LabelledValueScanReason` | `LabelBoundary` | 2 | 3 |
 | `LabelledValueScanReason` | `OtherClassBoundary` | 3 | 4 |
+| `ProxyErrorCode` | `OpaqueMediaUninspected` to `ProtectionRefused`, in declaration order (each moves up by one) | 23 to 48 | 24 to 49 |
 
 Bundled `field_labelled` recognizers now produce `ProtectionOutcome` values.
 If you receive `ProtectionError::Untransformable { reason, field_path, others }`,
