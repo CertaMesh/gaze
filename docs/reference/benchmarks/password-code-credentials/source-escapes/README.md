@@ -1,6 +1,6 @@
 # Escaped password hashes: retained generator-v23 evidence
 
-This is the retained generator-v23 measurement. The [JSON-separator report](../json-separators/README.md) supplies the current generator-v24 gain evidence. The exact policies added here repair this report's empty-checkout replay.
+This is the retained generator-v23 measurement. The [JSON-separator report](../json-separators/README.md) supplies the current generator-v24 gain evidence. Portable policies allow replay from an empty checkout.
 
 The v4 headline and required v2/v1 main and mechanism gain gates **PASS**. The main comparison removes **442,135 leaked bytes** for **2,874 additional raw false-positive bytes**, a net 439,261 bytes. No latency or throughput improvement is claimed.
 
@@ -104,7 +104,7 @@ Run the model-free public proof from a checkout of this evidence:
 uv run --project scripts/bench --python 3.13 python docs/reference/benchmarks/password-code-credentials/source-escapes/verify.py
 ```
 
-The verifier loads committed exact policy snapshots from `policies/`, verifies each SHA-256 against both `runner_provenance.policy.sha256` and `parameters.policy_sha256` for every contract, and materializes the original relative mechanism policy paths before calling the unchanged provenance-enforcing gate. Captured model paths inside these inert TOML snapshots document the original execution; replay never loads models or private data. An existing policy at a materialization path must have identical bytes. An empty checkout and empty `target/` are sufficient.
+The [policy manifest](policies.json) retains each execution `sha256` in the filename and checks it against both scorecard provenance fields for every contract. The snapshots replace the original home directory with `~`. Replay checks their bytes against `portable_sha256`, not the execution digest. It materializes only mechanism policies at the recorded relative paths and uses the portable digests only in the in-memory gate inputs. Existing files must match the portable bytes. An empty checkout and empty `target/` are sufficient; replay never loads models or private data.
 
 It re-derives all 16 scorecards and eight gates from four portable observation archives, checks archive hashes, attributes false-positive deltas and checks the new-cell totals. [Verification receipt](verification.json). Export receipts prove observation rows are unchanged; only a policy-path home prefix may be normalized. Every scorecard links its exact archive.
 

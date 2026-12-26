@@ -85,22 +85,26 @@ def false_positives():
 
 def materialize_policies():
     manifest = json.loads((EVIDENCE / 'policies.json').read_text())
+    pins = json.loads((EVIDENCE.parent / 'portable-policy-pins.json').read_text())
+    replay = {}
     for comparison in ('main', 'mechanism'):
         for side in ('base', 'candidate'):
             entry = manifest[f'{comparison}-{side}']
             snapshot = EVIDENCE / entry['file']
             assert snapshot.resolve().is_relative_to((EVIDENCE / 'policies').resolve())
             raw = snapshot.read_bytes()
-            digest = hashlib.sha256(raw).hexdigest()
-            assert digest == entry['sha256']
+            digest = entry['sha256']
+            assert snapshot.name == f'{digest}.toml'
+            assert hashlib.sha256(raw).hexdigest() == entry['portable_sha256'] == pins[digest]
             for version in (1, 2, 3, 4):
                 source = card(comparison, side, version)
                 proof = source['runner_provenance']['policy']
                 assert digest == proof['sha256'] == source['parameters']['policy_sha256']
                 assert proof['path'] == entry['recorded_path']
-            # The gate reads these exact bytes through the original provenance.
-            # Main policies are checked above; only mechanism gates open a policy.
+            # Only the mechanism gate opens a policy. Bind its in-memory inputs
+            # to the portable bytes, never changing the retained scorecards.
             if comparison == 'mechanism':
+                replay[side] = entry['portable_sha256']
                 destination = Path(entry['recorded_path'])
                 assert not destination.is_absolute() and '~' not in destination.parts
                 assert destination.resolve().is_relative_to(ROOT.resolve())
@@ -109,13 +113,14 @@ def materialize_policies():
                     assert destination.read_bytes() == raw, destination
                 else:
                     destination.write_bytes(raw)
+    return replay
 
 
 def main():
     if sys.argv[1:] not in ([],['--record']):
         raise SystemExit('Usage: python3 verify.py [--record]')
     os.chdir(ROOT)
-    materialize_policies()
+    replay = materialize_policies()
     checks=[]
     for comparison in ('main','mechanism'):
         for side in ('base','candidate'):
@@ -132,9 +137,20 @@ def main():
                 print('REPLAY_OK',path.name,flush=True)
         for version in (1,2,3,4):
             delta=Path('scripts/bench/mechanisms/password-code-credentials.toml') if comparison=='mechanism' else None
-            actual=agentic.gate(card(comparison,'base',version),card(comparison,'candidate',version),policy_delta=delta)
+            inputs = {side: card(comparison, side, version) for side in ('base', 'candidate')}
             path=EVIDENCE/f'{comparison}-gate-v{version}.json'
-            assert actual==json.loads(path.read_text()) and actual['verdict']=='pass',path.name
+            expected = json.loads(path.read_text())
+            if delta:
+                for side, source in inputs.items():
+                    assert expected['policy_digests'][side] == source['parameters']['policy_sha256']
+                    expected['policy_digests'][side] = replay[side]
+                    source['runner_provenance']['policy']['sha256'] = replay[side]
+                    source['parameters']['policy_sha256'] = replay[side]
+            # These historical gates predate refusal v2 and leak-diff reporting.
+            actual = agentic.gate(**inputs, policy_delta=delta, refusal_contract_version=1)
+            assert actual.pop('refusal_contract_version') == 1
+            assert actual.pop('leak_diff_unavailable') == 'supply both observation records to report new exposure'
+            assert actual == expected and actual['verdict'] == 'pass', path.name
             checks.append(dict(file=path.name,sha256=sha(path),gate_reproduces=True,verdict='pass'))
     equivalence={}
     for version in (1,2,3,4):
