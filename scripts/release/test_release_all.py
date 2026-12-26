@@ -63,16 +63,34 @@ class Fixture(unittest.TestCase):
         value = json.loads((HERE / 'release-all.example.json').read_text())
         value['history']['plan']['sha256'] = self.write(
             value['history']['plan']['path'],
-            {'benchmark_spec': {'id': SPEC_ID}, 'current': 'v0.18.0', 'previous': PREVIOUS, 'releases': []})
+            {'benchmark_spec': {'id': SPEC_ID}, 'current': 'v0.18.0', 'previous': PREVIOUS,
+             'releases': [{'version': PREVIOUS, 'subject': {'revision': 'e' * 40}}]})
         for name in ('ner', 'nym'):
             value['models'][name + '_manifest_sha256'] = self.write(
                 value['models'][name + '_dir'] + '/SHA256SUMS', f'synthetic {name} manifest\n')
-        for options in value['external'].values():
+        harness = self.root / value['external_harness_root']
+        if not harness.exists():
+            harness.mkdir(parents=True)
+            git(harness, 'init', '-q')
+            self.write(harness / 'scripts/bench/gaze_bench_score.py', '# synthetic scorer\n')
+            self.write(harness / 'scripts/bench/external_quality_receipt.py', '# synthetic wrapper\n')
+            git(harness, 'add', 'scripts/bench')
+            git(harness, 'commit', '-q', '-m', 'harness')
+        revision = git(harness, 'rev-parse', 'HEAD')
+        wrapper = digest(harness / 'scripts/bench/external_quality_receipt.py')
+        for name, options in value['external'].items():
             options['driver']['sha256'] = self.write(options['driver']['path'], '# synthetic driver\n')
-            for key in ('previous_scores', 'previous_quality'):
-                options[key]['sha256'] = self.write(options[key]['path'], {'synthetic': key})
+            scores = options['previous_scores']
+            scores['sha256'] = self.write(scores['path'], {'synthetic': 'previous_scores'})
             for relative in options['data_files']:
                 options['data_files'][relative] = self.write(f"{options['data']}/{relative}", 'synthetic data\n')
+            options['previous_quality']['sha256'] = self.write(options['previous_quality']['path'], {
+                'benchmark': name, 'receipts': {
+                    'driver_sha256': options['driver']['sha256'], 'wrapper_sha256': wrapper,
+                    'harness_revision': revision, 'runtime_revision': 'e' * 40, 'driver_output_sha256': scores['sha256'],
+                    'inputs_sha256': options['data_files'],
+                    'ner_manifest_sha256': value['models']['ner_manifest_sha256'],
+                    'nym_manifest_sha256': value['models']['nym_manifest_sha256']}})
         self.write('release-inputs.json', value)
         return self.root / 'release-inputs.json'
 
@@ -157,6 +175,41 @@ class CheckTest(Fixture):
         self.assertEqual(code, 2)
         self.assertIn('dirty', output)
         self.assertFalse((self.root / 'out/plan.json').exists())
+
+    def test_common_harness_is_distinct_from_runtime_and_must_match_previous_scores(self):
+        harness = self.root / json.loads(self.inputs().read_text())['external_harness_root']
+        head = self.commit()
+        self.assertEqual(self.check(head)[0], 0)
+        plan = json.loads((self.root / 'out/plan.json').read_text())
+        for item in plan['steps']:
+            if item['id'].startswith('external-receipt-'):
+                argv = item['argv']
+                self.assertEqual(argv[argv.index('--harness-root') + 1], str(harness))
+                self.assertEqual(argv[argv.index('--runtime-root') + 1], str(self.root))
+        scorer = 'scripts/bench/gaze_bench_score.py'
+        git(harness, 'update-index', '--skip-worktree', scorer)
+        (harness / scorer).unlink()
+        self.assertIn('scorer missing', self.check(head)[1])
+        git(harness, 'update-index', '--no-skip-worktree', scorer)
+        (harness / scorer).write_text('# changed')
+        self.assertIn('clean checkout', self.check(head)[1])
+        git(harness, 'add', scorer)
+        git(harness, 'commit', '-q', '-m', 'change scorer')
+        code, output = self.check(head)
+        self.assertEqual(code, 2)
+        self.assertIn('previous external measurement inputs differ', output)
+
+    def test_previous_external_runtime_must_match_history(self):
+        inputs = self.inputs()
+        value = json.loads(inputs.read_text())
+        pin = value['external']['sealed']['previous_quality']
+        receipt = json.loads((self.root / pin['path']).read_text())
+        receipt['receipts']['runtime_revision'] = 'f' * 40
+        pin['sha256'] = self.write(pin['path'], receipt)
+        self.write(inputs, value)
+        code, output = self.check(self.commit())
+        self.assertEqual(code, 2)
+        self.assertIn('sealed: previous external measurement inputs differ', output)
 
     def test_check_refuses_a_wrong_head(self):
         self.inputs()

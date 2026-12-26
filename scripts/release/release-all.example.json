@@ -1,6 +1,7 @@
 {
   "schema_version": 1,
   "dataset": null,
+  "external_harness_root": "target/EXAMPLE-release-inputs/common-harness",
   "models": {
     "ner_dir": "target/EXAMPLE-models/davlan-mbert-ner-hrl",
     "ner_manifest_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
