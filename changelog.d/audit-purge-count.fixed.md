@@ -1,0 +1,1 @@
+- `gaze audit purge` reports the rows matched by the deletion even when another writer commits during the purge.
