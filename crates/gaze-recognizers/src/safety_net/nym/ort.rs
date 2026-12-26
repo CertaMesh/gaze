@@ -31,7 +31,7 @@ pub const DEFAULT_NYM_INTRA_THREADS: NonZeroUsize = NonZeroUsize::new(4).unwrap(
 /// ran it, and windows merge in plan order, so output does not depend on the count;
 /// `docs/reference/benchmarks/gates/nym-window-workers/` proves it for 2 and 4
 /// workers. On the F8 laptop envelope two workers cut turn p50 by about 60 ms and
-/// p99 by about 290 ms for about 80 MB more resident memory. Lower it with
+/// p99 by about 200 ms for about 130 MB more resident memory. Lower it with
 /// [`NymConfig::with_window_workers`] to trade that latency back for memory.
 pub const DEFAULT_NYM_WINDOW_WORKERS: NonZeroUsize = NonZeroUsize::new(2).unwrap();
 
