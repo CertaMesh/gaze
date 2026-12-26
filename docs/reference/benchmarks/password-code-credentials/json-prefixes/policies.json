@@ -1,20 +1,24 @@
 {
   "main-base": {
+    "portable_sha256": "9ac5f5fcb6e801982a882ba440e5eaee3a72346e87e620334d3c8de4c4e68e8e",
     "file": "policies/a23c28a1037c744cb8aac0f90eac0866943991e7e7bde85671b261b886a20462.toml",
     "sha256": "a23c28a1037c744cb8aac0f90eac0866943991e7e7bde85671b261b886a20462",
     "recorded_path": "policy-sha256:a23c28a1037c744cb8aac0f90eac0866943991e7e7bde85671b261b886a20462"
   },
   "main-candidate": {
+    "portable_sha256": "9ac5f5fcb6e801982a882ba440e5eaee3a72346e87e620334d3c8de4c4e68e8e",
     "file": "policies/a23c28a1037c744cb8aac0f90eac0866943991e7e7bde85671b261b886a20462.toml",
     "sha256": "a23c28a1037c744cb8aac0f90eac0866943991e7e7bde85671b261b886a20462",
     "recorded_path": "target/gate/json-prefixes/policy.toml"
   },
   "mechanism-base": {
+    "portable_sha256": "9a6147395197502ec4e634cbfefe09d9fc96e4dac422a147bdb938389cf2cf54",
     "file": "policies/02773b44c9bdb17a310865df01b1061bf43404d0e67424430bb4fd67a7a11550.toml",
     "sha256": "02773b44c9bdb17a310865df01b1061bf43404d0e67424430bb4fd67a7a11550",
     "recorded_path": "target/gate/json-prefixes/mechanism/base.toml"
   },
   "mechanism-candidate": {
+    "portable_sha256": "36b4962cd8215ad13da6197b0e97cae148e76a64ede869fe8936c21d94dc1558",
     "file": "policies/921449bf00724f84f8da69fc65bc29fa9fb1df343ba72db780f2b9f693b29cdc.toml",
     "sha256": "921449bf00724f84f8da69fc65bc29fa9fb1df343ba72db780f2b9f693b29cdc",
     "recorded_path": "target/gate/json-prefixes/mechanism/candidate.toml"

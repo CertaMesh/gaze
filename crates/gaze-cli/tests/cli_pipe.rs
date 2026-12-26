@@ -824,6 +824,27 @@ fn restore_prefixed_bare_adjacency_keeps_unknowns_and_raw_token_text_separate() 
 // 1. Roundtrip
 // -----------------------------------------------------------------------
 
+#[cfg(target_os = "linux")]
+#[test]
+fn restore_json_reports_output_failure_as_io() {
+    let (text, session_blob, _) = clean_ok("sample@example.invalid");
+    let dir = tempdir().unwrap();
+    let input = dir.path().join("request.json");
+    fs::write(
+        &input,
+        json!({"text":text,"session_blob":session_blob}).to_string(),
+    )
+    .unwrap();
+    let output = std::process::Command::new(assert_cmd::cargo::cargo_bin("gaze"))
+        .arg("restore")
+        .stdin(fs::File::open(input).unwrap())
+        .stdout(fs::File::options().write(true).open("/dev/full").unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(4));
+    assert_eq!(output.stderr, b"{\"error\":\"Io\",\"exit\":4}\n");
+}
+
 #[test]
 fn t01_roundtrip_email_tokenized_then_restored() {
     let input = "Contact Alice at alice@example.invalid for details.";
@@ -2366,6 +2387,34 @@ fn assert_no_raw_audit_pii(bytes: &[u8]) {
             String::from_utf8_lossy(raw)
         );
     }
+}
+
+#[test]
+fn audit_purge_counts_the_rows_it_actually_matches_under_contention() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("audit.sqlite");
+    clean_ok_with_args(
+        &["--audit-db", path.to_str().unwrap()],
+        "sample@example.invalid",
+    );
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch("BEGIN IMMEDIATE; UPDATE redaction_log SET created_at = 1;")
+        .unwrap();
+    let child = std::process::Command::new(assert_cmd::cargo::cargo_bin("gaze"))
+        .args(["audit", "purge", "--audit-db"])
+        .arg(&path)
+        .arg("--before=2000-01-01T00:00:00Z")
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Readers can still see the old timestamp while the purge waits for our write lock.
+    sleep(Duration::from_millis(250));
+    conn.execute_batch("COMMIT").unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["deleted"], 1);
+    assert_eq!(report["matched"], report["deleted"]);
 }
 
 #[test]
