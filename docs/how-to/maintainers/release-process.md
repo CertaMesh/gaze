@@ -83,9 +83,21 @@ Source: [`.github/workflows/publish-crates.yml`](../../../.github/workflows/publ
 - Triggered on `v*` tag pushes (with `workflow_dispatch` dry-run available).
 - Authenticates to crates.io via OIDC trusted-publisher (`rust-lang/crates-io-auth-action`); no long-lived `CARGO_REGISTRY_TOKEN` secret.
 - Derives the publish set and topological order from `cargo metadata` with `cargo run -p xtask -- publish-plan`. Every workspace member with `publish != false` is included automatically, including new crates. The core crate is published as `gaze-pii` while its library target remains `gaze`.
-- Before OIDC authentication or publishing, run
-  `cargo package --no-verify --workspace --exclude xtask`. Workspace packaging
-  resolves coordinated, unpublished versions together; per-crate packaging cannot.
+- Before OIDC authentication or publishing, package exactly the planned crates
+  in one Cargo invocation. This resolves unpublished siblings together and
+  skips internal tools such as `xtask` and `feature-graph-probe`. In Bash:
+
+  ```bash
+  mkdir -p target &&
+  cargo run -p xtask --quiet -- publish-plan > target/publish-plan.txt &&
+    test -s target/publish-plan.txt && (
+      packages=()
+      while IFS= read -r crate; do
+        packages+=(-p "$crate")
+      done < target/publish-plan.txt
+      cargo package --no-verify "${packages[@]}"
+    )
+  ```
 - Checks crates.io for every planned crate before publishing. If any crate is absent, the workflow fails up front because OIDC trusted publishing cannot first-publish a new crate.
 - Skips crates already at the published version (idempotent re-runs) and retries on index-propagation lag.
 - New crates require a one-time manual seed publish with a crates.io token, followed by trusted-publisher linking, before a tag publish can proceed:
@@ -131,6 +143,35 @@ Require tokenized model input and the program's exact-restore assertions to
 pass. Record the released version and result in the release PR before marking
 the release complete. The pre-tag CI gate builds source paths and does not
 test installation from crates.io.
+
+## F8 performance gate
+
+The laptop F8 envelope gates the release. One receipt is not release evidence:
+judge a pair. Measure the release candidate and its `main` base on the same
+quiet M5 Max under the Solo `bench-machine` lease, with the same harness and
+budgets file. Keep both runs on one macOS boot. The gate checks a hash of the
+boot session UUID, OS release, CPU, workload dimensions and harness digest.
+If you reboot or change the harness, repeat both runs. Then run:
+
+```bash
+python3 scripts/perf/f8_envelope.py gate base.json candidate.json
+```
+
+The gate fails unless both receipts are valid, quiet and distinct (different
+commit and binary), ran the same workload, and produced byte-identical output.
+The candidate must meet every gating budget in
+[`f8-budgets.json`](../../reference/benchmarks/f8-budgets.json) on its own;
+a base miss never excuses a candidate miss.
+
+Budgets listed under an envelope's `report_only` keep their target and are
+reported on every receipt, but are held by their guard instead. For 1.0 the
+laptop re-clean p95 is report-only against its 2,000 ms target: every measured
+build misses it, and cutting re-clean cost is post-1.0 work. Its guard,
+`candidate_not_worse_than_base`, requires the candidate's re-clean p95 to be no
+higher than the base's, compared unrounded and without tolerance. Publish the
+gate output, including the target, both observed values and their delta, with
+the release evidence. The server envelope is a published receipt and does not
+gate the release.
 
 ## Pre-tag model-setup ownership gate
 

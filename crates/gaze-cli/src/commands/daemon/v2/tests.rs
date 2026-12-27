@@ -97,6 +97,32 @@ fn assert_error(value: &Value, variant: &str) {
 }
 
 #[test]
+fn processing_a_clean_is_not_session_idle_time() {
+    struct AuditClock(Arc<Mutex<Option<Instant>>>);
+    impl RedactionLogger for AuditClock {
+        fn log(&self, _: &RedactionEntry) -> std::result::Result<(), RedactionLogError> {
+            *self.0.lock().unwrap() = Some(Instant::now());
+            Ok(())
+        }
+    }
+
+    let mut d = daemon();
+    let last_audit = Arc::new(Mutex::new(None));
+    d.pipeline = d
+        .pipeline
+        .with_redaction_logger(AuditClock(last_audit.clone()));
+    for request in [
+        json!({"session_id":"run","text":"first@example.invalid"}),
+        json!({"version":1,"op":"clean","session_id":"run","text":"next@example.invalid"}),
+    ] {
+        let result = send(&mut d, request);
+        assert!(result["clean_text"].is_string());
+        let during_clean = last_audit.lock().unwrap().take().unwrap();
+        assert!(d.sessions["run"].last_seen >= during_clean);
+    }
+}
+
+#[test]
 fn caller_value_too_short_refuses_before_changing_block_state() {
     let mut d = daemon();
     let opened = open(&mut d, "short-record");
@@ -1824,11 +1850,16 @@ fn hits(result: &Value) -> Vec<Value> {
 fn empty_append_cannot_skip_an_unavailable_opf() {
     use std::os::unix::fs::PermissionsExt;
 
-    for (selection, error) in [
-        (&["--safety-net=openai-filter"][..], "ModelUnavailable"),
+    for (selection, error, mismatch) in [
+        (
+            &["--safety-net=openai-filter"][..],
+            "ModelUnavailable",
+            "ModelIntegrityMismatch",
+        ),
         // The registry maps failures after initialization to Runtime.
         (
             &["--safety-net-registry", "--safety-net-add=openai-filter"],
+            "Runtime",
             "Runtime",
         ),
     ] {
@@ -1844,6 +1875,7 @@ fn empty_append_cannot_skip_an_unavailable_opf() {
         let checkpoint = tempfile::tempdir().unwrap();
         std::fs::set_permissions(checkpoint.path(), std::fs::Permissions::from_mode(0o700))
             .unwrap();
+        crate::opf_checkpoint::write_opf_checkpoint_artifacts(checkpoint.path());
         let mut args = selection.to_vec();
         args.extend([
             "--openai-filter-command",
@@ -1866,6 +1898,10 @@ fn empty_append_cannot_skip_an_unavailable_opf() {
         assert_error(&send(&mut d, request.clone()), error);
         assert_eq!(audit_rows(&path, "redaction_log"), rows);
         std::fs::rename(&offline, &opf).unwrap();
+        std::fs::write(checkpoint.path().join("config.json"), b"{ }").unwrap();
+        assert_error(&send(&mut d, request.clone()), mismatch);
+        assert_eq!(audit_rows(&path, "redaction_log"), rows);
+        crate::opf_checkpoint::write_opf_checkpoint_artifacts(checkpoint.path());
         assert_eq!(hits(&send(&mut d, request)), [json!(false), json!(false)]);
     }
 }

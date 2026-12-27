@@ -96,7 +96,9 @@ From an empty checkout with an empty `target/`, run:
 uv run --project scripts/bench --python 3.13 python docs/reference/benchmarks/password-code-credentials/json-separators/verify.py
 ```
 
-The model-free replay verifies all four archives and reproduces 16 scorecards, eight gates, source-cell totals and FP attribution. Exact policy snapshots are committed under `policies/`; their SHA-256 must match both `runner_provenance.policy.sha256` and `parameters.policy_sha256` for every scorecard. Mechanism snapshots are materialized at their recorded repository-relative paths, then the unchanged gate rechecks provenance. Existing files must match exactly. Captured model and rulepack locations inside snapshots are execution metadata; replay does not load models or private artifacts. [Policy manifest](policies.json), [verification receipt](verification.json). Export receipts preserve every observation row.
+The model-free replay verifies all four archives and reproduces 16 scorecards, eight gates, source-cell totals and FP attribution. [Verification receipt](verification.json). Export receipts preserve every observation row.
+
+The [policy manifest](policies.json) retains each execution `sha256` in the filename and checks it against both scorecard provenance fields for every contract. The snapshots replace the original home directory with `~`. Replay checks their bytes against `portable_sha256`, not the execution digest. It materializes only mechanism policies at the recorded relative paths and uses the portable digests only in the in-memory gate inputs. Existing files must match the portable bytes.
 
 ## What the byte comparison measures
 

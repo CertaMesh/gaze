@@ -89,6 +89,29 @@ action = "preserve"
 }
 
 #[test]
+fn failed_audit_does_not_change_the_daemon_manifest() {
+    let (dir, policy) = policy();
+    let path = dir.path().join("audit.db");
+    let mut daemon = Daemon::start_with_args(&policy, &["--audit-db", path.to_str().unwrap()]);
+    let clean = |text: &str| json!({"version":1,"op":"clean","session_id":"run","text":text});
+    daemon.request(json!({"version":1,"op":"open","session_id":"run"}));
+    let first = daemon.request(clean("first@example.invalid"));
+    assert_eq!(first["tokens"].as_array().unwrap().len(), 1);
+    let db = rusqlite::Connection::open(path).unwrap();
+    // Fail after one additional winner has been processed, ignoring conflict losers.
+    db.execute_batch(
+        "CREATE TRIGGER fail BEFORE INSERT ON redaction_log
+         WHEN NEW.conflict_loser = 0 AND (SELECT count(*) FROM redaction_log WHERE conflict_loser = 0) = 2
+         BEGIN SELECT RAISE(ABORT, 'test'); END;",
+    ).unwrap();
+    let failed = daemon.request(clean("second@example.invalid and third@example.invalid"));
+    assert_eq!(failed["error"], "Pipeline");
+    db.execute_batch("DROP TRIGGER fail").unwrap();
+    let next = daemon.request(clean("plain text"));
+    assert_eq!(next["tokens"], first["tokens"]);
+}
+
+#[test]
 fn private_parts_refuse_atomically_then_restore_each_declared_extent() {
     use sha2::{Digest, Sha256};
 
@@ -317,6 +340,37 @@ fn versioned_session_round_trips_two_calls_compaction_and_tool_json() {
             ["error"],
         "SessionMissing"
     );
+}
+
+#[test]
+fn failed_legacy_clean_keeps_the_live_session_at_capacity() {
+    let (dir, policy) = policy();
+    let path = dir.path().join("audit.db");
+    let mut daemon = Daemon::start_with_args(
+        &policy,
+        &["--session-cap", "1", "--audit-db", path.to_str().unwrap()],
+    );
+    daemon.request(json!({"version":1,"op":"open","session_id":"run"}));
+    let first = daemon.request(
+        json!({"version":1,"op":"clean","session_id":"run","text":"first@example.invalid"}),
+    );
+    assert_ne!(first["clean_text"], "first@example.invalid");
+    let db = rusqlite::Connection::open(path).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER fail BEFORE INSERT ON redaction_log
+        WHEN NEW.source != 'daemon.session_eviction' BEGIN SELECT RAISE(ABORT, 'test'); END;",
+    )
+    .unwrap();
+    let request = json!({"session_id":"new","text":"second@example.invalid"});
+    assert_eq!(daemon.request(request.clone())["error"], "Pipeline");
+    db.execute_batch("DROP TRIGGER fail").unwrap();
+    let restore = json!({"version":1,"op":"restore","session_id":"run","text":first["clean_text"]});
+    assert_eq!(
+        daemon.request(restore.clone())["text"],
+        "first@example.invalid"
+    );
+    assert!(daemon.request(request)["clean_text"].is_string());
+    assert_eq!(daemon.request(restore)["error"], "SessionMissing");
 }
 
 #[test]

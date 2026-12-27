@@ -30,6 +30,8 @@ env:
   # Full PR integration until the queue and required checks are activated.
   # Python compares this value exactly; only 'enabled' selects the fast PR lane.
   GAZE_CI_FAST_LANE: ${{ vars.GAZE_CI_FAST_LANE }}
+  # PDF tests skip without pdfium. In CI a missing pdfium must fail them.
+  GAZE_PDFIUM_REQUIRED: '1'
 
 jobs:
   plan:

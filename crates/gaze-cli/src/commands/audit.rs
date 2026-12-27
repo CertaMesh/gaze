@@ -187,22 +187,47 @@ pub(crate) fn export(
 ) -> std::result::Result<(), CliError> {
     let rows = read_rows(&args)?;
     match format {
-        ExportFormat::Jsonl => write_jsonl(rows, output),
+        ExportFormat::Jsonl => match output {
+            None => write_jsonl(rows, io::stdout().lock()),
+            Some(path) => {
+                // Check the opened file before truncation so aliases cannot destroy the log.
+                let source =
+                    same_file::Handle::from_path(args.audit_db).map_err(|_| CliError::Io)?;
+                let file = File::options()
+                    .create(true)
+                    .write(true)
+                    .truncate(false)
+                    .open(path)
+                    .map_err(|_| CliError::Io)?;
+                let mut destination =
+                    same_file::Handle::from_file(file).map_err(|_| CliError::Io)?;
+                if destination == source {
+                    return Err(CliError::Io);
+                }
+                let file = destination.as_file_mut();
+                if file.metadata().map_err(|_| CliError::Io)?.is_file() {
+                    file.set_len(0).map_err(|_| CliError::Io)?;
+                }
+                write_jsonl(rows, file)
+            }
+        },
     }
 }
 
 pub(crate) fn purge(args: PurgeArgs) -> std::result::Result<(), CliError> {
     let before = parse_iso8601_utc_epoch_ms(&args.before)?;
     let logger = SqliteLogger::new(&args.audit_db).map_err(|_| CliError::Pipeline)?;
-    let matched = logger
-        .count_before(before)
-        .map_err(|_| CliError::Pipeline)?;
-    let deleted = if args.dry_run {
-        0
+    let (matched, deleted) = if args.dry_run {
+        let matched = logger
+            .count_before(before)
+            .map_err(|_| CliError::Pipeline)?;
+        (matched, 0)
     } else {
-        logger
+        // A separate count can see an older snapshot than the DELETE.
+        let deleted = logger
             .purge_before(before)
-            .map_err(|_| CliError::Pipeline)?
+            .map_err(|_| CliError::Pipeline)?;
+        (deleted, deleted)
     };
     let json = serde_json::to_string(&PurgeResponse {
         dry_run: args.dry_run,
@@ -330,12 +355,8 @@ fn parse_iso8601_utc_epoch_ms(input: &str) -> std::result::Result<i64, CliError>
 
 fn write_jsonl(
     rows: Vec<AuditLogRow>,
-    output: Option<PathBuf>,
+    mut writer: impl Write,
 ) -> std::result::Result<(), CliError> {
-    let mut writer: Box<dyn Write> = match output {
-        Some(path) => Box::new(File::create(path).map_err(|_| CliError::Io)?),
-        None => Box::new(io::stdout().lock()),
-    };
     for row in rows {
         let row = JsonlRow::try_from(row)?;
         serde_json::to_writer(&mut writer, &row).map_err(|_| CliError::Io)?;

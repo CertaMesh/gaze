@@ -1,4 +1,4 @@
-#![cfg(feature = "safety-net-openai")]
+#![cfg(feature = "opf-test-fixture")]
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -9,6 +9,13 @@ use gaze_audit::{LeakSuspectLogEntry, LeakSuspectLogger, SqliteLogger};
 use serde_json::Value;
 use serial_test::file_serial;
 use tempfile::{tempdir, TempDir};
+
+#[path = "support/opf_checkpoint.rs"]
+mod opf_checkpoint;
+use opf_checkpoint::{
+    opf_checkpoint_digest, opf_fixture_bin, write_opf_checkpoint_artifacts,
+    OPF_CHECKPOINT_DIGEST_ENV,
+};
 
 fn test_subprocess_timeout_ms() -> String {
     let seconds = std::env::var("GAZE_TEST_SUBPROCESS_TIMEOUT_SECS")
@@ -74,25 +81,26 @@ fn checkpoint_dir() -> TempDir {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
     }
+    write_opf_checkpoint_artifacts(dir.path());
     dir
 }
 
 fn clean(args: &[String], input: &str) -> std::process::Output {
-    Command::cargo_bin("gaze")
-        .unwrap()
+    Command::new(opf_fixture_bin())
         .arg("clean")
         .args(args)
+        .env(OPF_CHECKPOINT_DIGEST_ENV, opf_checkpoint_digest())
         .write_stdin(input.as_bytes().to_vec())
         .output()
         .unwrap()
 }
 
 fn clean_with_tolerant_env(args: &[String], input: &str) -> std::process::Output {
-    Command::cargo_bin("gaze")
-        .unwrap()
+    Command::new(opf_fixture_bin())
         .arg("clean")
         .args(args)
         .env("GAZE_ALLOW_TOLERANT", "1")
+        .env(OPF_CHECKPOINT_DIGEST_ENV, opf_checkpoint_digest())
         .write_stdin(input.as_bytes().to_vec())
         .output()
         .unwrap()
@@ -134,6 +142,45 @@ fn explicit_openai_filter_device_reaches_opf_argv() {
     assert!(argv.lines().any(|arg| arg == "cuda"));
 }
 
+#[cfg(unix)]
+#[test]
+#[file_serial(gaze_subprocess)]
+fn opf_receives_the_verified_literal_path_even_with_a_leading_tilde() {
+    use std::os::unix::fs::DirBuilderExt;
+    let cwd = tempdir().unwrap();
+    let home = tempdir().unwrap();
+    let literal = cwd.path().join("~/model");
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&literal)
+        .unwrap();
+    write_opf_checkpoint_artifacts(&literal);
+    fs::create_dir(home.path().join("model")).unwrap();
+    let log = cwd.path().join("opf.args");
+    let (_dir, opf) = write_arg_logging_mock_opf("[]", &log);
+    Command::new(opf_fixture_bin())
+        .current_dir(cwd.path())
+        .env("HOME", home.path())
+        .env(OPF_CHECKPOINT_DIGEST_ENV, opf_checkpoint_digest())
+        .arg("clean")
+        .args(safety_args(&opf, Path::new("~/model")))
+        .write_stdin("Plain text")
+        .assert()
+        .success();
+    let argv = fs::read_to_string(log).unwrap();
+    let path = argv
+        .lines()
+        .skip_while(|arg| *arg != "--checkpoint")
+        .nth(1)
+        .unwrap();
+    assert!(Path::new(path).is_absolute());
+    assert_eq!(
+        fs::canonicalize(path).unwrap(),
+        literal.canonicalize().unwrap()
+    );
+}
+
 #[test]
 #[file_serial(gaze_subprocess)]
 fn auto_openai_filter_device_does_not_inject_opf_device_arg() {
@@ -154,6 +201,151 @@ fn auto_openai_filter_device_does_not_inject_opf_device_arg() {
     );
     let argv = fs::read_to_string(arg_log).unwrap();
     assert!(!argv.lines().any(|arg| arg == "--device"));
+}
+
+fn assert_integrity_refusal(out: &std::process::Output, arg_log: &Path) {
+    assert_eq!(
+        out.status.code(),
+        Some(3),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.stdout.is_empty(), "a refused clean must not answer");
+    let stderr: Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(stderr["error"], "SafetyNet");
+    assert_eq!(stderr["variant"], "ModelIntegrityMismatch");
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("Plain text"));
+    assert!(
+        !arg_log.exists(),
+        "opf must not start on an unverified checkpoint"
+    );
+}
+
+fn clean_with_bin(
+    bin: std::path::PathBuf,
+    args: &[String],
+    digest: Option<String>,
+) -> std::process::Output {
+    let mut command = Command::new(bin);
+    command
+        .arg("clean")
+        .args(args)
+        .env_remove(OPF_CHECKPOINT_DIGEST_ENV);
+    if let Some(digest) = digest {
+        command.env(OPF_CHECKPOINT_DIGEST_ENV, digest);
+    }
+    command
+        .write_stdin(b"Plain text".to_vec())
+        .output()
+        .unwrap()
+}
+
+/// The `gaze` binary ignores the test-only digest variable, whatever features it was built
+/// with, so a stand-in checkpoint is refused before `opf` runs even when the variable names its
+/// exact digest.
+#[test]
+#[file_serial(gaze_subprocess)]
+fn production_binary_ignores_the_test_digest_and_refuses_an_unpinned_checkpoint() {
+    let arg_dir = tempdir().unwrap();
+    let arg_log = arg_dir.path().join("opf.args");
+    let (_opf_dir, opf) = write_arg_logging_mock_opf("[]", &arg_log);
+    let checkpoint = checkpoint_dir();
+    let args = safety_args(&opf, checkpoint.path());
+
+    // Control: the fixture executable accepts this checkpoint under its digest.
+    let accepted = clean_with_bin(opf_fixture_bin(), &args, Some(opf_checkpoint_digest()));
+    assert_eq!(
+        accepted.status.code(),
+        Some(0),
+        "stderr={}",
+        String::from_utf8_lossy(&accepted.stderr)
+    );
+    fs::remove_file(&arg_log).unwrap();
+
+    let out = clean_with_bin(
+        assert_cmd::cargo::cargo_bin("gaze"),
+        &args,
+        Some(opf_checkpoint_digest()),
+    );
+
+    assert_integrity_refusal(&out, &arg_log);
+}
+
+/// Without the digest variable the fixture executable also uses the pin.
+#[test]
+#[file_serial(gaze_subprocess)]
+fn checkpoint_that_is_not_the_pinned_bundle_fails_closed() {
+    let arg_dir = tempdir().unwrap();
+    let arg_log = arg_dir.path().join("opf.args");
+    let (_opf_dir, opf) = write_arg_logging_mock_opf("[]", &arg_log);
+    let checkpoint = checkpoint_dir();
+
+    let out = clean_with_bin(
+        opf_fixture_bin(),
+        &safety_args(&opf, checkpoint.path()),
+        None,
+    );
+
+    assert_integrity_refusal(&out, &arg_log);
+}
+
+#[test]
+#[file_serial(gaze_subprocess)]
+fn corrupted_checkpoint_fails_closed() {
+    let arg_dir = tempdir().unwrap();
+    let arg_log = arg_dir.path().join("opf.args");
+    let (_opf_dir, opf) = write_arg_logging_mock_opf("[]", &arg_log);
+    let checkpoint = checkpoint_dir();
+    fs::write(
+        checkpoint.path().join("model.safetensors"),
+        b"tampered weights",
+    )
+    .unwrap();
+
+    let out = clean(&safety_args(&opf, checkpoint.path()), "Plain text");
+
+    assert_integrity_refusal(&out, &arg_log);
+
+    write_opf_checkpoint_artifacts(checkpoint.path());
+    fs::write(checkpoint.path().join(".extra.safetensors"), b"extra").unwrap();
+    let out = clean(&safety_args(&opf, checkpoint.path()), "Plain text");
+    assert_integrity_refusal(&out, &arg_log);
+}
+
+#[test]
+#[file_serial(gaze_subprocess)]
+fn eval_rechecks_the_checkpoint_between_documents() {
+    let checkpoint = checkpoint_dir();
+    let (dir, opf) = write_mock_opf("[]");
+    let corpus = dir.path().join("corpus.jsonl");
+    fs::write(
+        &corpus,
+        "{\"text\":\"Plain text\",\"spans\":[]}\n".repeat(2),
+    )
+    .unwrap();
+    // Simulate an update after the first successful verification. A second launch
+    // would leave a marker and return a valid response, masking the changed weights.
+    fs::write(
+        &opf,
+        r#"#!/bin/sh
+if [ -e "$WEIGHTS.changed" ]; then touch "$WEIGHTS.reused"; fi
+echo changed > "$WEIGHTS"
+touch "$WEIGHTS.changed"
+cat >/dev/null
+echo '{"text":"Plain text","detected_spans":[]}'
+"#,
+    )
+    .unwrap();
+    let out = Command::new(opf_fixture_bin())
+        .arg("eval")
+        .arg(corpus)
+        .args(safety_args(&opf, checkpoint.path()))
+        .env(OPF_CHECKPOINT_DIGEST_ENV, opf_checkpoint_digest())
+        .env("WEIGHTS", checkpoint.path().join("model.safetensors"))
+        .output()
+        .unwrap();
+    assert!(checkpoint.path().join("model.safetensors.changed").exists());
+    assert_integrity_refusal(&out, &checkpoint.path().join("model.safetensors.reused"));
 }
 
 #[test]

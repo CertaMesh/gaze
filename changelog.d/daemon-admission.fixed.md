@@ -1,0 +1,1 @@
+- A failed first clean in a legacy daemon session no longer evicts another conversation at the session limit.

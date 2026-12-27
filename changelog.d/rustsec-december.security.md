@@ -1,0 +1,1 @@
+- Updated `serde_json` to 1.0.157 and `curve25519-dalek` to 5.1.0 via `ed25519-dalek` 3.0.0 to address four RustSec advisories (#973).

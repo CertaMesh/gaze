@@ -193,40 +193,33 @@ pub(crate) fn run_clean(options: CleanOptions<'_>) -> std::result::Result<(), Cl
         ),
     };
 
-    let entries = wire_ordered_entries(session.snapshot_entries(), &clean_text, &manifest)
-        .into_iter()
-        .map(EntryJson::from)
-        .collect();
     let snapshot: SensitiveSnapshot = session.export().map_err(|_| CliError::Pipeline)?;
-    let session_blob = BASE64.encode(snapshot.into_bytes());
-
-    let response = CleanResponse {
-        clean_text,
-        session_blob,
-        entries,
-        stats: Stats {
-            detections: counter.detections.load(Ordering::Relaxed),
-            locale_chain: locale_chain.to_strings(),
-            dictionaries_loaded: dictionary_stats
-                .into_iter()
-                .map(LoadedDictionaryStats::from)
-                .collect(),
-            context_source: options.context_json.map(|_| "cli".to_string()),
-        },
-        leak_report: LeakReportResponse::from(&leak_report),
-    };
-    // Text mode: the session goes to the owner-only file and stdout carries the
-    // clean text alone, never the session or the raw `entries` values.
-    let stdout = match &options.session_out {
-        Some(session_out) => {
-            session_out.write(&response.session_blob)?;
-            response.clean_text.into_bytes()
-        }
-        None => {
-            let mut json = serde_json::to_vec(&response).map_err(|_| CliError::Pipeline)?;
-            json.push(b'\n');
-            json
-        }
+    let stdout = if let Some(session_out) = &options.session_out {
+        session_out.write(&snapshot)?;
+        clean_text.into_bytes()
+    } else {
+        let entries = wire_ordered_entries(session.snapshot_entries(), &clean_text, &manifest)
+            .into_iter()
+            .map(EntryJson::from)
+            .collect();
+        let response = CleanResponse {
+            clean_text,
+            session_blob: BASE64.encode(snapshot.into_bytes()),
+            entries,
+            stats: Stats {
+                detections: counter.detections.load(Ordering::Relaxed),
+                locale_chain: locale_chain.to_strings(),
+                dictionaries_loaded: dictionary_stats
+                    .into_iter()
+                    .map(LoadedDictionaryStats::from)
+                    .collect(),
+                context_source: options.context_json.map(|_| "cli".to_string()),
+            },
+            leak_report: LeakReportResponse::from(&leak_report),
+        };
+        let mut json = serde_json::to_vec(&response).map_err(|_| CliError::Pipeline)?;
+        json.push(b'\n');
+        json
     };
     // Surface family-class notices only once the clean succeeded: on an error
     // path there is no output, and the notice must not corrupt the single-line
@@ -504,6 +497,31 @@ fn register_openai_filter(
     )
 }
 
+/// Only this integration-test executable may read a digest from the environment.
+#[cfg(feature = "opf-test-fixture")]
+const OPF_FIXTURE_BIN: &str = "gaze-opf-fixture";
+
+/// Verifies the OPF checkpoint against `OPF_CHECKPOINT_BUNDLE_SHA256` before `opf` starts.
+/// The `gaze` binary always uses the pin, whatever features it was built with. Only the
+/// `gaze-opf-fixture` test executable reads a stand-in digest, and it still hashes and
+/// compares the checkpoint files.
+#[cfg(feature = "safety-net-openai")]
+pub(crate) fn pin_opf_checkpoint(
+    config: gaze_recognizers::safety_net::openai_filter::SubprocessOpenAiFilterConfig,
+) -> gaze_recognizers::safety_net::openai_filter::SubprocessOpenAiFilterConfig {
+    #[cfg(feature = "opf-test-fixture")]
+    if option_env!("CARGO_BIN_NAME") == Some(OPF_FIXTURE_BIN) {
+        if let Ok(digest) = std::env::var("GAZE_TEST_OPF_CHECKPOINT_BUNDLE_SHA256") {
+            return config.with_expected_checkpoint_bundle_sha256(digest);
+        }
+    }
+    // In-process daemon unit tests have no fixture executable or environment override.
+    #[cfg(test)]
+    let config = config
+        .with_expected_checkpoint_bundle_sha256(crate::opf_checkpoint::opf_checkpoint_digest());
+    config.with_checkpoint_bundle_sha256_verification(true)
+}
+
 #[cfg(feature = "safety-net-openai")]
 fn openai_filter_config(
     options: &CleanOptions<'_>,
@@ -524,7 +542,7 @@ fn openai_filter_config(
             "--openai-filter-checkpoint or --opf-checkpoint is required for {activation}"
         ))
     })?;
-    let mut config = SubprocessOpenAiFilterConfig::new(command)
+    let mut config = pin_opf_checkpoint(SubprocessOpenAiFilterConfig::new(command))
         .with_checkpoint_path(checkpoint)
         .with_timeout(Duration::from_millis(options.safety_net_timeout_ms))
         .with_max_input_bytes(options.safety_net_input_limit_bytes);

@@ -1,0 +1,1 @@
+- Updated the benchmark validator’s build-time TLS dependencies and the isolated Dylint toolchain’s JSON, URL and zlib dependencies. These updates do not change the shipped Gaze binary.

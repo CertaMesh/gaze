@@ -1,0 +1,1 @@
+- `gaze mcp serve` refuses a duplicate call ID when another server has already recorded it in the same journal, preserving the original audit entry.

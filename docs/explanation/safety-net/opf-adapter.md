@@ -107,6 +107,15 @@ spawn:
 
 The `group_writable_checkpoint_file_fails_closed` test pins the perm rule.
 
+The `gaze` CLI also compares the checkpoint with the pinned bundle digest before
+every `opf` launch and refuses any other checkpoint with
+`ModelIntegrityMismatch`, including extra `*.safetensors` shards. A checkpoint
+you fine-tuned or converted yourself therefore does not run from the command
+line, and the CLI has no option to accept another digest. A library caller that
+ships its own checkpoint passes its bundle digest to
+`SubprocessOpenAiFilterConfig::with_expected_checkpoint_bundle_sha256`, which
+turns the same check on against that digest.
+
 ## Class mapping
 
 `map_openai_label` accepts the closed set `private_person`,

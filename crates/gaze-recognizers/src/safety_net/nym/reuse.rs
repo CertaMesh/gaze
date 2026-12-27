@@ -63,6 +63,8 @@ struct Cache {
     verify: bool,
     #[cfg(feature = "test-support")]
     verified: usize,
+    #[cfg(feature = "test-support")]
+    verified_twins: usize,
 }
 
 thread_local! {
@@ -138,6 +140,16 @@ pub(super) fn verified_window() {
 #[cfg(feature = "test-support")]
 pub(super) fn verified_windows() -> usize {
     ACTIVE.with(|slot| slot.borrow().as_ref().unwrap().verified)
+}
+
+#[cfg(feature = "test-support")]
+pub(super) fn verified_twin() {
+    ACTIVE.with(|slot| slot.borrow_mut().as_mut().unwrap().verified_twins += 1);
+}
+
+#[cfg(feature = "test-support")]
+pub(super) fn verified_twins() -> usize {
+    ACTIVE.with(|slot| slot.borrow().as_ref().unwrap().verified_twins)
 }
 
 impl Drop for InferenceRequest {

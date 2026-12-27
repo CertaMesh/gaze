@@ -533,6 +533,7 @@ fn clean_command<S: AsRef<std::ffi::OsStr>>(program: &str, args: &[S]) -> Result
         "LC_ALL",
         "CI",
         "GITHUB_ACTIONS",
+        "GAZE_PDFIUM_REQUIRED",
         "TERM",
         "COLORTERM",
     ] {
