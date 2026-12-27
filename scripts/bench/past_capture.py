@@ -73,7 +73,8 @@ def key(*, harness_root, release_root, args, binary, probe, receipt, spec,
                           'policy_dependencies': dependencies, 'model_bundles': bundles}}
 
 
-def effective_inputs(harness_root, release_root, args, binary, probe, parameters, environment):
+def effective_inputs(harness_root, release_root, args, binary, probe, parameters, environment,
+                     *, fresh_inventory=False):
     import run_no_opf_benchmark as runner
     # Initially qualify the same policy-driven native producer as the base cache.
     # Older config-specific model defaults do not have a complete input closure.
@@ -108,7 +109,8 @@ def effective_inputs(harness_root, release_root, args, binary, probe, parameters
         models['bundle:' + name] = Path(path).expanduser()
     dependencies = agentic.policy_dependency_provenance(policy_path, release_root, policy)
     inputs = identity.snapshot(files=files, models=models, environment=environment,
-                               runtime=identity.native_runtime({'detector': binary, 'validator': probe}))
+                               runtime=identity.native_runtime({'detector': binary, 'validator': probe},
+                                                               fresh_inventory=fresh_inventory))
     return inputs, dependencies
 
 

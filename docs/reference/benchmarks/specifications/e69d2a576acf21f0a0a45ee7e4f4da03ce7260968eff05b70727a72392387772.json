@@ -1,5 +1,5 @@
 {
-  "id": "gaze-benchmark-v1:107537d5e2712e88d9b0cff4fd547a8f19dc950f76f92d3b3f9e5c883578bfba",
+  "id": "gaze-benchmark-v1:e69d2a576acf21f0a0a45ee7e4f4da03ce7260968eff05b70727a72392387772",
   "schema_version": 1,
   "inputs": {
     "corpus_sha256": "11614c80f6d0fe78feb4c592fc9674efac08d73fe5549ad1bed8dd057b7592d2",
@@ -113,7 +113,7 @@
       "scripts/bench/opf-bench-scorer.py": "352cc88ebb06847797f6bc14920af7db9bcc4fc0930d03c3054bd22828398880",
       "scripts/bench/opf_daemon.py": "afb3eeae8d83732b44b25b17e748266b0d06380d878769149c2735ce65de5544",
       "scripts/bench/outcome_counters.py": "24576bdf85b9295a2f5475f0a72f5262088dd3f29489a2c34e005911aec801f4",
-      "scripts/bench/past_capture.py": "57a1f6bf66c58355689aa4505a7e459efff77a028720e07ec4469e6bad3a3c08",
+      "scripts/bench/past_capture.py": "2583965114d2467a6602c7210717013be1703e405a7c49c1227dd97c97eed7cd",
       "scripts/bench/pdf_document_layer.py": "edaa8b2f39c5f1990e231c2f913e477672125df32b03f95f2946209a886c0ffd",
       "scripts/bench/perf_attribution.py": "3d37924d2793be53be10fb006f123cc943bbd42819dc409553834d3624154a36",
       "scripts/bench/perf_hook_deletion.py": "0d6bc63174bd85ca840460a11eb8a8b91239e6f9d876a24e220ccb77b6388b1e",
@@ -152,7 +152,7 @@
       "scripts/bench/replay_enumeration_proof.py": "103430afee59a9928a1968c5040aac3c1d4d7a452e86213cd98b41ae1211ab03",
       "scripts/bench/report_metrics.py": "d6ddad2563f608a812103b1b28ac90d0ae76c9dc83744c19ed954f4f662b2081",
       "scripts/bench/rescore.py": "4d268d104ab2abe816e891f132f1d165054ccd1e14f11499d7a05b07811945cf",
-      "scripts/bench/rescore_past_release.py": "de5b86d50b33369ef0195ecf1d77cdafdcba9ee52a8d51b62d5488dc137e59c2",
+      "scripts/bench/rescore_past_release.py": "0e0551eebd896f1e7a9d8140d3f98acd60a13d6c5c3ca84ebcfda76d3c99cd11",
       "scripts/bench/rescore_safety_net.py": "cf19c2a4962744cd2eceb73c7e2fedfc7b706137b11463e99e195df0477437aa",
       "scripts/bench/run_no_opf_benchmark.py": "a872bb319a3c314b8c0068b21b5cb53d818455f005450702ce271a59a5cb5d5c",
       "scripts/bench/safety_net_bench_lib.py": "7586e9e22542bfb543c79a172ee693767921929d4ebd3bf2eb7afbdee16f0566",

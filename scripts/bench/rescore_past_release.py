@@ -289,7 +289,9 @@ def _run(args: argparse.Namespace) -> Path:
     evidence = stages.CURRENT.get()
 
     def identity_inputs():
-        return past_capture.effective_inputs(HARNESS_ROOT, release_root, args, binary, probe, parameters, environment)
+        # An identity capture is always fresh, so it may use the Darwin inventory that cache reuse may not.
+        return past_capture.effective_inputs(HARNESS_ROOT, release_root, args, binary, probe, parameters,
+                                             environment, fresh_inventory=True)
 
     if identity is not None:
         registered = HARNESS_ROOT / 'docs/reference/benchmarks/specifications' / (spec['id'].split(':')[1] + '.json')
