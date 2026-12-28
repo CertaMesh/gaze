@@ -16,6 +16,10 @@ silent runtime mismatches. The
 [API stability and semver policy](docs/reference/api-stability.md) lists what
 stays stable from 1.0.
 
+The 1.0.0 prereleases, starting with 1.0.0-beta.1, preview that promise. A
+later 1.0.0 prerelease may still change a stable surface; each change is listed
+here. The promise binds from the final 1.0.0.
+
 Upgrades must preserve reliability, reversibility, agentic fit, trust and
 integration ease. Older minor-version manifests must restore on newer minors;
 there are no exceptions.
@@ -29,7 +33,11 @@ This is a critical defect. Never re-tokenize stored manifests to migrate.
 
 ---
 
-## v0.17.x → unreleased
+## v0.17.x → v1.0.0-beta.1
+
+Cargo selects a prerelease only when you name it, for example
+`gaze-pii = "1.0.0-beta.1"` or `cargo install gaze-cli --version 1.0.0-beta.1`.
+A requirement such as `gaze-pii = "0.17"` keeps resolving to v0.17.
 
 ### Upgrade order
 
@@ -77,8 +85,44 @@ can surface as `Runtime` instead. To diagnose either generic error, set
   there at runtime. Extra `.safetensors` files also cause a refusal because OPF
   opens every weight shard in the directory.
 
-Gaze reads the full checkpoint before each OPF launch, including subsequent
-documents in a batch. Detection output with the pinned checkpoint does not change.
+Gaze reads the full checkpoint, including the 2.8 GB `model.safetensors`, before
+each OPF launch, including subsequent documents in a batch, so each OPF check
+starts more slowly than in v0.17. Detection output with the pinned checkpoint
+does not change.
+
+### Behavior change: agents see almost no ordinary PDF text
+
+`gaze document clean` and the MCP `gaze_read_file` tool now replace all text
+extracted from a PDF with reversible tokens, including headings and ordinary
+prose, not only the values Gaze recognizes. This applies to scanned PDFs as
+well. The agent can no longer read or summarize a PDF's prose; it sees tokens
+and whitespace. There is no opt-out. `report.json` counts the extra
+`Custom:document_text` tokens, which do not indicate a PII finding.
+
+PDF bundles add an owner-only `owner/session.json`. Restore with
+`gaze restore --session-file safe-bundle/owner/session.json`. Gaze refuses to
+replace an existing `session.json`, so clean a PDF again into a fresh owner
+directory. See [ingest documents](docs/how-to/document/ingest-documents.md).
+
+PNG and JPEG images are not covered by this change. Their OCR text goes through
+ordinary detection, so a name that detection misses in a scanned image stays
+readable in `clean.md`. Review image output before you share it, or convert the
+scan to PDF first.
+
+### Behavior change: more memory on busy servers
+
+The Nym safety net now scores a request's windows on two worker threads, and
+Nym runs from concurrent requests no longer wait for each other. On the F8
+laptop envelope this saves 204 ms on the slowest turns (p99) for 133 MB more
+resident memory. A server that handles several requests at once can use more
+memory than with v0.17. Measure your peak resident memory before you switch
+traffic. The CLI, daemon and proxy have no setting for the worker count;
+library callers can lower it with `NymConfig::with_window_workers`, or with
+`GAZE_NYM_WINDOW_WORKERS` through `NymConfig::from_env`.
+
+Re-cleaning a whole conversation still takes about 2.9 seconds at p95 on the
+laptop envelope, against a 2-second target. Faster re-cleaning is planned after
+v1.0.
 
 ### Action required: build with Rust 1.100 or later
 

@@ -1,7 +1,9 @@
 - The Nym safety net now scores a request's uncached windows on two worker
   threads that share one ONNX Runtime session, instead of one window at a time.
-  On the F8 laptop envelope this cuts a warm daemon turn's p50 by about 60 ms
-  and p99 by about 200 ms, for about 130 MB more resident memory. Piece scores
+  Nym runs from concurrent requests no longer wait for each other either, so a
+  server that handles several requests at once can use more memory than
+  before. On the F8 laptop envelope this cuts a warm daemon turn's p50 by about
+  60 ms and its p99 by 204 ms, for 133 MB more resident memory. Piece scores
   are bit-identical at 1, 2 and 4 workers; the proof is in
   `docs/reference/benchmarks/gates/nym-window-workers/`. Set the count with
   `NymConfig::with_window_workers`, or with `GAZE_NYM_WINDOW_WORKERS` for
