@@ -20,8 +20,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: deliberate-bugs-slow-test-mutation
-  cancel-in-progress: true
+  # One group per commit: a later push must not cancel a run still timing.
+  group: deliberate-bugs-slow-test-mutation-${{ github.sha }}
+  cancel-in-progress: false
 
 env:
   CARGO_BUILD_JOBS: '4'
@@ -36,6 +37,8 @@ jobs:
     outputs:
       mutants: ${{ steps.list.outputs.mutants }}
       run_mutants: ${{ steps.list.outputs.run_mutants }}
+      run_timing: ${{ steps.list.outputs.run_timing }}
+      run_sweep: ${{ steps.list.outputs.run_sweep }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
@@ -48,6 +51,10 @@ jobs:
         run: |
           python3 -I .github/deliberate-bugs/hand_mutants.py check
           echo "mutants=$(python3 -I .github/deliberate-bugs/hand_mutants.py list)" >> "$GITHUB_OUTPUT"
+          for flag in TIMING SWEEP; do
+            if [ -f .github/deliberate-bugs/RUN_$flag ]; then v=true; else v=false; fi
+            echo "run_$(echo $flag | tr A-Z a-z)=$v" >> "$GITHUB_OUTPUT"
+          done
           if [ -f .github/deliberate-bugs/RUN_MUTANTS ]; then
             echo run_mutants=true >> "$GITHUB_OUTPUT"
           else
@@ -76,6 +83,8 @@ jobs:
 
   timing:
     name: "No bug: CI-profile timing, debug, old then new"
+    needs: baseline
+    if: ${{ needs.baseline.outputs.run_timing == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 350
     steps:
@@ -110,6 +119,48 @@ jobs:
         with:
           name: timing
           path: timing/
+          retention-days: 14
+
+  sweep:
+    name: "No bug: cost per case by batch size, one thread, release"
+    needs: baseline
+    if: ${{ needs.baseline.outputs.run_sweep == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # 1.100.1
+        with:
+          toolchain: 1.100.1
+      - name: Build test binaries
+        run: cargo test --locked --release -p gaze-assembly -p gaze-recognizers --no-run
+      - name: Time one test per batch size on one thread
+        env:
+          DIAG_WORKERS: '1'
+        run: |
+          set -u
+          sweep() {
+            package=$1 binary=$2 test=$3; shift 3
+            for size in "$@"; do
+              start=$(date +%s.%N)
+              DIAG_BATCH=$size timeout 3600 cargo test --locked --release -p "$package" --test "$binary" -- "$test" --exact --nocapture > "sweep-$binary-$size.log" 2>&1
+              code=$?
+              end=$(date +%s.%N)
+              printf 'SWEEP\t%s\t%s\t%s\texit=%s\t%.1f s\n' "$binary" "$test" "$size" "$code" "$(echo "$end - $start" | bc)" | tee -a sweep.tsv
+              grep '^DIAG\|DIAG ' "sweep-$binary-$size.log" | sed 's/^.*DIAG/DIAG/' || true
+            done
+          }
+          sweep gaze-recognizers default_ignorable_boundaries separator_beside_a_value_is_protected 1 4 16 64 240
+          sweep gaze-recognizers old_default_ignorable_boundaries every_default_ignorable_preserves_value_boundaries 0
+          sweep gaze-assembly card_prefix_enumeration no_card_digit_survives_any_prefix 4 16 64 256
+          sweep gaze-assembly old_card_prefix_enumeration no_card_digit_survives_any_prefix 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ always() }}
+        with:
+          name: sweep
+          path: sweep*
           retention-days: 14
 
   mutants:

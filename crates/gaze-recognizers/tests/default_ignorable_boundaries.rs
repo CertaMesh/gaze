@@ -61,7 +61,10 @@ const DEFAULT_IGNORABLE: [(u32, u32); 17] = [
 const INVENTORY_SCALARS: usize = 4_174;
 const BESIDE_CASES: usize = 41_740;
 const INSIDE_CASES: usize = 20_870;
-const BATCH_CASES: usize = 240;
+// DIAGNOSTIC, experiment branch only: DIAG_BATCH and DIAG_WORKERS override batch size and threads.
+fn batch_cases() -> usize {
+    std::env::var("DIAG_BATCH").ok().and_then(|v| v.parse().ok()).unwrap_or(240)
+}
 /// More than the widest cue window (64 characters) any core or locale rulepack configures.
 const CASE_GAP_LINES: usize = 66;
 const SWEEP_ID: &str = "manifest_sweep";
@@ -420,6 +423,7 @@ fn parallel<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec
     let workers = std::thread::available_parallelism()
         .map_or(1, |count| count.get())
         .clamp(1, 16)
+        .min(std::env::var("DIAG_WORKERS").ok().and_then(|v| v.parse().ok()).unwrap_or(16))
         .min(items.len().max(1));
     let next = AtomicUsize::new(0);
     let (next, work) = (&next, &work);
@@ -455,9 +459,9 @@ fn parallel<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec
 /// not protected.
 fn assert_protected(what: &str, cases: &[Case]) {
     let batches: Vec<(usize, &[Case])> = cases
-        .chunks(BATCH_CASES)
+        .chunks(batch_cases())
         .enumerate()
-        .map(|(chunk, batch)| (chunk * BATCH_CASES, batch))
+        .map(|(chunk, batch)| (chunk * batch_cases(), batch))
         .collect();
     let failures: Vec<(usize, String)> = parallel(&batches, |(first, batch)| {
         unprotected_in(batch)

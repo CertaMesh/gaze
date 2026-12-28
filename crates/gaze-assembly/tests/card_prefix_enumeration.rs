@@ -48,7 +48,10 @@ const CARDS: [&str; 4] = [
     "4111 1111 1111 1111 003",
 ];
 const TAIL_CARD: &str = "4111 1111 1111 1111";
-const BATCH_CASES: usize = 256;
+// DIAGNOSTIC, experiment branch only: DIAG_BATCH and DIAG_WORKERS override batch size and threads.
+fn batch_cases() -> usize {
+    std::env::var("DIAG_BATCH").ok().and_then(|v| v.parse().ok()).unwrap_or(256)
+}
 /// More than the widest cue window (64 characters) any core or locale rulepack configures.
 const CASE_GAP_LINES: usize = 66;
 const SWEEP_ID: &str = "manifest_sweep";
@@ -377,6 +380,7 @@ fn parallel<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec
     let workers = std::thread::available_parallelism()
         .map_or(1, |count| count.get())
         .clamp(1, 16)
+        .min(std::env::var("DIAG_WORKERS").ok().and_then(|v| v.parse().ok()).unwrap_or(16))
         .min(items.len().max(1));
     let next = AtomicUsize::new(0);
     let (next, work) = (&next, &work);
@@ -435,9 +439,9 @@ fn pipeline_failures(groups: &[(String, Vec<Case>)]) -> Vec<(usize, usize, Strin
         .enumerate()
         .flat_map(|(group, (_, cases))| {
             cases
-                .chunks(BATCH_CASES)
+                .chunks(batch_cases())
                 .enumerate()
-                .map(move |(chunk, batch)| (group, chunk * BATCH_CASES, batch))
+                .map(move |(chunk, batch)| (group, chunk * batch_cases(), batch))
         })
         .collect();
     parallel(&batches, |(group, first, batch)| {
@@ -463,7 +467,7 @@ fn scan_failures(groups: &[(String, Vec<Case>)]) -> Vec<(usize, usize, String)> 
                 .map(move |(index, case)| (group, index, case))
         })
         .collect();
-    let chunks: Vec<&[(usize, usize, &Case)]> = all.chunks(BATCH_CASES).collect();
+    let chunks: Vec<&[(usize, usize, &Case)]> = all.chunks(batch_cases()).collect();
     parallel(&chunks, |chunk| {
         chunk
             .iter()
