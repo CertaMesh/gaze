@@ -81,13 +81,16 @@ def declares_breaking(diff):
 def release_type(declared, base_version, head_version):
     """`major` lets cargo-semver-checks accept a break; `minor` fails on one.
 
-    Before 1.0 and during a prerelease such as 1.0.0-beta.1, a declared break
-    is admitted. From a final 1.0, only a major bump admits one.
+    Before 1.0 and during a prerelease of a new major version, such as
+    1.0.0-beta.1, a declared break is admitted. A prerelease of a minor or
+    patch release, such as 1.1.0-beta.1, is not: from a final 1.0, only a
+    major bump admits a break.
     """
     base_major, head_major = (int(v.split('.')[0]) for v in (base_version, head_version))
     if head_major > base_major:
         return 'major'
-    if head_major == 0 or '-' in head_version:
+    core, _, pre = head_version.partition('-')
+    if head_major == 0 or (pre and core.split('.')[1:] == ['0', '0']):
         return 'major' if declared else 'minor'
     return 'minor'
 

@@ -14,6 +14,11 @@ class ReleaseType(unittest.TestCase):
         self.assertEqual(gate.release_type(True, '1.0.0-beta.1', '1.0.0-beta.1'), 'major')
         self.assertEqual(gate.release_type(True, '1.0.0-beta.1', '1.0.0-beta.2'), 'major')
 
+    def test_a_minor_or_patch_prerelease_admits_no_break(self):
+        self.assertEqual(gate.release_type(True, '1.0.0', '1.1.0-beta.1'), 'minor')
+        self.assertEqual(gate.release_type(True, '1.0.0', '1.0.1-rc.1'), 'minor')
+        self.assertEqual(gate.release_type(True, '1.1.0-beta.1', '1.1.0'), 'minor')
+
     def test_from_one_point_zero_only_a_major_bump_admits_a_break(self):
         self.assertEqual(gate.release_type(True, '0.17.0', '1.0.0'), 'major')
         self.assertEqual(gate.release_type(True, '1.0.0-beta.2', '1.0.0'), 'minor')
