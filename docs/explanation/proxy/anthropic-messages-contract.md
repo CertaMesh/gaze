@@ -98,13 +98,13 @@ as controls; mutable owner payload is pseudonymized through the session.
 | `system` | A string or a nonempty array of text blocks. Text is pseudonymized. |
 | `messages` | An array of `user` or `assistant` objects. `content` is a string or nonempty block array. |
 | `text` | `text` is pseudonymized. |
-| `tool_use` | `id` and `name` are controls. Object keys and string values in `input` are pseudonymized recursively; mutable numeric leaves are rejected. |
+| `tool_use` | `id` and `name` are controls. Object keys and string values in `input` are pseudonymized recursively. A number that no rule or configured net detects passes with its original spelling. A detected number refuses with `json_number_no_text_only_path`, because a token would change its type. Numbers and short strings are also [read with their field name](proxy-runtime.md#field-names-in-structured-requests). |
 | `tool_result` | `tool_use_id` is a control. String or block-array `content` follows the same protection rules; optional `is_error` is Boolean. |
 | `document` | Text/content sources, title, and context are protected. Base64, file, URL, and other opaque sources return `OpaqueMediaUninspected` (`422`). |
 | `search_result` and `custom_content` | Their admitted title, context, text, and content payload fields are protected; controls remain closed. |
 | `thinking` and `redacted_thinking` | Signed or encrypted bytes are retained exactly. Already-issued manifest tokens may remain pseudonymized, but any owner PII that would require changing signed bytes returns `SignedMutationRequired` (`502`). Malformed signed surfaces fail closed. |
 | `image` or another opaque/unknown block | Rejected with `OpaqueMediaUninspected` (`422`) or `InvalidRequestFormat` (`400`); it is never skipped or forwarded uninspected. |
-| `tools` | Definitions use a closed schema. Descriptions plus admitted schema property names, descriptions, and enum strings are protected; tool names and structural schema controls are validated. |
+| `tools` | Definitions use a closed schema. Descriptions plus admitted schema property names, descriptions, and enum strings are protected; tool names and structural schema controls are validated. `const` and `enum` literals are also read with their property name, and refuse if a rule detects them. |
 
 ### Claude Code request options
 

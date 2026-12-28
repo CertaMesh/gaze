@@ -1,0 +1,1 @@
+- The proxy contract and runtime guides describe how numbers, short strings and object keys are read with their field names, and the 1.0 limitations list the positions that are not.

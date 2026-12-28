@@ -50,9 +50,12 @@ Adapters implement `ProviderAdapter`:
 - `request_pii_surfaces(body)` returns `RequestSurfaces`, containing mutable
   string leaves and their optional parsed field provenance. Numbers are not
   rewrite targets. The outbound residual scan still controls numeric admission.
-  Paths share ancestor storage, and no production recognizer consumes the field
-  context yet. Token-separated fragments carry `FieldContext::Fragment` with
-  their original leaf byte offsets, rather than a complete-scalar claim.
+  Paths share ancestor storage. The bundled
+  [`field_labelled` recognizers](../detection/outcomes.md#field-labelled-record-ids)
+  bind this context, and the proxy uses the path to
+  [read a value with its field name](#field-names-in-structured-requests).
+  Token-separated fragments carry `FieldContext::Fragment` with their original
+  leaf byte offsets, rather than a complete-scalar claim.
 - `response_pii_surfaces(body)` returns mutable text leaves to restore on the
   owner-visible response.
 - `sse_event_pii_surfaces(event)` handles provider-native event payloads.
@@ -131,6 +134,31 @@ OpenAI detects `json_object` / `json_schema` in `response_format.type`
 | OpenAI | `messages[].content`, `system`, `tool_calls[].function.arguments`, `input` | `choices[].message.content`, `choices[].message.tool_calls[].function.arguments`, `output` | `choices[].delta.content`, `choices[].delta.tool_calls[].function.arguments` (keyed by choice `index` and tool call `index`); Responses API `response.output_text.delta`, `response.function_call_arguments.delta` and their `.done`, output item, content part and `response.completed` events |
 | Anthropic | Strict, schema-aware Messages codec; see the [public contract](anthropic-messages-contract.md) | Strict, schema-aware Messages codec; see the [public contract](anthropic-messages-contract.md) | Strict lifecycle with proved replay; see the [public contract](anthropic-messages-contract.md) |
 | Gemini | `contents[].parts[].text`, `functionCall.args`, `functionResponse.response`, `systemInstruction.parts[].text` | `candidates[].content.parts[].text`, `functionCall.args` | same parts shape per chunk; text keyed by candidate `index` |
+
+### Field names in structured requests
+
+A text rule can need a label beside the value: `12025550142` alone is any
+number, `"phone": 12025550142` is a phone number. On every route the proxy
+therefore checks a scalar alone and then beside its field name.
+
+- The field name is the nearest object key; array indices are skipped. When that
+  key only qualifies its parent (`id`, `value`, `values`, `number`, `num`, `no`,
+  `nr`, `const`, `enum`, `items`, `anyOf`, `oneOf`, `allOf`), the nearest ancestor
+  that names something is checked too, as in `{"phone": {"value": …}}`.
+- Numbers run the full policy. An integer written with a sign, a zero fraction or
+  an exponent is also checked as plain digits, up to 40. A hit refuses with
+  `json_number_no_text_only_path`.
+- Strings of at most 256 bytes that contain a digit run rules only. A hit is
+  tokenized in place and restored like any other value; the name never changes.
+  Where the route cannot rewrite the string, the request refuses with
+  `no_safe_rendering`, or `ControlWouldMutate` for an Anthropic schema literal.
+- Object keys are checked by rules only. The Anthropic route tokenizes a detected
+  key. The OpenAI and Gemini routes rewrite values only, so they refuse with
+  `no_safe_rendering`. Tokens the session issued pass.
+
+These checks have byte budgets that are charged before each check. A request
+past a budget refuses with `UnsupportedCoverage`, or for keys with
+`ResidualExpansionLimitExceeded`.
 
 The legacy OpenAI and Gemini adapters walk tool and function objects as native
 JSON without provider-shape transcoding. The strict Anthropic direct profile is
