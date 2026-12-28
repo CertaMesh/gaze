@@ -36,8 +36,11 @@ This is a critical defect. Never re-tokenize stored manifests to migrate.
 ## v0.17.x → v1.0.0-beta.1
 
 Cargo selects a prerelease only when you name it, for example
-`gaze-pii = "1.0.0-beta.1"` or `cargo install gaze-cli --version 1.0.0-beta.1`.
-A requirement such as `gaze-pii = "0.17"` keeps resolving to v0.17.
+`gaze-pii = "=1.0.0-beta.1"` or
+`cargo install gaze-cli --locked --version 1.0.0-beta.1`. A requirement such
+as `gaze-pii = "0.17"` keeps resolving to v0.17. Pin the beta exactly with `=`
+and install with `--locked`: a plain `"1.0.0-beta.1"` also matches later
+betas, which may still change stable surfaces.
 
 ### Upgrade order
 
@@ -85,8 +88,8 @@ can surface as `Runtime` instead. To diagnose either generic error, set
   there at runtime. Extra `.safetensors` files also cause a refusal because OPF
   opens every weight shard in the directory.
 
-Gaze reads the full checkpoint, including the 2.8 GB `model.safetensors`, before
-each OPF launch, including subsequent documents in a batch, so each OPF check
+The CLI reads the full checkpoint, including the 2.8 GB `model.safetensors`,
+before each OPF launch, including subsequent documents in a batch, so each OPF check
 starts more slowly than in v0.17. Detection output with the pinned checkpoint
 does not change.
 
@@ -106,21 +109,23 @@ directory. See [ingest documents](docs/how-to/document/ingest-documents.md).
 
 PNG and JPEG images are not covered by this change. Their OCR text goes through
 ordinary detection, so a name that detection misses in a scanned image stays
-readable in `clean.md`. Review image output before you share it, or convert the
-scan to PDF first.
+readable in `clean.md`. Review image output before you share it, or convert a
+single-page scan to PDF first.
 
 ### Behavior change: more memory on busy servers
 
 The Nym safety net now scores a request's windows on two worker threads, and
 Nym runs from concurrent requests no longer wait for each other. On the F8
-laptop envelope this saves 204 ms on the slowest turns (p99) for 133 MB more
-resident memory. A server that handles several requests at once can use more
+laptop envelope this cuts p99 turn latency by 204 ms for 133 MB more resident
+memory. A server that handles several requests at once can use more
 memory than with v0.17. Measure your peak resident memory before you switch
 traffic. The CLI, daemon and proxy have no setting for the worker count;
 library callers can lower it with `NymConfig::with_window_workers`, or with
 `GAZE_NYM_WINDOW_WORKERS` through `NymConfig::from_env`.
 
-Re-cleaning a whole conversation still takes about 2.9 seconds at p95 on the
+### Known limitation: re-cleaning misses its target
+
+Re-cleaning a whole conversation takes about 2.9 seconds at p95 on the F8
 laptop envelope, against a 2-second target. Faster re-cleaning is planned after
 v1.0.
 

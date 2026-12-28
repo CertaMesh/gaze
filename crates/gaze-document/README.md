@@ -18,7 +18,7 @@ gaze-document = "1.0.0-beta.1"
 ### CLI
 
 ```bash
-cargo install gaze-cli --version 1.0.0-beta.1 --features document
+cargo install gaze-cli --locked --version 1.0.0-beta.1 --features document
 ```
 
 The `document` feature is opt-in on `gaze-cli` so the default install stays

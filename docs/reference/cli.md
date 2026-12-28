@@ -278,7 +278,7 @@ prose and headings. You cannot turn this off. A notice goes to stderr so stdout
 remains a single JSON summary.
 
 ```sh
-cargo install gaze-cli --version 1.0.0-beta.1 --features document
+cargo install gaze-cli --locked --version 1.0.0-beta.1 --features document
 
 # Convenience shorthand: creates ./safe-bundle/agent and ./safe-bundle/owner.
 gaze document clean ./invoice.pdf --out ./safe-bundle/
@@ -310,7 +310,7 @@ The supported inputs are `.png`, `.jpg`, `.jpeg`, and single-page `.pdf`. The
 | `serve` | Run stdio MCP with agent-tier `gaze_read_file` and `gaze_read_text`. Each connection has its own memory-only Session. |
 
 ```sh
-cargo install gaze-cli --version 1.0.0-beta.1 --features mcp,document
+cargo install gaze-cli --locked --version 1.0.0-beta.1 --features mcp,document
 gaze mcp install --client=claude-code
 gaze mcp doctor
 gaze mcp serve

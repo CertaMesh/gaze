@@ -19,7 +19,7 @@ raw input or backtraces into caller logs.
 Install from crates.io:
 
 ```console
-$ cargo install gaze-cli --version 1.0.0-beta.1
+$ cargo install gaze-cli --locked --version 1.0.0-beta.1
 ```
 
 Build from the workspace root:
@@ -331,7 +331,7 @@ it; the v0.17.0 binaries and a default Cargo install omit it. To build it from
 source:
 
 ```console
-$ cargo install gaze-cli --version 1.0.0-beta.1 --features mcp
+$ cargo install gaze-cli --locked --version 1.0.0-beta.1 --features mcp
 $ gaze mcp install --client=claude-code
 $ gaze mcp doctor
 ```

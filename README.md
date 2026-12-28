@@ -81,7 +81,7 @@ Try this in Bash with Rust and `jq` installed. Setup downloads the pinned
 models. The example simulates a reply locally, without calling an AI service.
 
 ```sh
-cargo install gaze-cli --version 1.0.0-beta.1
+cargo install gaze-cli --locked --version 1.0.0-beta.1
 gaze setup --non-interactive
 result=$(printf 'From: %s %s <%s@%s>' Ada Example ada example.invalid | gaze clean --policy gaze.toml)
 jq -r .clean_text <<< "$result"
@@ -137,7 +137,7 @@ Install the CLI from crates.io. Cargo installs a prerelease only when you name
 its version:
 
 ```sh
-cargo install gaze-cli --version 1.0.0-beta.1
+cargo install gaze-cli --locked --version 1.0.0-beta.1
 ```
 
 Or build from source (latest `main`, or to enable extra features):
@@ -149,7 +149,7 @@ cargo install --path crates/gaze-cli
 ```
 
 The [release workflow](.github/workflows/release-build.yml) builds these binaries
-with a matching `.sha256` file and the `mcp` feature. The
+with a matching `.sha256` file and the `document`, `mcp` and `proxy` features. The
 [v0.17.0 release](https://github.com/CertaMesh/gaze/releases/tag/v0.17.0)
 has only the first two targets and does not include MCP.
 

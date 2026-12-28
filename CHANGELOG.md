@@ -375,10 +375,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.0.0-beta.1] - 2027-01-05
 
 v1.0.0-beta.1 previews the 1.0 contract: output is restorable or refused,
-never one-way unless a caller chooses `redact`, and proxy restore reaches only
-the tools you declare. The [API stability and semver policy](docs/reference/api-stability.md)
+never one-way unless a policy chooses a one-way action such as `redact` or
+`generalize`, and proxy restore reaches only the tools you declare. The [API stability and semver policy](docs/reference/api-stability.md)
 states what stays stable; it binds from the final 1.0.0. Cargo installs this
-prerelease only when you name its version. Read [UPGRADE.md](UPGRADE.md) before
+prerelease only when you name its version; install it with `--locked` so a later
+beta does not replace its dependencies. Read [UPGRADE.md](UPGRADE.md) before
 upgrading from v0.17.
 
 ### Highlights
@@ -387,7 +388,7 @@ upgrading from v0.17.
   nets flag but Gaze cannot tokenize now refuses the document instead of
   writing a one-way `[REDACTED:<class>]` marker.
 - Proxy restore is sink-scoped: tool-call arguments restore only for tools
-  listed in `[proxy] restore_tools`.
+  listed in `[proxy].restore_tools`.
 - `gaze document clean` and the MCP `gaze_read_file` tool replace all PDF text
   with reversible tokens, so agents see almost no ordinary PDF text.
 - Release binaries include MCP, and a Linux arm64 binary joins the macOS arm64
@@ -401,11 +402,12 @@ upgrading from v0.17.
 - PNG and JPEG images go through ordinary detection, not the PDF rule. A name
   that detection misses in a scanned image stays readable in `clean.md`.
 - Nym runs from concurrent requests no longer wait for each other. On the F8
-  laptop envelope two window workers save 204 ms on the slowest turns (p99) for
-  133 MB more resident memory; a server handling several requests at once can
-  use more memory than with v0.17.
-- Each Privacy Filter (OPF) launch first reads its 2.8 GB `model.safetensors`
-  to check the pinned digest, so OPF checks start more slowly.
+  laptop envelope two window workers cut p99 turn latency by 204 ms for 133 MB
+  more resident memory; a server handling several requests at once can use
+  more memory than with v0.17.
+- Each Privacy Filter (OPF) launch from the CLI first reads its 2.8 GB
+  `model.safetensors` to check the pinned digest, so OPF checks start more
+  slowly.
 - Re-cleaning a whole conversation takes about 2.9 seconds at p95 on the laptop
   envelope, against a 2-second target. Faster re-cleaning is planned after
   v1.0.
