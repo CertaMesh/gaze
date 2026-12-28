@@ -3467,6 +3467,8 @@ fn residual_scan_request(
         }
         Ok(())
     })?;
+    // Before any value probe: those refusals name a path, and a path spells its keys.
+    scan.admit_keys(body)?;
     scan.visit_request(body, route, &mut |path, text, kind| match kind {
         ResidualKind::Model => residual_scan_model_control(
             scan.pipeline,
@@ -3658,6 +3660,67 @@ impl RequestResidualScan<'_, '_> {
         Ok(hits
             .into_iter()
             .all(|hit| rule_hit_is_covered(&expanded, &covered, hit.span)))
+    }
+
+    /// The legacy routes rewrite values only, so a key that a rule detects cannot be protected
+    /// and refuses. Learned detectors and nets stay out: an ordinary field name must not refuse
+    /// a request. Tokens this session issued are Gaze's own output; only the bytes around them
+    /// are probed. Each distinct key is charged and probed once, however often it repeats.
+    fn admit_keys(&self, body: &Value) -> Result<(), ProxyError> {
+        let limit_bytes = self.expansion_limit_bytes;
+        let mut remaining_bytes = limit_bytes;
+        let owned = self.transaction.tokens();
+        let mut seen: HashSet<&str> = HashSet::new();
+        let mut pending = vec![body];
+        while let Some(value) = pending.pop() {
+            let members = match value {
+                Value::Array(items) => {
+                    pending.extend(items);
+                    continue;
+                }
+                Value::Object(members) => members,
+                _ => continue,
+            };
+            for (key, child) in members {
+                pending.push(child);
+                if !seen.insert(key.as_str()) {
+                    continue;
+                }
+                remaining_bytes = remaining_bytes
+                    .checked_sub(key.len())
+                    .ok_or(ProxyError::ResidualExpansionLimitExceeded { limit_bytes })?;
+                let mut gaps = Vec::new();
+                let mut cursor = 0;
+                for range in owned_token_ranges(key, &owned) {
+                    gaps.push(cursor..range.start);
+                    cursor = range.end;
+                }
+                gaps.push(cursor..key.len());
+                for gap in gaps.into_iter().filter(|gap| !gap.is_empty()) {
+                    if self
+                        .pipeline
+                        .deterministic_control_would_mutate(
+                            self.transaction,
+                            &key[gap],
+                            self.locale_chain,
+                            self.dictionaries,
+                        )
+                        .map_err(|source| ProxyError::Pipeline { source })?
+                    {
+                        // The key is itself the sensitive text, so no location is reported.
+                        return Err(ProxyError::Refused {
+                            refusal: gaze::ProtectionError::Untransformable {
+                                reason: gaze_types::UntransformableReason::NoSafeRendering,
+                                field_path: gaze_types::FieldPath::default(),
+                                others: Vec::new(),
+                            }
+                            .into(),
+                        });
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// A JSON number is a whole scalar leaf: scan it with its field path so a labelled

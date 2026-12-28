@@ -476,3 +476,282 @@ async fn numeric_admission_matches_the_configured_policy_across_providers() {
         upstream_task.abort();
     }
 }
+
+/// A position on one provider route that carries a caller's JSON object as structured data.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Slot {
+    ChatMetadata,
+    ResponsesMetadata,
+    AnthropicInput,
+    GeminiArgs,
+    GeminiResponse,
+}
+
+impl Slot {
+    const ALL: [Self; 5] = [
+        Self::ChatMetadata,
+        Self::ResponsesMetadata,
+        Self::AnthropicInput,
+        Self::GeminiArgs,
+        Self::GeminiResponse,
+    ];
+
+    fn path(self, stream: bool) -> &'static str {
+        match self {
+            Self::ChatMetadata => "/v1/chat/completions",
+            Self::ResponsesMetadata => "/v1/responses",
+            Self::AnthropicInput => "/v1/messages",
+            Self::GeminiArgs | Self::GeminiResponse if stream => {
+                "/v1beta/models/gemini-test:streamGenerateContent?alt=sse"
+            }
+            Self::GeminiArgs | Self::GeminiResponse => {
+                "/v1beta/models/gemini-test:generateContent"
+            }
+        }
+    }
+
+    fn pointer(self) -> &'static str {
+        match self {
+            Self::ChatMetadata | Self::ResponsesMetadata => "/metadata",
+            Self::AnthropicInput => "/messages/1/content/0/input",
+            Self::GeminiArgs => "/contents/1/parts/0/functionCall/args",
+            Self::GeminiResponse => "/contents/1/parts/0/functionResponse/response",
+        }
+    }
+
+    /// `payload` stays source text, so a number keeps the spelling under test.
+    fn body(self, payload: &str, stream: bool) -> String {
+        let flag = if stream { r#","stream":true"# } else { "" };
+        match self {
+            Self::ChatMetadata => format!(
+                r#"{{"model":"gpt-test"{flag},"messages":[{{"role":"user","content":"hello"}}],"metadata":{payload}}}"#
+            ),
+            Self::ResponsesMetadata => format!(
+                r#"{{"model":"gpt-test"{flag},"input":"hello","metadata":{payload}}}"#
+            ),
+            Self::AnthropicInput => format!(
+                r#"{{"model":"claude-test","max_tokens":16{flag},"messages":[{{"role":"user","content":"hello"}},{{"role":"assistant","content":[{{"type":"tool_use","id":"toolu_synthetic","name":"lookup","input":{payload}}}]}}]}}"#
+            ),
+            Self::GeminiArgs => format!(
+                r#"{{"contents":[{{"role":"user","parts":[{{"text":"hello"}}]}},{{"role":"model","parts":[{{"functionCall":{{"name":"lookup","args":{payload}}}}}]}}]}}"#
+            ),
+            Self::GeminiResponse => format!(
+                r#"{{"contents":[{{"role":"user","parts":[{{"text":"hello"}}]}},{{"role":"user","parts":[{{"functionResponse":{{"name":"lookup","response":{payload}}}}}]}}]}}"#
+            ),
+        }
+    }
+
+    /// The assistant text of a non-streaming provider response.
+    fn answer(self, response: &Value) -> &str {
+        let pointer = match self {
+            Self::ChatMetadata => "/choices/0/message/content",
+            Self::ResponsesMetadata => "/output/0/content/0/text",
+            Self::AnthropicInput => "/content/0/text",
+            Self::GeminiArgs | Self::GeminiResponse => "/candidates/0/content/parts/0/text",
+        };
+        response.pointer(pointer).and_then(Value::as_str).unwrap()
+    }
+}
+
+/// Answer each route with the payload it received, so the client's view proves the restore.
+fn echo(request: Value) -> Value {
+    let slot = Slot::ALL
+        .into_iter()
+        .find(|slot| {
+            request.pointer(slot.pointer()).is_some()
+                && (*slot != Slot::ChatMetadata || request.get("messages").is_some())
+        })
+        .unwrap();
+    let text = request.pointer(slot.pointer()).unwrap().to_string();
+    match slot {
+        Slot::ChatMetadata => json!({"choices":[{"message":{"role":"assistant","content":text}}]}),
+        Slot::ResponsesMetadata => {
+            json!({"output":[{"type":"message","content":[{"type":"output_text","text":text}]}]})
+        }
+        Slot::AnthropicInput => {
+            json!({"id":"msg_test","type":"message","role":"assistant","model":"claude-test","content":[{"type":"text","text":text}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":1}})
+        }
+        Slot::GeminiArgs | Slot::GeminiResponse => {
+            json!({"candidates":[{"content":{"role":"model","parts":[{"text":text}]}}]})
+        }
+    }
+}
+
+/// One proxy with every provider adapter in front of a recording loopback upstream.
+struct Rig {
+    bind: std::net::SocketAddr,
+    client: Client,
+    forwarded: Arc<tokio::sync::Mutex<Vec<Value>>>,
+    tasks: [tokio::task::JoinHandle<()>; 2],
+    /// Joins requests on the legacy routes into one conversation. Unset, each is its own.
+    session: Option<&'static str>,
+}
+
+impl Rig {
+    async fn new(core: gaze_assembly::CorePipeline) -> Self {
+        let (upstream, forwarded, upstream_task) = support::spawn_json_upstream(echo).await;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let bind = listener.local_addr().unwrap();
+        let adapters = [Provider::Anthropic, Provider::OpenAi, Provider::Gemini]
+            .map(|provider| provider.adapter(upstream.clone()))
+            .to_vec();
+        let config =
+            ProxyConfig::new(bind, adapters).with_locale_chain(core.locale_chain().clone());
+        let proxy_task = support::spawn_proxy(
+            config,
+            || Arc::new(core.into_pipeline()),
+            listener,
+            support::Readiness::Poll {
+                interval: Duration::from_millis(10),
+            },
+        )
+        .await;
+        Self {
+            bind,
+            client: Client::builder()
+                .timeout(Duration::from_secs(60))
+                .build()
+                .unwrap(),
+            forwarded,
+            tasks: [proxy_task, upstream_task],
+            session: None,
+        }
+    }
+
+    /// Send one request. Returns the client's status and body, and the body upstream received.
+    async fn send(
+        &self,
+        slot: Slot,
+        payload: &str,
+        stream: bool,
+    ) -> (reqwest::StatusCode, String, Option<Value>) {
+        let mut request = self
+            .client
+            .post(format!("http://{}{}", self.bind, slot.path(stream)))
+            .header("content-type", "application/json")
+            .body(slot.body(payload, stream));
+        if slot == Slot::AnthropicInput {
+            request = request
+                .header("anthropic-version", "2023-06-01")
+                .header("x-api-key", "synthetic-key");
+        } else if let Some(session) = self.session {
+            request = request.header("x-gaze-session-id", session);
+        }
+        let response = request.send().await.unwrap();
+        let status = response.status();
+        let body = response.text().await.unwrap();
+        let mut forwarded = self.forwarded.lock().await;
+        assert!(forwarded.len() <= 1, "{slot:?}: at most one dispatch");
+        (status, body, forwarded.pop())
+    }
+
+    /// The request must refuse before dispatch, typed, without naming the sensitive text.
+    async fn refuses(&self, slot: Slot, payload: &str, reason: &str, raw: &str) {
+        for stream in [false, true] {
+            let context = format!("{slot:?} stream={stream} {payload}");
+            let (status, body, sent) = self.send(slot, payload, stream).await;
+            assert!(sent.is_none(), "{context}: dispatched");
+            assert!(!status.is_success(), "{context}: {status}");
+            assert!(body.contains(reason), "{context}: {body}");
+            assert!(!body.contains(raw), "{context}: refusal names the value");
+        }
+    }
+
+    /// The request must reach upstream unchanged.
+    async fn passes(&self, slot: Slot, payload: &str) {
+        let expected: Value = serde_json::from_str(payload).unwrap();
+        for stream in [false, true] {
+            let context = format!("{slot:?} stream={stream} {payload}");
+            let (_, body, sent) = self.send(slot, payload, stream).await;
+            let sent = sent.unwrap_or_else(|| panic!("{context}: refused {body}"));
+            assert_eq!(sent.pointer(slot.pointer()), Some(&expected), "{context}");
+        }
+    }
+
+    /// The payload upstream received, after proving that the client's view restores exactly.
+    async fn protects(&self, slot: Slot, payload: &str, raw: &str) -> Value {
+        let expected: Value = serde_json::from_str(payload).unwrap();
+        let (_, body, sent) = self.send(slot, payload, true).await;
+        let sent = sent.unwrap_or_else(|| panic!("{slot:?} stream {payload}: refused {body}"));
+        assert!(!sent.to_string().contains(raw), "{slot:?} stream {payload}");
+
+        let (status, body, sent) = self.send(slot, payload, false).await;
+        assert!(status.is_success(), "{slot:?} {payload}: {status} {body}");
+        let sent = sent.unwrap();
+        assert!(!sent.to_string().contains(raw), "{slot:?} {payload}");
+        let body: Value = serde_json::from_str(&body).unwrap();
+        let restored: Value = serde_json::from_str(slot.answer(&body)).unwrap();
+        assert_eq!(restored, expected, "{slot:?} {payload}: restore");
+        sent.pointer(slot.pointer()).unwrap().clone()
+    }
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        for task in &self.tasks {
+            task.abort();
+        }
+    }
+}
+
+#[tokio::test]
+async fn object_keys_that_a_rule_detects_never_reach_a_provider() {
+    let rig = Rig::new(CorePipelineConfig::new().build().unwrap()).await;
+    for (payload, raw) in [
+        (
+            r#"{"alice@example.invalid":{"status":"active"}}"#,
+            "alice@example.invalid",
+        ),
+        (
+            r#"{"rows":[{"alice@example.invalid":"vip"}]}"#,
+            "alice@example.invalid",
+        ),
+        (r#"{"4111111111111111":"active"}"#, "4111111111111111"),
+    ] {
+        for slot in Slot::ALL {
+            if slot == Slot::AnthropicInput {
+                // This route rewrites keys, so the same key is tokenized and restored.
+                rig.protects(slot, payload, raw).await;
+            } else {
+                rig.refuses(slot, payload, "no_safe_rendering", raw).await;
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn ordinary_object_keys_and_empty_or_deep_structures_pass_unchanged() {
+    let rig = Rig::new(CorePipelineConfig::new().build().unwrap()).await;
+    let deep = format!("{}1{}", r#"{"level":["#.repeat(20), "]}".repeat(20));
+    for payload in [
+        r#"{}"#,
+        r#"{"status":"active","phone":null,"email":"","name":[],"items":{}}"#,
+        r#"{"0":{"1":"first"},"42":"second","2026-12-28":"open"}"#,
+        r#"{"maxItems":3,"batch_id":"O-731284","is_customer":true}"#,
+        deep.as_str(),
+    ] {
+        for slot in Slot::ALL {
+            rig.passes(slot, payload).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_key_holding_an_issued_token_is_not_refused_but_raw_text_beside_it_is() {
+    let mut rig = Rig::new(CorePipelineConfig::new().build().unwrap()).await;
+    rig.session = Some("synthetic-issued-token");
+    for slot in [Slot::ChatMetadata, Slot::GeminiArgs] {
+        let sent = rig
+            .protects(slot, r#"{"owner":"alice@example.invalid"}"#, "alice@")
+            .await;
+        let token = sent["owner"].as_str().unwrap();
+        rig.passes(slot, &format!(r#"{{"{token}":"vip"}}"#)).await;
+        rig.refuses(
+            slot,
+            &format!(r#"{{"{token} bob@example.invalid":"vip"}}"#),
+            "no_safe_rendering",
+            "bob@",
+        )
+        .await;
+    }
+}
