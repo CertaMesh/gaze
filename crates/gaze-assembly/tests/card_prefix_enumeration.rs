@@ -145,7 +145,7 @@ fn luhn(digits: &[u8]) -> bool {
             }
         })
         .sum();
-    sum % 10 == 0
+    sum.is_multiple_of(10)
 }
 
 /// `Karte {card} {tail} ok` for every tail from 0 to 999 with 1 to 3 digits, and how many of
