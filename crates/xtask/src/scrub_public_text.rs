@@ -228,7 +228,7 @@ fn scan_existing_tokens(file: &Path, text: &str) -> Result<Vec<Finding>> {
 const PUBLIC_URL_ALLOWLIST: &[(&str, &str)] = &[
     (
         "github.com",
-        r"^/CertaMesh/gaze(\.git|#license|/(pull|issues)/\d+|/releases(/tag/v\d+\.\d+\.\d+)?|/actions/workflows/test\.yml(/badge\.svg)?|/stargazers|/labels/good%20first%20issue|/compare/v\d+\.\d+\.\d+(-rc\.\d+)?\.\.\.(HEAD|v\d+\.\d+\.\d+(-rc\.\d+)?))?$",
+        r"^/CertaMesh/gaze(\.git|#license|/(pull|issues)/\d+|/releases(/tag/v\d+\.\d+\.\d+(-(alpha|beta|rc)\.\d{1,3})?)?|/actions/workflows/test\.yml(/badge\.svg)?|/stargazers|/labels/good%20first%20issue|/compare/v\d+\.\d+\.\d+(-(alpha|beta|rc)\.\d{1,3})?\.\.\.(HEAD|v\d+\.\d+\.\d+(-(alpha|beta|rc)\.\d{1,3})?))?$",
     ),
     ("github.com", r"^/CertaMesh/gaze-ghostwriter$"),
     ("github.com", r"^/bblanchon/pdfium-binaries$"),
@@ -585,6 +585,10 @@ mod tests {
             "https://github.com/CertaMesh/gaze/issues/12",
             "https://github.com/CertaMesh/gaze/releases",
             "https://github.com/CertaMesh/gaze/releases/tag/v0.15.1",
+            "https://github.com/CertaMesh/gaze/releases/tag/v1.0.0-beta.1",
+            "https://github.com/CertaMesh/gaze/compare/v1.0.0-beta.1...HEAD",
+            "https://github.com/CertaMesh/gaze/compare/v0.17.0...v1.0.0-beta.1",
+            "https://github.com/CertaMesh/gaze/compare/v1.0.0-beta.1...v1.0.0-rc.1",
             "https://semver.org",
             "https://semver.org/",
             "https://semver.org/spec/v2.0.0.html#spec-item-4",
@@ -643,6 +647,8 @@ mod tests {
             "https://github.com/CertaMesh/gaze/pull/+4915112345678",
             "https://github.com/CertaMesh/gaze/tree/DE89370400440532013000",
             "https://github.com/CertaMesh/gaze/releases/tag/v1.2.3-DE89370400440532013000",
+            "https://github.com/CertaMesh/gaze/releases/tag/v1.0.0-beta.4915112345678",
+            "https://github.com/CertaMesh/gaze/compare/v0.17.0...v1.0.0-jane.1",
             "https://github.com/CertaMesh/gaze/compare/v0.1.0...vAlice",
             "https://github.com/CertaMesh/gaze/blob/main/docs/alice@example.invalid.md",
             "https://github.com/CertaMesh/gaze/compare/v0.1.0...alice@example.invalid",

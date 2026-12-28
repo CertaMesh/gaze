@@ -44,8 +44,8 @@ def baseline(event, base=''):
     raise ValueError(f'unsupported event: {event}')
 
 
-def major(manifest_text):
-    return int(tomllib.loads(manifest_text)['package']['version'].split('.')[0])
+def version(manifest_text):
+    return tomllib.loads(manifest_text)['package']['version']
 
 
 def declares_breaking(diff):
@@ -78,11 +78,18 @@ def declares_breaking(diff):
     return net > 0
 
 
-def release_type(declared, base_major, head_major):
-    """`major` lets cargo-semver-checks accept a break; `minor` fails on one."""
-    if head_major == 0:
+def release_type(declared, base_version, head_version):
+    """`major` lets cargo-semver-checks accept a break; `minor` fails on one.
+
+    Before 1.0 and during a prerelease such as 1.0.0-beta.1, a declared break
+    is admitted. From a final 1.0, only a major bump admits one.
+    """
+    base_major, head_major = (int(v.split('.')[0]) for v in (base_version, head_version))
+    if head_major > base_major:
+        return 'major'
+    if head_major == 0 or '-' in head_version:
         return 'major' if declared else 'minor'
-    return 'major' if head_major > base_major else 'minor'
+    return 'minor'
 
 
 def main():
@@ -96,8 +103,8 @@ def main():
         raise SystemExit(f'stable crates missing from the workspace: {sorted(missing)}')
     base = baseline(args.event, args.base)
     declared = declares_breaking(git('diff', '-U0', base, 'HEAD', '--', 'changelog.d/'))
-    kind = release_type(declared, major(git('show', f'{base}:{VERSION_MANIFEST}')),
-                        major((ROOT / VERSION_MANIFEST).read_text()))
+    kind = release_type(declared, version(git('show', f'{base}:{VERSION_MANIFEST}')),
+                        version((ROOT / VERSION_MANIFEST).read_text()))
     print(f'baseline {base}; declared breaking change: {declared}; release type {kind}', flush=True)
     command = ['cargo', 'semver-checks', 'check-release', '--baseline-rev', base,
                '--release-type', kind]

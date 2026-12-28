@@ -118,9 +118,10 @@ pinned `cargo-semver-checks`:
 
 - Before 1.0, a breaking change fails unless the change adds a
   `- **Breaking:**` changelog fragment line. Editing or rewording an existing
-  declaration does not count.
-- From 1.0, a breaking change fails unless the change also bumps the major
-  version.
+  declaration does not count. The same applies while the workspace version is
+  a prerelease such as `1.0.0-beta.1`.
+- From the final 1.0, a breaking change fails unless the change also bumps the
+  major version.
 
 The check covers every Cargo feature, including `perf-timers`, so it is
 stricter than the promise there. `ci/integration` requires the job. To run it
