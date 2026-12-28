@@ -555,14 +555,20 @@ impl Slot {
 
 /// Answer each route with the payload it received, so the client's view proves the restore.
 fn echo(request: Value) -> Value {
-    let slot = Slot::ALL
-        .into_iter()
-        .find(|slot| {
-            request.pointer(slot.pointer()).is_some()
-                && (*slot != Slot::ChatMetadata || request.get("messages").is_some())
-        })
-        .unwrap();
-    let text = request.pointer(slot.pointer()).unwrap().to_string();
+    let slot = if request.pointer(Slot::GeminiArgs.pointer()).is_some() {
+        Slot::GeminiArgs
+    } else if request.get("contents").is_some() {
+        Slot::GeminiResponse
+    } else if request.get("max_tokens").is_some() {
+        Slot::AnthropicInput
+    } else if request.get("messages").is_some() {
+        Slot::ChatMetadata
+    } else {
+        Slot::ResponsesMetadata
+    };
+    let text = request
+        .pointer(slot.pointer())
+        .map_or_else(|| "ok".to_owned(), Value::to_string);
     match slot {
         Slot::ChatMetadata => json!({"choices":[{"message":{"role":"assistant","content":text}}]}),
         Slot::ResponsesMetadata => {
@@ -618,18 +624,28 @@ impl Rig {
         }
     }
 
-    /// Send one request. Returns the client's status and body, and the body upstream received.
     async fn send(
         &self,
         slot: Slot,
         payload: &str,
         stream: bool,
     ) -> (reqwest::StatusCode, String, Option<Value>) {
+        self.post(slot, slot.body(payload, stream), stream).await
+    }
+
+    /// Send `body` on `slot`'s route. Returns the client's status and body, and the body
+    /// upstream received.
+    async fn post(
+        &self,
+        slot: Slot,
+        body: String,
+        stream: bool,
+    ) -> (reqwest::StatusCode, String, Option<Value>) {
         let mut request = self
             .client
             .post(format!("http://{}{}", self.bind, slot.path(stream)))
             .header("content-type", "application/json")
-            .body(slot.body(payload, stream));
+            .body(body);
         if slot == Slot::AnthropicInput {
             request = request
                 .header("anthropic-version", "2023-06-01")
@@ -753,5 +769,100 @@ async fn a_key_holding_an_issued_token_is_not_refused_but_raw_text_beside_it_is(
             "bob@",
         )
         .await;
+    }
+}
+
+#[tokio::test]
+async fn signed_exponent_and_nested_spellings_of_a_labelled_number_refuse() {
+    let rig = Rig::new(CorePipelineConfig::new().build().unwrap()).await;
+    for (payload, raw) in [
+        (r#"{"phone":-12025550142}"#, "12025550142"),
+        (r#"{"phone":12025550142.0}"#, "12025550142"),
+        (r#"{"phone":1.2025550142e10}"#, "2025550142"),
+        (r#"{"phone":0.12025550142E+11}"#, "2025550142"),
+        (r#"{"phone":{"value":12025550142}}"#, "12025550142"),
+        (r#"{"phone":[{"number":-12025550142}]}"#, "12025550142"),
+        (r#"{"customer_id":{"const":731284}}"#, "731284"),
+    ] {
+        for slot in Slot::ALL {
+            rig.refuses(slot, payload, "json_number_no_text_only_path", raw)
+                .await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn unlabelled_numbers_pass_in_every_spelling_and_position() {
+    let rig = Rig::new(CorePipelineConfig::new().build().unwrap()).await;
+    for payload in [
+        r#"{"offset":-731284,"price":1.5e3,"ratio":0.25,"zero":-0.0,"big":1e30,"tiny":1e-9}"#,
+        r#"{"stats":{"value":42,"id":7,"number":-7.0}}"#,
+        r#"{"quantity":-12025550142,"batch":{"value":12025550142}}"#,
+        r#"{"phone":{"max_length":15,"count":2},"age":{"minimum":18,"maximum":99}}"#,
+    ] {
+        for slot in Slot::ALL {
+            rig.passes(slot, payload).await;
+        }
+    }
+}
+
+/// One tool declaration per provider route, holding the same JSON Schema.
+fn tool_requests(schema: &str) -> [(Slot, String); 4] {
+    [
+        (
+            Slot::ChatMetadata,
+            format!(
+                r#"{{"model":"gpt-test","messages":[{{"role":"user","content":"hello"}}],"tools":[{{"type":"function","function":{{"name":"lookup","parameters":{schema}}}}}]}}"#
+            ),
+        ),
+        (
+            Slot::ResponsesMetadata,
+            format!(
+                r#"{{"model":"gpt-test","input":"hello","tools":[{{"type":"function","name":"lookup","parameters":{schema}}}]}}"#
+            ),
+        ),
+        (
+            Slot::AnthropicInput,
+            format!(
+                r#"{{"model":"claude-test","max_tokens":16,"messages":[{{"role":"user","content":"hello"}}],"tools":[{{"name":"lookup","input_schema":{schema}}}]}}"#
+            ),
+        ),
+        (
+            Slot::GeminiArgs,
+            format!(
+                r#"{{"contents":[{{"role":"user","parts":[{{"text":"hello"}}]}}],"tools":[{{"functionDeclarations":[{{"name":"lookup","parameters":{schema}}}]}}]}}"#
+            ),
+        ),
+    ]
+}
+
+#[tokio::test]
+async fn numeric_schema_literals_are_read_with_their_property_name() {
+    let rig = Rig::new(CorePipelineConfig::new().build().unwrap()).await;
+    for literal in [
+        r#""const":12025550142"#,
+        r#""enum":[12025550142]"#,
+        r#""const":-12025550142"#,
+    ] {
+        let schema = format!(
+            r#"{{"type":"object","properties":{{"phone":{{"type":"integer",{literal}}}}}}}"#
+        );
+        for (slot, body) in tool_requests(&schema) {
+            let (status, reply, sent) = rig.post(slot, body, false).await;
+            assert!(sent.is_none(), "{slot:?} {literal}: dispatched");
+            assert!(!status.is_success(), "{slot:?} {literal}: {status}");
+            assert!(
+                reply.contains("json_number_no_text_only_path"),
+                "{slot:?} {literal}: {reply}"
+            );
+            assert!(!reply.contains("2025550142"), "{slot:?} {literal}");
+        }
+    }
+    let ordinary = r#"{"type":"object","properties":{"age":{"type":"integer","minimum":18,"maximum":99},"limit":{"type":"integer","enum":[10,20]},"version":{"const":2}}}"#;
+    for (slot, body) in tool_requests(ordinary) {
+        let expected: Value = serde_json::from_str(&body).unwrap();
+        let (status, reply, sent) = rig.post(slot, body, false).await;
+        assert!(status.is_success(), "{slot:?}: {status} {reply}");
+        assert_eq!(sent, Some(expected), "{slot:?}");
     }
 }

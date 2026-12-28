@@ -131,3 +131,27 @@ fn numeric_admission_controls_belong_to_one_route_and_position() {
         assert!(!LegacyRoute::Other.numeric_control(&path));
     }
 }
+
+#[test]
+fn plain_integer_reads_only_integers_of_identifier_length() {
+    for (spelling, plain) in [
+        ("-12025550142", Some("12025550142")),
+        ("12025550142.0", Some("12025550142")),
+        ("1.2025550142e10", Some("12025550142")),
+        ("0.0012025550142E+13", Some("12025550142")),
+        ("120255501420e-1", Some("12025550142")),
+        ("12e2", Some("1200")),
+        ("12025550142", None),
+        ("12025550142.5", None),
+        ("1.5", None),
+        ("1e-3", None),
+        ("0", None),
+        ("-0.0", None),
+        ("1e40", None),
+        ("1e99999999999999999999", None),
+        ("1e-9223372036854775808", None),
+        ("1e9223372036854775807", None),
+    ] {
+        assert_eq!(plain_integer(spelling).as_deref(), plain, "{spelling}");
+    }
+}

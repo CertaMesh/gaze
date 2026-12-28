@@ -3532,6 +3532,68 @@ fn rule_hit_is_covered(text: &str, covered: &[bool], span: std::ops::Range<usize
     })
 }
 
+/// Keys that qualify the value of the object holding them and name nothing themselves, in
+/// [`gaze_types::normalize::fold_field_label`] form. Schema bounds stay out: `minimum` and
+/// `maximum` limit a value, so an `age` property may declare them.
+const QUALIFIER_KEYS: [&str; 13] = [
+    "id", "value", "values", "number", "num", "no", "nr", "const", "enum", "items", "anyof", "oneof",
+    "allof",
+];
+const MAX_QUALIFIER_BYTES: usize = 32;
+
+fn is_qualifier(key: &str) -> bool {
+    key.len() <= MAX_QUALIFIER_BYTES
+        && QUALIFIER_KEYS.contains(&gaze_types::normalize::fold_field_label(key).as_str())
+}
+
+/// The nearest key above a scalar and, when that key is only a qualifier, the nearest ancestor
+/// that names something. Array indices name nothing.
+fn member_names<'a>(segments: &[&'a str]) -> (Option<&'a str>, Option<&'a str>) {
+    let mut keys = segments
+        .iter()
+        .rev()
+        .copied()
+        .filter(|key| key.len() > 20 || !key.bytes().all(|b| b.is_ascii_digit()));
+    let nearest = keys.next();
+    let ancestor = match nearest {
+        Some(key) if is_qualifier(key) => keys.find(|key| !is_qualifier(key)),
+        _ => None,
+    };
+    (nearest, ancestor)
+}
+
+/// Longest plain spelling worth probing, matching the labelled-identifier value bound.
+const MAX_PLAIN_INTEGER_DIGITS: i64 = 40;
+
+/// The digits of a JSON number that holds an integer but spells it with a sign, a zero fraction
+/// or an exponent. Rules match plain digits, so `-12025550142` and `1.2025550142e10` need this
+/// view. `None` when the spelling is already plain, is zero, is not an integer or is too long.
+fn plain_integer(spelling: &str) -> Option<String> {
+    let unsigned = spelling.strip_prefix('-').unwrap_or(spelling);
+    let (mantissa, exponent) = match unsigned.split_once(['e', 'E']) {
+        Some((mantissa, exponent)) => (mantissa, exponent.parse::<i64>().ok()?),
+        None => (unsigned, 0),
+    };
+    let (integer, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let digits = format!("{integer}{fraction}");
+    let significant = digits.trim_start_matches('0');
+    let leading_zeros = digits.len() - significant.len();
+    let length = i64::try_from(integer.len())
+        .ok()?
+        .checked_sub(i64::try_from(leading_zeros).ok()?)?
+        .checked_add(exponent)?;
+    if significant.is_empty() || !(1..=MAX_PLAIN_INTEGER_DIGITS).contains(&length) {
+        return None;
+    }
+    let length = usize::try_from(length).ok()?;
+    let kept = significant.len().min(length);
+    if significant[kept..].bytes().any(|digit| digit != b'0') {
+        return None;
+    }
+    let plain = format!("{:0<length$}", &significant[..kept]);
+    (plain != spelling).then_some(plain)
+}
+
 /// Probe the member as text as well as binding its parsed path. Text rules can require the
 /// member name beside the digits; the number itself cannot contain a reversible text token.
 fn admit_numeric_member(
@@ -3544,25 +3606,35 @@ fn admit_numeric_member(
     remaining: &mut usize,
 ) -> Result<(), BoundaryRefusal> {
     let segments = path.segments();
-    let name = segments
-        .iter()
-        .rev()
-        .find(|key| key.len() > 20 || !key.bytes().all(|b| b.is_ascii_digit()));
-    // Up to six JSON-escaped bytes per source byte, two quotes and a colon. Charge both
-    // inputs before serializing a name or invoking either probe, even on repeated labels.
-    let cost = name.map_or(spelling.len(), |key| {
+    let (name, ancestor) = member_names(&segments);
+    let plain = plain_integer(spelling);
+    let spellings: Vec<&str> = std::iter::once(spelling).chain(plain.as_deref()).collect();
+    // Up to six JSON-escaped bytes per source byte, two quotes and a colon, and braces around
+    // an ancestor view. Charge every input before serializing a name or invoking a probe, even
+    // on repeated labels.
+    let view_cost = |key: &str, syntax: usize, text: &str| {
         key.len()
             .saturating_mul(6)
-            .saturating_add(3)
-            .saturating_add(spelling.len().saturating_mul(2))
+            .saturating_add(syntax)
+            .saturating_add(text.len())
+    };
+    let cost = spellings.iter().copied().fold(0usize, |cost, text| {
+        cost.saturating_add(text.len())
+            .saturating_add(name.map_or(0, |key| view_cost(key, 3, text)))
+            .saturating_add(ancestor.map_or(0, |key| view_cost(key, 5, text)))
     });
     *remaining = remaining
         .checked_sub(cost)
         .ok_or(gaze::ProtectionError::UnsupportedCoverage)?;
-    let member = name.map(|key| format!("{}:{spelling}", Value::from(*key)));
-    for text in std::iter::once(spelling).chain(member.as_deref()) {
+    // The ancestor view is a complete document, so rules that bind a parsed field see it too.
+    let views = spellings.iter().copied().flat_map(|text| {
+        std::iter::once(text.to_owned())
+            .chain(name.map(|key| format!("{}:{text}", Value::from(key))))
+            .chain(ancestor.map(|key| format!("{{{}:{text}}}", Value::from(key))))
+    });
+    for text in views {
         if !pipeline
-            .control_would_mutate(transaction, text, locales, dictionaries)
+            .control_would_mutate(transaction, &text, locales, dictionaries)
             .map_err(|error| match error {
                 gaze::Error::Protection(error) => BoundaryRefusal::from(error),
                 _ => BoundaryRefusal::from(gaze::ProtectionError::Primary),

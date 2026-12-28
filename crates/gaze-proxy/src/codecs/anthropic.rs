@@ -3272,6 +3272,8 @@ fn request_number_control(
 /// the raw digit text through detection and fails closed if it would be tokenized.
 /// Without this, an N-only (all-digit) recognizer never sees a numeric schema literal
 /// and a real order/customer ID reaches the provider un-tokenized (audit finding 1).
+/// The literal is then admitted like any request number, so a rule that needs a label sees
+/// the property name: `{"phone": {"const": …}}`.
 fn request_number_literal_control(
     node: &JsonNode,
     ctx: &mut RequestTransformContext<'_>,
@@ -3281,11 +3283,10 @@ fn request_number_literal_control(
     let JsonKind::Number(raw) = &node.kind else {
         return Err(CodecErrorCode::UnsupportedRequestSurface);
     };
-    if ctx.probe_without_prefix_cache_write(raw)? == *raw {
-        Ok(())
-    } else {
-        Err(CodecErrorCode::ControlWouldMutate)
+    if ctx.probe_without_prefix_cache_write(raw)? != *raw {
+        return Err(CodecErrorCode::ControlWouldMutate);
     }
+    admit_request_number(raw, &node.path, ctx)
 }
 
 fn request_integer_control(
