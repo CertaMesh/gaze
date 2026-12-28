@@ -449,7 +449,7 @@ def mutation_proof(binary):
         ('route-bytes-zeroed', [('self.add("gold_bytes_surviving_egress", expected.len());', 'self.add("gold_bytes_surviving_egress", 0);'), ('self.add("gold_bytes_surviving_egress", n);', 'self.add("gold_bytes_surviving_egress", 0);')]),
         ('constant-observations', [('let v = occurrence(session, observed, expected, anchor);', 'let v = occurrence(session, observed, expected, anchor);\n        let _ = v;\n        let v = Verdict::Protected;')]),
     ]
-    cargo = subprocess.check_output(['rustup', 'which', '--toolchain', '1.96.0', 'cargo'], text=True).strip()
+    cargo = subprocess.check_output(['rustup', 'which', '--toolchain', '1.100.1', 'cargo'], text=True).strip()
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1')
     env['PYTHONPYCACHEPREFIX'] = str(Path(tempfile.gettempdir())/'bridge-mutation-unused-cache')
     def build():

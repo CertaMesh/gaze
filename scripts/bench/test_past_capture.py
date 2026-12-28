@@ -135,7 +135,7 @@ def key_inputs(tmp_path, monkeypatch):
     monkeypatch.setattr(past.runner, 'NEGATIVE_CORPUS', paths['negative'])
     monkeypatch.setattr(past_capture, 'release_tag', lambda root, requested, revision: requested)
     runtime = {'closure': 'synthetic runtime'}
-    monkeypatch.setattr(identity, 'native_runtime', lambda _: dict(runtime))
+    monkeypatch.setattr(identity, 'native_runtime', lambda _, **kw: dict(runtime))
     parameters = {'profile': 'full', 'binary_profile': 'release', 'configs': ['policy-file'],
                   'ner_threshold': 0.3, 'max_documents': None, 'sampling_seed': 20260710,
                   'warmup_count': 0, 'measured_repetitions': 1, 'opf': False,
@@ -320,6 +320,54 @@ def test_release_driver_fresh_then_hit_executes_no_subject_or_validator(key_inpu
     assert executions == ['validator', 'subject']
     assert second.read_bytes() == first.read_bytes()
     assert (second.parent / 'observations-v1.jsonl.gz').read_bytes() == (first.parent / 'observations-v1.jsonl.gz').read_bytes()
+
+
+def test_identity_capture_starts_where_only_the_fresh_inventory_resolves(key_inputs, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import rescore_past_release as past
+    from test_scorecard_record import RecordReplayTests
+    fixture = RecordReplayTests()
+    fixture.setUp()
+    inputs, paths, _, runtime, _ = key_inputs
+
+    def darwin_runtime(_, *, fresh_inventory=False):
+        if not fresh_inventory:
+            raise ValueError('unresolved dynamic library')
+        return dict(runtime)
+
+    class CaptureStarted(Exception):
+        pass
+
+    def started(*a, **kw):
+        raise CaptureStarted
+
+    identity_key = tmp_path / 'identity-key'
+    identity_key.write_bytes(bytes(32))
+    registered = inputs['harness_root'] / 'docs/reference/benchmarks/specifications'
+    registered.mkdir(parents=True)
+    (registered / (inputs['spec']['id'].split(':')[1] + '.json')).write_text(json.dumps(inputs['spec']))
+    args = past.parse_args(['--release-root', str(inputs['release_root']), '--build', '--binary-profile', 'release',
+        '--configs', 'policy-file', '--policy', str(paths['policy']), '--dataset', str(paths['dataset']),
+        '--no-cache', '--agentic-layers', '--identity-key-file', str(identity_key),
+        '--output', str(tmp_path / 'identity/card.json')])
+    monkeypatch.setattr(past.capture_identity, 'native_runtime', darwin_runtime)
+    monkeypatch.setattr(past, 'HARNESS_ROOT', inputs['harness_root'])
+    monkeypatch.setattr(past, 'producer_tools', lambda _: {'rustc': 'synthetic'})
+    monkeypatch.setattr(past.agentic, 'prepare', lambda *a: None)
+    monkeypatch.setattr(past.runner, 'build_no_opf_environment', lambda env: dict(inputs['environment']))
+    monkeypatch.setattr(past.subprocess, 'run', lambda cmd, **kw: SimpleNamespace(
+        stdout='b' * 40 if cmd[1] == 'rev-parse' else ''))
+    monkeypatch.setattr(past.subject_build, 'build', lambda *a, **kw: (paths['binary'], inputs['receipt']))
+    monkeypatch.setattr(past.runner, 'build_validator_probe', lambda *a, **kw: paths['probe'])
+    monkeypatch.setattr(past.runner, 'validate_required_models', lambda *a: [])
+    monkeypatch.setattr(past.dataiku, 'verify_dataset', lambda *a: None)
+    monkeypatch.setattr(past.dataiku, 'load_documents', lambda *a: ([fixture.document], {
+        'integrity': {'sha256': past._sha256(paths['dataset'])}}))
+    monkeypatch.setattr(past.runner, 'load_negative_documents', lambda *a: ([], {'sha256': past._sha256(paths['negative'])}))
+    monkeypatch.setattr(past.benchmark_spec, 'resolve', lambda *a, **kw: inputs['spec'])
+    monkeypatch.setattr(past.score, 'collect_validator_measurements', started)
+    with pytest.raises(CaptureStarted):
+        past.run(args)
 
 
 def test_rebound_execution_evidence_cannot_change_recorded_metrics(tmp_path):

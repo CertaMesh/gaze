@@ -813,7 +813,7 @@ fn parse_hex_key(raw: &str) -> Result<[u8; 32], BridgeError> {
     }
 
     let mut out = [0_u8; 32];
-    for (index, chunk) in raw.as_bytes().chunks_exact(2).enumerate() {
+    for (index, chunk) in raw.as_bytes().as_chunks::<2>().0.iter().enumerate() {
         let high = hex_nibble(chunk[0]).expect("checked hex high nibble");
         let low = hex_nibble(chunk[1]).expect("checked hex low nibble");
         out[index] = (high << 4) | low;

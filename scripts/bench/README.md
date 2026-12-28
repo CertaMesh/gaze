@@ -969,7 +969,8 @@ The [v35 harness](../../docs/reference/benchmarks/specifications/8ebecde1bcf20d9
 The [v36 specification](../../docs/reference/benchmarks/specifications/81bfe8f3ac2eb77c3ee342253d0d658bb86cc5a958a37f5a37d3c39beb2451e4.json) adds credential disclosures and counterweights to that harness.
 The [v37 specification](../../docs/reference/benchmarks/specifications/d42c890b848d1e4a12072ecece18326617b9091d3e4e0c6f4d765c9b167b118e.json) adds the [German clinical cells](../../docs/reference/benchmarks/specifications/3eb677f82ed077611f6d13d26035623e8670a8b09f11636bcd31a76c7f6e7c48.json). Both sides use all families. The comparison applies only to the combined change.
 The [PDF output specification](../../docs/reference/benchmarks/specifications/9456bac8c272120a7df042ad1e1c33cde5b006d65e6b7c65e48d53f7dfaaf24d.json) only adds the `pdf_document_layer.py` digest. That script is outside the capture closure, so all four layer IDs are unchanged.
-The [separator specification](../../docs/reference/benchmarks/specifications/54c9ed7a553a06e1c88389a396df8a90d4c67a0f29a9e681bd3e5bdec3d20447.json) adds 4,074 escaped separator records per partition, with separate HTML templates for dev and test, to the PDF output specification. The [current specification](../../docs/reference/benchmarks/specifications/66835f6125e3dd0339c93354bb86eb448c027104bcd390ec923b3567cc68f6b6.json) pins the PDF corpus and its non-PDF controls to the generator v37 records, so the new cells leave the PDF layer unchanged; all four layer IDs are unchanged. See the [two v37 parents](../../docs/reference/benchmarks/README.md#escaped-identifier-separators-generator-v38).
+The [separator specification](../../docs/reference/benchmarks/specifications/54c9ed7a553a06e1c88389a396df8a90d4c67a0f29a9e681bd3e5bdec3d20447.json) adds 4,074 escaped separator records per partition, with separate HTML templates for dev and test, to the PDF output specification. The [v37-pinned PDF specification](../../docs/reference/benchmarks/specifications/66835f6125e3dd0339c93354bb86eb448c027104bcd390ec923b3567cc68f6b6.json) pins the PDF corpus and its non-PDF controls to the generator v37 records, so the new cells leave the PDF layer unchanged; all four layer IDs are unchanged. See the [two v37 parents](../../docs/reference/benchmarks/README.md#escaped-identifier-separators-generator-v38).
+The [current specification](../../docs/reference/benchmarks/specifications/e69d2a576acf21f0a0a45ee7e4f4da03ce7260968eff05b70727a72392387772.json) adds the [compiler identity checks](../../docs/reference/benchmarks/specifications/9a60a71863c84a6353fa255e86b91445256c40978681e8cf4d2cdcf419039031.json) to that harness. The populations and scoring contracts stay the same.
 Previous manifests retain their original identities.
 Preserve old manifests when the specification changes. Binary, policy, models, host,
 and measured Git revision remain subject provenance. Changing those subject
@@ -1286,6 +1287,22 @@ replacement values. Replay checks manifest/trace agreement under the declared
 adapter and rejects contradictory runner options. Relabelling a legacy record
 cannot turn a response the current validator refuses into admissible evidence.
 Records with adapter declarations but without this evidence require recapture.
+
+For a compiler comparison, use one clean measuring checkout and one isolated
+subject checkout per compiler. Run `rescore_past_release.py` with `--build
+--binary-profile release --no-cache --agentic-layers --configs policy-file`
+and each subject's setup policy. Set `RUSTUP_TOOLCHAIN` to the subject pin and
+`RUSTC` and `RUSTDOC` to its absolute `rustup which` paths. Add
+`--identity-key-file <private-file>` on both sides, using the same 32 random
+bytes. Do not commit the key. This mode builds the validator from the subject,
+not the measuring checkout. It writes `full-response-identity.json` alongside
+the ordinary observations. Compare the entire `layers` objects for equality
+under the same registered specification. They commit to each full response,
+including refusals, before compaction. Only numeric `timing.clean_ms`,
+`timing.restore_ms`, `timing.post_policy_scan_ms` and `timing.total_ms` are
+normalized; arrays retain order and null remains distinct from absence. The
+receipt also binds each side's tools, executables and observation file. Replay
+each observation file under v1 and v2; equal totals alone do not prove identity.
 
 The existing committed v0.14.0, v0.15.0, v0.15.1, v0.16.0 and v0.17.0 ledger rows
 have no specification identity. Their historical metrics and provenance remain

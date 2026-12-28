@@ -5,7 +5,7 @@ recognizers, validators, normalizers, precedence, activation and gaps.
 Marked tables are compared against loaded rulepacks and Rust enums by:
 
 ```bash
-rustup run 1.96.0 cargo test -p xtask --test redaction_classes_doc
+rustup run 1.100.1 cargo test -p xtask --test redaction_classes_doc
 ```
 
 `core` contains exactly 61 recognizer specs. `core-extended` loads the same bytes but widens

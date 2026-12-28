@@ -727,6 +727,7 @@ def test_producer_build_refuses_unqualified_source_or_target(tmp_path, monkeypat
 
 def test_cargo_returned_artifact_wins_over_retained_default_path(tmp_path, monkeypatch):
     import subject_build
+    (tmp_path / 'rust-toolchain.toml').write_text('[toolchain]\nchannel = "subject-test"\n')
     selected = tmp_path / 'configured-target/clean_for_bench'
     selected.parent.mkdir()
     selected.write_bytes(b'synthetic fresh artifact')

@@ -316,7 +316,9 @@ def build_binary(rev: str, *, timers: bool) -> tuple[Path, str]:
         raise ValueError("build worktree does not match requested revision")
     if command(["git", "status", "--porcelain"], cwd=checkout).strip():
         raise ValueError("automatic builds require a clean source checkout; supply patched binaries explicitly")
-    toolbin = Path(command(["rustup", "which", "--toolchain", "1.96.0", "rustc"]).strip()).parent
+    with (checkout / "rust-toolchain.toml").open("rb") as handle:
+        channel = tomllib.load(handle)["toolchain"]["channel"]
+    toolbin = Path(command(["rustup", "which", "--toolchain", channel, "rustc"]).strip()).parent
     env = {**os.environ, "PATH": str(toolbin) + os.pathsep + os.environ["PATH"],
            "RUSTC": str(toolbin / "rustc"), "RUSTDOC": str(toolbin / "rustdoc"), "CARGO_BUILD_JOBS": "2"}
     if "CARGO_TARGET_DIR" in env:

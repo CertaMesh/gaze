@@ -1,6 +1,6 @@
 # Anvil >= 1.13. Rustup proxies bind nested Cargo/trybuild/rustdoc children too.
 env:
-  RUSTUP_TOOLCHAIN: "1.96.0"
+  RUSTUP_TOOLCHAIN: "1.100.1"
   PATH: "${HOME}/.cargo/bin:${PATH}"
   RUSTC: "${HOME}/.cargo/bin/rustc"
   RUSTDOC: "${HOME}/.cargo/bin/rustdoc"
@@ -189,6 +189,13 @@ checks:
     toolchain: *rust-tools
     commands:
       - cargo clippy --workspace --all-features --all-targets -- -D warnings
+  msrv:
+    description: Check default features and all targets on the supported Rust line
+    locks: [workspace-build]
+    inputs: *rust-inputs
+    toolchain: *rust-tools
+    commands:
+      - cargo check --workspace --all-targets --locked
   proxy-numeric-admission:
     description: Check numeric request admission across provider transports
     expensive: true

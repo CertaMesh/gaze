@@ -21,6 +21,7 @@ import agentic_layers as agentic
 import benchmark_cache as cache
 import scorecard_record as record
 import verify_record_scorecards as proof
+from toolchain_identity import IdentityLedger
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -311,6 +312,22 @@ class RecordReplayTests(unittest.TestCase):
         writer.add("C", "policy-file", self.document, self.response, self.measurements)
         writer.write(path, card, add_reference=False)
         return card
+
+    def test_identity_sees_clean_text_that_compact_replay_discards(self):
+        def observation(text, milliseconds):
+            ledger = IdentityLedger(bytes(32))
+            writer = record.RecordWriter([self.document], self.measurements, corpus_sha256="0" * 64,
+                                         identity_ledger=ledger)
+            response = {**self.response, 'clean_text': text,
+                        'timing': {**self.response['timing'], 'clean_ms': milliseconds}}
+            writer.add('C', 'policy-file', self.document, response)
+            return writer.rows, ledger.layers
+
+        original, identity = observation('token-a', 1)
+        changed, different = observation('token-b', 1)
+        self.assertEqual(original, changed)
+        self.assertNotEqual(identity, different)
+        self.assertEqual(observation('token-a', 2), (original, identity))
 
     def test_executable_binding_is_captured_before_observations(self):
         with tempfile.TemporaryDirectory() as temporary:

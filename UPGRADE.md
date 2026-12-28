@@ -80,6 +80,14 @@ can surface as `Runtime` instead. To diagnose either generic error, set
 Gaze reads the full checkpoint before each OPF launch, including subsequent
 documents in a batch. Detection output with the pinned checkpoint does not change.
 
+### Action required: build with Rust 1.100 or later
+
+All workspace crates now declare Rust 1.100 as their minimum, including the
+dashboard (previously 1.85; the other crates required 1.89). If you build
+from source on an older Rust minor version, upgrade your compiler and CI images
+before updating Gaze. The repository pins Rust 1.100.1; install that version
+with `rustup toolchain install 1.100.1`. Prebuilt binaries do not require Rust.
+
 ### Action required: match the first-class `PiiClass` variants
 
 Every class a shipped rulepack emits is now its own `PiiClass` variant, for

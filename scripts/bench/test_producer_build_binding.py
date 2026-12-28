@@ -323,6 +323,7 @@ def fake_build_inputs(alias_parent=False):
         def snapshot(repo, revision, source, deadline):
             (source/binding.SOURCE).parent.mkdir(parents=True)
             (source/binding.SOURCE).write_bytes(b'prefix(PHONE, 8)')
+            (source/'rust-toolchain.toml').write_text('[toolchain]\nchannel = "1.100.1"\n')
             (source/'Cargo.lock').write_text('version = 4\n[[package]]\nname = "ort-sys"\nversion = "2.0.0-rc.12"\n')
             return binding.inventory(source, deadline), 0
         def metadata(command, **kwargs):
@@ -524,14 +525,20 @@ class InputContextTests(unittest.TestCase):
                 self.assertNotIn('RUSTFLAGS', env, 'tool-check-no-inherited-flags')
                 self.assertNotIn('DYLD_LIBRARY_PATH', env, 'tool-check-no-loader')
                 return (b'host: synthetic-host\n' if command[-1] == '-vV'
-                        else (Path(command[0]).name+' 1.96.0 (fixture)\n').encode())
+                        else (Path(command[0]).name+' 1.100.1 (fixture)\n').encode())
             with patch.object(binding, 'platform_preflight'), \
                     patch.object(binding.shutil, 'disk_usage', return_value=types.SimpleNamespace(free=20*1024**3)), \
                     patch.object(binding, 'metadata', side_effect=versions), \
                     patch.object(binding, 'verify_native_archive'), \
                     patch.dict(os.environ, {'RUSTFLAGS':'--cfg synthetic', 'DYLD_LIBRARY_PATH':'private'}):
+                wrong_side = parent/'wrong-side'
+                wrong_side.mkdir()
+                with self.assertRaises(ProducerFailure) as mismatch:
+                    binding.prepare_inputs(wrong_side, registry=registry, native=native, toolchain=tools,
+                                           channel='1.96.0', deadline=time.monotonic()+30)
+                self.assertEqual(mismatch.exception.code, 'invalid_state')
                 result = binding.prepare_inputs(root, registry=registry, native=native,
-                                                toolchain=tools, deadline=time.monotonic()+30)
+                                                toolchain=tools, channel='1.100.1', deadline=time.monotonic()+30)
             env = result[2]
             self.assertEqual(env.get('GAZE_DISABLE_OS_KEYSTORE'), '1', 'runtime-keystore-disabled')
             self.assertEqual(env['CARGO_NET_OFFLINE'], 'true', 'offline-environment')
@@ -568,14 +575,14 @@ class InputContextTests(unittest.TestCase):
                     (native/'libonnxruntime.a').symlink_to(parent/'outside')
                 def versions(command, **kwargs):
                     return (b'host: synthetic-host\n' if command[-1] == '-vV'
-                            else (Path(command[0]).name+' 1.96.0 (fixture)\n').encode())
+                            else (Path(command[0]).name+' 1.100.1 (fixture)\n').encode())
                 with patch.object(binding, 'platform_preflight'), \
                         patch.object(binding.shutil, 'disk_usage', return_value=types.SimpleNamespace(free=20*1024**3)), \
                         patch.object(binding, 'metadata', side_effect=versions), \
                         patch.object(binding, 'verify_native_archive'):
                     with self.assertRaises(ProducerFailure) as caught:
                         binding.prepare_inputs(root, registry=registry, native=native,
-                                               toolchain=tools, deadline=time.monotonic()+30)
+                                               toolchain=tools, channel='1.100.1', deadline=time.monotonic()+30)
                     self.assertEqual(caught.exception.code, code)
 
     def test_insufficient_disk_refused_before_setup(self):
@@ -584,7 +591,7 @@ class InputContextTests(unittest.TestCase):
                 patch.object(Path, 'mkdir') as mkdir:
             with self.assertRaises(ProducerFailure) as caught:
                 binding.prepare_inputs(Path('/synthetic'), registry=Path('/synthetic'),
-                                       native=Path('/synthetic'), toolchain=Path('/synthetic'),
+                                       native=Path('/synthetic'), toolchain=Path('/synthetic'), channel='1.100.1',
                                        deadline=time.monotonic()+30)
             self.assertEqual(caught.exception.code, 'input_limit')
             mkdir.assert_not_called()

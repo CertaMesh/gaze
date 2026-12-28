@@ -1194,7 +1194,7 @@ fn actual_two_net_sequence_sees_residual_output_and_deletes_its_final_authority(
         let redactions = usize::from(declined) * 2;
         let observed = calls.lock().unwrap();
         assert_eq!(observed.len(), 8);
-        for (phase, pair) in observed.chunks_exact(2).enumerate() {
+        for (phase, pair) in observed.as_chunks::<2>().0.iter().enumerate() {
             assert_eq!(pair[0].1, phase);
             assert_eq!(pair[0].2, pair[1].2);
             assert_eq!(pair[0].3, pair[1].3);
