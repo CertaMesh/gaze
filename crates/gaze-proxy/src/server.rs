@@ -1474,10 +1474,14 @@ impl PipelineRequestPseudonymizer<'_, '_, '_, '_> {
         // A leaf whose whole text strictly parses as one JSON object or array (a tool call's
         // `arguments`, a JSON tool result) carries its own fields: bind them exactly as a
         // whole-document clean does. Prose that merely contains JSON gets no field context.
-        let embedded = self.pipeline.json_text_field_spans(
-            input,
-            &field.map(|field| field.path.clone()).unwrap_or_default(),
-        );
+        let embedded = self
+            .pipeline
+            .json_text_field_spans(
+                input,
+                &field.map(|field| field.path.clone()).unwrap_or_default(),
+            )
+            .map_err(BoundaryRefusal::from);
+        let embedded = self.refused(embedded)?;
         for (range, number) in &embedded {
             if number.json_type == gaze_types::JsonScalarType::Number {
                 let result = admit_numeric_member(

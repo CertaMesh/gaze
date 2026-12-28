@@ -35,10 +35,18 @@ fn caller(value: serde_json::Value) -> CallerFields {
     CallerFields::from_map(value.as_object().unwrap())
 }
 
+/// Located fields when `customer_id` is the only structured label.
+fn spans_of(
+    text: &str,
+    caller: &CallerFields,
+) -> Result<Vec<(Range<usize>, FieldProvenance)>, crate::ProtectionError> {
+    document_field_spans(text, caller, &|path| path.last() == Some(&"customer_id"))
+}
+
 #[test]
 fn strict_json_documents_yield_every_scalar_leaf_in_source_spelling() {
     let text = "\n {\"customer_id\":\"C-731284\",\"n\":[731284,true,null,\"\"],\"q\":\"a\\\"b\",\"straße\":\"Müller\"}";
-    let spans = document_field_spans(text, &CallerFields::default()).unwrap();
+    let spans = spans_of(text, &CallerFields::default()).unwrap();
     use FieldEvidence::ValidatedParse as V;
     assert_eq!(
         rows(text, &spans),
@@ -61,7 +69,7 @@ fn strict_json_documents_yield_every_scalar_leaf_in_source_spelling() {
 #[test]
 fn tool_argument_fields_retain_source_ranges() {
     let text = r#"{"tool_calls":[{"function":{"arguments":"{\"city\":\"\ud83d\ude00Oslo\",\"days\":7}"}}]}"#;
-    let spans = document_field_spans(text, &CallerFields::default()).unwrap();
+    let spans = spans_of(text, &CallerFields::default()).unwrap();
     let inner: Vec<_> = rows(text, &spans)
         .into_iter()
         .filter(|(_, p, _, _)| p.len() == 5)
@@ -87,7 +95,7 @@ fn documents_that_do_not_parse_strictly_get_no_parse_context() {
         "prefix {\"customer_id\":\"C-731284\"}",
     ] {
         assert!(
-            document_field_spans(text, &CallerFields::default())
+            spans_of(text, &CallerFields::default())
                 .unwrap()
                 .is_empty(),
             "{text:?} must fall back to legacy detection"
@@ -109,7 +117,7 @@ fn caller_fields_locate_declared_values_without_cutting_words() {
         "booleans, nulls and empty strings are not locatable"
     );
     let text = "Ticket C-731284 for vip; vipers and XC-731284 and 7312840 stay; total 731284.";
-    let spans = document_field_spans(text, &fields).unwrap();
+    let spans = spans_of(text, &fields).unwrap();
     use FieldEvidence::CallerDeclared as C;
     let id = || path(&["customer", "id"]);
     let tag = || path(&["customer", "tags", "0"]);
@@ -142,7 +150,7 @@ fn caller_fields_locate_declared_values_without_cutting_words() {
 #[test]
 fn parsed_and_caller_spans_merge_in_document_order() {
     let text = r#"{"note":"call C-1","id":"C-1"}"#;
-    let spans = document_field_spans(text, &caller(json!({"ref": "C-1"}))).unwrap();
+    let spans = spans_of(text, &caller(json!({"ref": "C-1"}))).unwrap();
     let starts: Vec<_> = spans
         .iter()
         .map(|(range, field)| (range.start, field.evidence))
@@ -174,7 +182,7 @@ fn spans_project_onto_the_normalized_view() {
     // NBSP folds to a space (2 bytes -> 1), a joiner disappears, fullwidth digits fold to ASCII.
     let text = "{\"a\":\"x\u{00A0}y\",\"b\":\"j\u{200D}k\",\"c\":\"\u{FF11}\u{FF12}\"}";
     let normalized = crate::normalize::normalize(text);
-    let spans = document_field_spans(text, &CallerFields::default()).unwrap();
+    let spans = spans_of(text, &CallerFields::default()).unwrap();
     let projected = project_to_normalized(&spans, &normalized.spans, &normalized.text);
     let values: Vec<_> = projected
         .iter()
@@ -201,4 +209,83 @@ fn projection_drops_ranges_that_would_split_a_normalized_character() {
         .map(|(range, _)| &normalized.text[range.clone()])
         .collect();
     assert_eq!(values, ["cd"]);
+}
+
+/// Wrap `document` as the string value of a one-key object, `levels` times over.
+fn carried(document: &str, levels: usize) -> String {
+    (0..levels).fold(document.to_owned(), |inner, _| {
+        json!({ "body": inner }).to_string()
+    })
+}
+
+#[test]
+fn carried_documents_keep_exact_source_ranges_at_every_level() {
+    let inner = r#"{"name":"a\"\n\u00fc\ud83d\ude00z","n":-7.5,"list":["\\",true]}"#;
+    for levels in 0..=MAX_CARRIED_LEVELS {
+        let text = carried(inner, levels);
+        let spans = spans_of(&text, &CallerFields::default()).unwrap();
+        let leaves: Vec<_> = spans
+            .iter()
+            .map(|(range, field)| {
+                let mut value = text[range.clone()].to_owned();
+                if field.json_type == JsonScalarType::String {
+                    // One decode per level that escaped this literal.
+                    for _ in 0..=levels {
+                        value = crate::spelling::decode_json_string_content(&value).unwrap();
+                    }
+                }
+                let segments = field.path.segments();
+                assert!(segments[..levels].iter().all(|key| *key == "body"));
+                (segments[levels..].join("/"), value)
+            })
+            .collect();
+        let expected = [
+            ("name", "a\"\nü😀z"),
+            ("n", "-7.5"),
+            ("list/0", "\\"),
+            ("list/1", "true"),
+        ]
+        .map(|(path, value)| (path.to_owned(), value.to_owned()));
+        assert_eq!(leaves, expected, "level {levels}");
+    }
+}
+
+#[test]
+fn carried_documents_past_a_limit_refuse() {
+    let refused = |text: &str| {
+        assert!(matches!(
+            spans_of(text, &CallerFields::default()),
+            Err(crate::ProtectionError::Provenance)
+        ));
+    };
+    refused(&carried(r#"{"n":1}"#, MAX_CARRIED_LEVELS + 1));
+    let ones = |count: usize| format!("[{}]", vec!["1"; count].join(","));
+    // Two documents that fit on their own share one occurrence budget.
+    let half = ones(MAX_CARRIED_OCCURRENCES / 2 + 1);
+    assert!(spans_of(&json!({ "a": half }).to_string(), &CallerFields::default()).is_ok());
+    refused(&json!({ "a": half, "b": half }).to_string());
+    refused(&json!({ "a": format!("{}{}", "[".repeat(200), "]".repeat(200)) }).to_string());
+}
+
+#[test]
+fn strings_that_only_resemble_documents_stay_one_leaf() {
+    for value in [
+        "{",
+        "[draft] reply",
+        "{name}",
+        "[1] see note",
+        r#""quoted""#,
+        "12",
+        r#"{"a":1,"a":2}"#,
+    ] {
+        let text = json!({ "note": value }).to_string();
+        let spans = spans_of(&text, &CallerFields::default()).unwrap();
+        assert_eq!(spans.len(), 1, "{value}");
+        assert_eq!(spans[0].1.path.segments(), ["note"], "{value}");
+    }
+    // A document under a label is one labelled value.
+    let text = json!({"customer_id": r#"{"n":1}"#}).to_string();
+    let spans = spans_of(&text, &CallerFields::default()).unwrap();
+    assert_eq!(spans.len(), 1);
+    assert_eq!(spans[0].1.json_type, JsonScalarType::String);
 }

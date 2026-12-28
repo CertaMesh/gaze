@@ -419,6 +419,89 @@ fn tool_argument_refusals_preserve_inner_types() {
 }
 
 #[test]
+fn documents_carried_in_any_string_bind_their_own_fields() {
+    let (pipeline, active) = stock();
+    let body = r#"{"body":"{\"customer_id\":\"C-731284\"}"}"#;
+    for input in [
+        r#"{"input":[{"type":"function_call","name":"f","arguments":"{\"customer_id\":\"C-731284\"}"}]}"#.to_owned(),
+        r#"{"messages":[{"role":"tool","content":"{\"customer_id\":\"C-731284\"}"}]}"#.to_owned(),
+        body.to_owned(),
+        serde_json::json!({"tool_calls": [{"function": {"arguments": body}}]}).to_string(),
+        serde_json::json!([{"payload": body}]).to_string(),
+        // Escaped source spelling around the value keeps its bytes.
+        r#"{"body":"{\"note\":\"\\u00fc \\ud83d\\ude00\",\"customer_id\":\"C-731284\"}"}"#.to_owned(),
+    ] {
+        let cleaned = protected(&pipeline, &active, &input);
+        let (before, after) = input.split_once("C-731284").unwrap();
+        let token = cleaned
+            .strip_prefix(before)
+            .and_then(|rest| rest.strip_suffix(after))
+            .unwrap_or_else(|| panic!("only the value may change: {cleaned}"));
+        assert!(token.starts_with('<') && token.ends_with('>'), "{token}");
+        assert!(!token.contains(['"', '\\']), "{token}");
+    }
+}
+
+#[test]
+fn carried_documents_without_a_labelled_value_stay_byte_identical() {
+    let (pipeline, active) = stock();
+    let mut deep = r#"{"status":"active"}"#.to_owned();
+    for _ in 0..8 {
+        deep = serde_json::json!({ "body": deep }).to_string();
+    }
+    for input in [
+        r#"{"body":"{ \"status\" : \"active\", \"count\": 3, \"empty\": {} }"}"#,
+        r#"{"body":"[]","other":"{}","list":"[1, 2, 3]"}"#,
+        r#"{"note":"[draft] reply {name}","open":"{","quoted":"\"x\""}"#,
+        r#"{"messages":[{"role":"tool","content":"{\"batch_id\":\"O-731284\"}"}]}"#,
+        deep.as_str(),
+    ] {
+        assert_eq!(protected(&pipeline, &active, input), input);
+    }
+}
+
+#[test]
+fn carried_numbers_keys_and_depth_overruns_refuse() {
+    let (pipeline, active) = stock();
+    for (carried, at, expected) in [
+        (
+            r#"{"customer_id":731284}"#,
+            "customer_id",
+            UntransformableReason::JsonNumberNoTextOnlyPath,
+        ),
+        (
+            r#"{"member_id":"731284","total":731284}"#,
+            "total",
+            UntransformableReason::JsonNumberNoTextOnlyPath,
+        ),
+        (
+            r#"{"member_id":"731284","731284":true}"#,
+            "731284",
+            UntransformableReason::NoSafeRendering,
+        ),
+    ] {
+        let input = serde_json::json!({ "body": carried }).to_string();
+        let error = refusal(&pipeline, &active, &input);
+        assert!(
+            matches!(
+                &error,
+                ProtectionError::Untransformable { reason, field_path, .. }
+                    if *reason == expected && *field_path == path(&["body", at])
+            ),
+            "{input}: {error:?}"
+        );
+    }
+    let mut deep = r#"{"customer_id":"C-731284"}"#.to_owned();
+    for _ in 0..9 {
+        deep = serde_json::json!({ "body": deep }).to_string();
+    }
+    assert!(matches!(
+        refusal(&pipeline, &active, &deep),
+        ProtectionError::Provenance
+    ));
+}
+
+#[test]
 fn tool_call_array_elements_and_numeric_object_keys_have_distinct_contracts() {
     let (pipeline, active) = stock();
     let call = serde_json::json!({"function": {"arguments": "description"}});

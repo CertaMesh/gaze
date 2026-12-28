@@ -866,3 +866,28 @@ async fn numeric_schema_literals_are_read_with_their_property_name() {
         assert_eq!(sent, Some(expected), "{slot:?}");
     }
 }
+
+#[tokio::test]
+async fn documents_carried_in_strings_bind_their_own_fields_on_every_route() {
+    let rig = Rig::new(CorePipelineConfig::new().build().unwrap()).await;
+    let carried = r#"{"body":"{\"customer_id\":\"C-731284\",\"count\":3}"}"#;
+    let nested = json!({ "outer": carried }).to_string();
+    for slot in Slot::ALL {
+        for payload in [carried, nested.as_str()] {
+            rig.protects(slot, payload, "731284").await;
+        }
+        for payload in [
+            r#"{"body":"{ \"status\" : \"active\", \"count\": 3 }"}"#,
+            r#"{"body":"[]","other":"{}","note":"[draft] {name}","open":"{"}"#,
+        ] {
+            rig.passes(slot, payload).await;
+        }
+        rig.refuses(
+            slot,
+            r#"{"body":"{\"customer_id\":731284}"}"#,
+            "json_number_no_text_only_path",
+            "731284",
+        )
+        .await;
+    }
+}

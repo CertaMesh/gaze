@@ -92,7 +92,7 @@ MUTANTS = (
      "if true || !hits.iter().any(|hit| bound.contains(&hit.class)) {",
      ASSEMBLY_TEST, "repeats_into_numbers_and_keys_refuse_typed"),
     ("repeat_into_key", FIELD_CONTEXT,
-     "carriers.keys.push((key, member.value.path.clone()));",
+     "located.keys.push((lift(key), member.value.path.clone()));",
      "let _ = key;",
      ASSEMBLY_TEST, "repeats_into_numbers_and_keys_refuse_typed"),
     ("boundary_refusal_mapping_lost", PROTECTION,
@@ -164,7 +164,7 @@ MUTANTS = (
      "server::json_carrier_tests::owned_token_in_a_labelled_argument_never_exposes_the_rest"),
     ("mcp_json_text_unbound", DISPATCH,
      "pipeline.json_text_field_spans(text, path)",
-     "{ let _ = path; Vec::new() }",
+     "{ let _ = path; Ok::<_, gaze::ProtectionError>(Vec::new()) }",
      MCP_TEST, "mcp_owned_tokens_and_json_text_arguments_bind_with_stock_core"),
     # A JSON-text carrier whose own key is a label stays one labelled value.
     ("labelled_carrier_unbound", PROTECTION,

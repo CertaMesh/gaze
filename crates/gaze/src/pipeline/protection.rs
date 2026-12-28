@@ -523,19 +523,25 @@ impl Pipeline {
     /// Scalar leaves of a JSON document carried as text inside one field, such as an OpenAI
     /// tool call's `arguments`, in that text's byte coordinates, for
     /// [`ProtectionContext::with_field_spans`]. Each leaf's path is the carrier's path followed
-    /// by its own. Empty unless the text strictly parses as one JSON object or array, and empty
-    /// when the carrier's own path binds a structured field label: such a leaf is one labelled
-    /// value, as a whole-document clean treats it, so attach it whole with
-    /// [`ProtectionContext::with_field`].
+    /// by its own. A string value that is itself such a document yields its own leaves, at any
+    /// depth up to a fixed limit; past that limit, or past the shared size limits, the text
+    /// refuses with [`ProtectionError::Provenance`]. Empty unless the text strictly parses as one
+    /// JSON object or array, and empty when the carrier's own path binds a structured field
+    /// label: such a leaf is one labelled value, as a whole-document clean treats it, so attach
+    /// it whole with [`ProtectionContext::with_field`].
     pub fn json_text_field_spans(
         &self,
         text: &str,
         carrier: &gaze_types::FieldPath,
-    ) -> Vec<(std::ops::Range<usize>, gaze_types::FieldProvenance)> {
+    ) -> std::result::Result<
+        Vec<(std::ops::Range<usize>, gaze_types::FieldProvenance)>,
+        ProtectionError,
+    > {
         if self.registry.binds_field_path(&carrier.segments()) {
-            return Vec::new();
+            return Ok(Vec::new());
         }
-        crate::field_context::json_text_field_spans(text, carrier)
+        let is_label = |path: &[&str]| self.registry.binds_field_path(path);
+        crate::field_context::json_text_field_spans(text, carrier, &is_label)
     }
 
     /// Protects a complete string leaf in caller-owned staging state; never commits.
