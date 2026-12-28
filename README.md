@@ -9,8 +9,10 @@ then restores them in the reply. The model sees `<Name_N>`; your server keeps
 the originals in a restore manifest. The goal is zero PII bytes reaching the
 model outside that contract.
 
-This page describes the source checkout. The quickstart installs
-[v0.17.0](https://github.com/CertaMesh/gaze/releases/tag/v0.17.0), which has
+This page describes the source checkout. The quickstart installs the
+[v1.0.0-beta.1](https://github.com/CertaMesh/gaze/releases/tag/v1.0.0-beta.1)
+prerelease. The latest stable release,
+[v0.17.0](https://github.com/CertaMesh/gaze/releases/tag/v0.17.0), has
 different safety-net and tool restore defaults.
 Read [UPGRADE.md](UPGRADE.md) before mixing versions, especially for proxy
 tool calls and session snapshots.
@@ -79,7 +81,7 @@ Try this in Bash with Rust and `jq` installed. Setup downloads the pinned
 models. The example simulates a reply locally, without calling an AI service.
 
 ```sh
-cargo install gaze-cli --version 0.17.0
+cargo install gaze-cli --version 1.0.0-beta.1
 gaze setup --non-interactive
 result=$(printf 'From: %s %s <%s@%s>' Ada Example ada example.invalid | gaze clean --policy gaze.toml)
 jq -r .clean_text <<< "$result"
@@ -131,10 +133,11 @@ date before writing the policy.
 
 ## Install
 
-Install the CLI from crates.io:
+Install the CLI from crates.io. Cargo installs a prerelease only when you name
+its version:
 
 ```sh
-cargo install gaze-cli --version 0.17.0
+cargo install gaze-cli --version 1.0.0-beta.1
 ```
 
 Or build from source (latest `main`, or to enable extra features):
@@ -146,7 +149,8 @@ cargo install --path crates/gaze-cli
 ```
 
 The [release workflow](.github/workflows/release-build.yml) builds these binaries
-with a matching `.sha256` file. The [v0.17.0 release](https://github.com/CertaMesh/gaze/releases/tag/v0.17.0)
+with a matching `.sha256` file and the `mcp` feature. The
+[v0.17.0 release](https://github.com/CertaMesh/gaze/releases/tag/v0.17.0)
 has only the first two targets and does not include MCP.
 
 | Platform | Artifact |
@@ -158,12 +162,10 @@ has only the first two targets and does not include MCP.
 Use the arm64 Linux binary in arm64 containers, including containers on Apple
 Silicon. Other targets: `cargo build --release -p gaze-cli`.
 
-Before using the proxy with tools, verify which build you installed. The
-published v0.17.0 proxy restores originals into all tool arguments. To restrict
-restore to [declared tools](docs/how-to/proxy/set-up-proxy.md#declare-the-tools-that-receive-originals),
-build this checkout with `cargo build --locked -p gaze-cli` and run
-`./target/debug/gaze` instead of `gaze` below. Until the version bump, both
-builds report `0.17.0`, so `--version` alone cannot distinguish them.
+Before using the proxy with tools, check `gaze --version`. The v0.17.0 proxy
+restores originals into all tool arguments. From v1.0.0-beta.1 on, the proxy
+restores them only into
+[declared tools](docs/how-to/proxy/set-up-proxy.md#declare-the-tools-that-receive-originals).
 After the quickstart, start the proxy:
 
 ```sh
@@ -199,7 +201,7 @@ Choose from the 14 published crates in the [crate map](docs/reference/crates.md)
 For the Rust runtime (package `gaze-pii`, library name `gaze`):
 
 ```sh
-cargo add gaze-pii
+cargo add gaze-pii@1.0.0-beta.1
 ```
 
 The core has no `rusqlite` dependency; SQLite auditing lives in `gaze-audit`.

@@ -14,8 +14,8 @@ Agent-tier source data passes through `PiiEnvelope::dispatch` before reaching th
 
 ```toml
 [dependencies]
-gaze-mcp-core = "0.17.0"
-gaze-mcp-rmcp = "0.17.0"
+gaze-mcp-core = "1.0.0-beta.1"
+gaze-mcp-rmcp = "1.0.0-beta.1"
 ```
 
 ```rust

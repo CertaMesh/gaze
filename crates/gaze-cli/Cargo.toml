@@ -1,6 +1,6 @@
 [package]
 name = "gaze-cli"
-version = "0.17.0"
+version = "1.0.0-beta.1"
 edition = "2021"
 rust-version = "1.100"
 # `gaze-opf-fixture` is a test-only second binary; `cargo run -p gaze-cli` runs the CLI.
@@ -60,17 +60,17 @@ chrono = "0.4"
 clap = { version = "4", features = ["derive"] }
 async-trait = { version = "0.1", optional = true }
 directories-next = { version = "2", optional = true }
-gaze = { path = "../gaze", version = "0.17.0", package = "gaze-pii" }
-gaze-assembly = { path = "../gaze-assembly", version = "0.17.0" }
+gaze = { path = "../gaze", version = "1.0.0-beta.1", package = "gaze-pii" }
+gaze-assembly = { path = "../gaze-assembly", version = "1.0.0-beta.1" }
 gaze-audit = { workspace = true }
-gaze-document = { path = "../gaze-document", version = "0.17.0", optional = true }
+gaze-document = { path = "../gaze-document", version = "1.0.0-beta.1", optional = true }
 gaze-mcp-bridge = { workspace = true, optional = true }
-gaze-mcp-core = { path = "../gaze-mcp-core", version = "0.17.0", optional = true }
-gaze-mcp-rmcp = { path = "../gaze-mcp-rmcp", version = "0.17.0", optional = true }
+gaze-mcp-core = { path = "../gaze-mcp-core", version = "1.0.0-beta.1", optional = true }
+gaze-mcp-rmcp = { path = "../gaze-mcp-rmcp", version = "1.0.0-beta.1", optional = true }
 gaze-proxy = { workspace = true, optional = true }
 gaze-proxy-dashboard = { workspace = true, optional = true }
-gaze-recognizers = { path = "../gaze-recognizers", version = "0.17.0" }
-gaze-token-bridge = { path = "../gaze-token-bridge", version = "0.17.0", optional = true }
+gaze-recognizers = { path = "../gaze-recognizers", version = "1.0.0-beta.1" }
+gaze-token-bridge = { path = "../gaze-token-bridge", version = "1.0.0-beta.1", optional = true }
 gaze-types = { workspace = true }
 getrandom = "0.3"
 pdfium-render = { version = "0.9", optional = true }
@@ -94,7 +94,7 @@ libc = "0.2"
 assert_cmd = "2"
 base64 = "0.22"
 gaze-audit = { workspace = true }
-gaze-recognizers = { path = "../gaze-recognizers", version = "0.17.0", features = ["test-support"] }
+gaze-recognizers = { path = "../gaze-recognizers", version = "1.0.0-beta.1", features = ["test-support"] }
 rusqlite = { workspace = true }
 serde_json = "1"
 serial_test = { version = "3", features = ["file_locks"] }

@@ -10,9 +10,9 @@ Builds a `gaze::Pipeline` from policy, context, rulepacks, locales, and built-in
 
 ```toml
 [dependencies]
-gaze-pii = "0.17.0"
-gaze-assembly = "0.17.0"
-gaze-recognizers = "0.17.0"
+gaze-pii = "1.0.0-beta.1"
+gaze-assembly = "1.0.0-beta.1"
+gaze-recognizers = "1.0.0-beta.1"
 serde_json = "1"
 ```
 
