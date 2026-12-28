@@ -891,3 +891,132 @@ async fn documents_carried_in_strings_bind_their_own_fields_on_every_route() {
         .await;
     }
 }
+
+#[tokio::test]
+async fn a_string_its_field_name_identifies_is_protected_and_restored_on_every_route() {
+    let rig = Rig::new(CorePipelineConfig::new().build().unwrap()).await;
+    for slot in Slot::ALL {
+        for (payload, pointer) in [
+            (r#"{"phone":"12025550142"}"#, "/phone"),
+            (r#"{"phone":{"value":"12025550142"}}"#, "/phone/value"),
+            (r#"{"rows":[{"mobile":["12025550142"]}]}"#, "/rows/0/mobile/0"),
+        ] {
+            let sent = rig.protects(slot, payload, "12025550142").await;
+            // The whole value becomes one token and the document keeps its keys.
+            let token = sent.pointer(pointer).and_then(Value::as_str).unwrap();
+            assert!(token.starts_with('<') && token.ends_with('>'), "{token}");
+            assert_eq!(token.matches('<').count(), 1, "{token}");
+            let expected = payload.replace("12025550142", token);
+            assert_eq!(sent, serde_json::from_str::<Value>(&expected).unwrap());
+        }
+        // Copies beside prose and under an unrelated key share the token, in either order.
+        let payload = r#"{"a_note":"call 12025550142 today","phone":"12025550142","z_ref":"12025550142"}"#;
+        let sent = rig.protects(slot, payload, "12025550142").await;
+        assert_eq!(sent["phone"], sent["z_ref"]);
+        assert_eq!(
+            sent["a_note"],
+            format!("call {} today", sent["phone"].as_str().unwrap())
+        );
+    }
+}
+
+#[tokio::test]
+async fn labelled_national_ids_in_strings_follow_the_active_locales() {
+    let locales = [
+        gaze::LocaleTag::parse("de-DE").unwrap(),
+        gaze::LocaleTag::parse("nl-NL").unwrap(),
+    ];
+    let rig = Rig::new(
+        CorePipelineConfig::new()
+            .with_bundled_rulepack("core-extended")
+            .with_locale(&locales)
+            .build()
+            .unwrap(),
+    )
+    .await;
+    for slot in Slot::ALL {
+        // Synthetic, checksum-valid test numbers.
+        for (payload, raw) in [
+            (r#"{"bsn":"111222333"}"#, "111222333"),
+            (r#"{"steuer_id":"86095742719"}"#, "86095742719"),
+        ] {
+            rig.protects(slot, payload, raw).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn strings_without_an_identifying_field_name_stay_byte_identical() {
+    let rig = Rig::new(CorePipelineConfig::new().build().unwrap()).await;
+    for payload in [
+        r#"{"quantity":"12025550142","count":"12","batch_id":"O-731284"}"#,
+        r#"{"phone":"unknown","phone_type":"home 2","mobile":"","tel":" "}"#,
+        r#"{"phone":{"label":"line 1","verified":"2026-12-28"}}"#,
+        r#"{"text":"Shipped 3 of 12 parcels.","version":"1.2.3","sha":"9f86d081"}"#,
+    ] {
+        for slot in Slot::ALL {
+            rig.passes(slot, payload).await;
+        }
+    }
+    // A key that is itself protected does not drag its value along.
+    let sent = rig
+        .protects(
+            Slot::AnthropicInput,
+            r#"{"alice@example.invalid":"level 42"}"#,
+            "alice@",
+        )
+        .await;
+    assert!(sent.as_object().unwrap().values().eq([&json!("level 42")]));
+}
+
+#[tokio::test]
+async fn a_replayed_token_under_a_label_is_not_tokenized_again() {
+    let mut rig = Rig::new(CorePipelineConfig::new().build().unwrap()).await;
+    rig.session = Some("synthetic-labelled-replay");
+    for slot in [Slot::ChatMetadata, Slot::GeminiResponse] {
+        let sent = rig
+            .protects(slot, r#"{"phone":"12025550142"}"#, "12025550142")
+            .await;
+        rig.passes(slot, &sent.to_string()).await;
+    }
+}
+
+#[tokio::test]
+async fn labelled_strings_a_route_cannot_rewrite_refuse() {
+    let rig = Rig::new(CorePipelineConfig::new().build().unwrap()).await;
+    // The Chat adapter surfaces no text in an unknown member.
+    let body = |value: &str, stream: bool| {
+        format!(
+            r#"{{"model":"gpt-test","stream":{stream},"messages":[{{"role":"user","content":"hello"}}],"extra":{{"phone":"{value}"}}}}"#
+        )
+    };
+    for stream in [false, true] {
+        let (_, reply, sent) = rig
+            .post(Slot::ChatMetadata, body("12025550142", stream), stream)
+            .await;
+        assert!(sent.is_none(), "dispatched");
+        assert!(reply.contains("no_safe_rendering"), "{reply}");
+        assert!(!reply.contains("12025550142"));
+        let (_, reply, sent) = rig
+            .post(Slot::ChatMetadata, body("line 2", stream), stream)
+            .await;
+        assert!(sent.is_some(), "{reply}");
+    }
+    // Schema literals are controls on the Anthropic route and text on the others.
+    for literal in [r#""const":"12025550142""#, r#""enum":["12025550142"]"#] {
+        let schema = format!(
+            r#"{{"type":"object","properties":{{"phone":{{"type":"string",{literal}}}}}}}"#
+        );
+        for (slot, body) in tool_requests(&schema) {
+            let (status, reply, sent) = rig.post(slot, body, false).await;
+            if slot == Slot::AnthropicInput {
+                assert!(sent.is_none(), "{literal}: dispatched");
+                assert!(reply.contains("ControlWouldMutate"), "{reply}");
+                assert!(!reply.contains("12025550142"));
+            } else {
+                assert!(status.is_success(), "{slot:?} {literal}: {reply}");
+                assert!(!sent.unwrap().to_string().contains("12025550142"));
+            }
+        }
+    }
+}

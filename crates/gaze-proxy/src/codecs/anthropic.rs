@@ -3228,10 +3228,33 @@ fn transform_schema_literal(
     ledger: &mut CoverageLedger,
 ) -> Result<(), CodecErrorCode> {
     match &node.kind {
-        JsonKind::String(_) => request_string_control(node, ctx, ledger),
+        JsonKind::String(_) => request_string_literal_control(node, ctx, ledger),
         JsonKind::Number(_) => request_number_literal_control(node, ctx, ledger),
         JsonKind::Bool(_) | JsonKind::Null => ledger.mark(node.occurrence),
         JsonKind::Object(_) | JsonKind::Array(_) => Err(CodecErrorCode::UnsupportedRequestSurface),
+    }
+}
+
+/// A string `const` / `enum` member is immutable: it is probed alone, then with its location,
+/// so a rule that needs a label sees the property name.
+fn request_string_literal_control(
+    node: &mut JsonNode,
+    ctx: &mut RequestTransformContext<'_>,
+    ledger: &mut CoverageLedger,
+) -> Result<(), CodecErrorCode> {
+    request_string_control(node, ctx, ledger)?;
+    let JsonKind::String(value) = &node.kind else {
+        return Err(CodecErrorCode::UnsupportedRequestSurface);
+    };
+    let field = gaze_types::FieldProvenance::new(
+        node.path.clone(),
+        gaze_types::JsonScalarType::String,
+        gaze_types::FieldEvidence::ValidatedParse,
+    );
+    if ctx.protect_field(&value.value, &field)? == value.value {
+        Ok(())
+    } else {
+        Err(CodecErrorCode::ControlWouldMutate)
     }
 }
 

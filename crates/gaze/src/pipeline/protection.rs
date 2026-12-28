@@ -174,19 +174,36 @@ impl Pipeline {
         locale_chain: &[crate::LocaleTag],
         dictionaries: &DictionaryBundle,
     ) -> std::result::Result<(), BoundaryRefusal> {
+        self.resolve_staged_rules_in_context(
+            transaction,
+            input,
+            ProtectionContext::strict(locale_chain, dictionaries),
+        )
+        .map(|_| ())
+    }
+
+    /// Protect a text leaf with rule recognizers alone, without learned detectors or nets.
+    ///
+    /// The returned text is one rule pass, not a proof that the leaf is safe to send: callers
+    /// must still run full protection. An error may leave mappings staged, so abandon the
+    /// transaction on error.
+    pub fn resolve_staged_rules_in_context(
+        &self,
+        transaction: &mut SessionTransaction<'_>,
+        input: &str,
+        context: ProtectionContext<'_>,
+    ) -> std::result::Result<String, BoundaryRefusal> {
         let mut pipeline = self.clone();
         pipeline.registry = Arc::new(self.registry.deterministic_only());
         if pipeline.registry.is_empty() {
-            return Ok(());
+            return Ok(input.to_owned());
         }
         pipeline.safety_nets.clear();
         #[cfg(feature = "bundled-recognizers")]
         {
             pipeline.safety_net_registry = None;
         }
-        pipeline
-            .resolve_boundary_text_transaction(transaction, input, locale_chain, dictionaries)
-            .map(|_| ())
+        pipeline.resolve_boundary_text_transaction_in_context(transaction, input, context)
     }
 
     /// Find policy-protected repeats of staged Rule values in raw text coordinates.
