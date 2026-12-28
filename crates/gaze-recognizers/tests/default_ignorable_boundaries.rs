@@ -172,7 +172,11 @@ fn beside_cases(separators: &[char]) -> Vec<Case> {
     let mut cases = Vec::new();
     for &separator in separators {
         for value in &values {
-            cases.push(Case::new(&format!("word{separator}"), &value.text, "; done"));
+            cases.push(Case::new(
+                &format!("word{separator}"),
+                &value.text,
+                "; done",
+            ));
             cases.push(Case::new(
                 "Value: ",
                 &value.text,
