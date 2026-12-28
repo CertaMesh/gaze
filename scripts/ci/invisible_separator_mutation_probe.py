@@ -36,7 +36,7 @@ def main():
         relative = path.relative_to(ROOT).as_posix()
         if original != subprocess.check_output(["git", "show", f"HEAD:{relative}"], cwd=ROOT):
             raise SystemExit(f"Commit {relative} before probing; source must match HEAD")
-    environment = dict(os.environ, RUSTUP_TOOLCHAIN="1.96.0", CARGO_BUILD_JOBS="2",
+    environment = dict(os.environ, RUSTUP_TOOLCHAIN="1.100.1", CARGO_BUILD_JOBS="2",
                        GAZE_DISABLE_OS_KEYSTORE="1")
     output = ROOT / "target/separator-checks/mutations"
     output.mkdir(parents=True, exist_ok=True)

@@ -68,7 +68,8 @@ fn suites() -> Vec<Suite> {
             label: "CLI safety-net strict/tolerant behavior",
             package: "gaze-cli",
             test_target: "safety_net_cli",
-            features: &["safety-net-openai"],
+            // The mock-OPF stand-in checkpoint is only accepted by the test-only executable.
+            features: &["opf-test-fixture"],
             required_tests: &[
                 "missing_checkpoint_fails_closed_with_sanitized_error",
                 "uncovered_suspect_exits_three_in_strict_mode_without_stdout",

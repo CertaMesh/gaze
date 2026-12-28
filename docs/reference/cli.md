@@ -20,11 +20,11 @@ Every verb below is defined by the clap `Subcommand` enum in
 | [`gaze audit export`](../../crates/gaze-cli/README.md#audit-export) | Export filtered redaction-log metadata rows as JSONL for downstream processing. | always |
 | `gaze audit purge` | Manually delete redaction-log metadata rows older than an ISO 8601 UTC timestamp. See [guide](#gaze-audit-purge). | always |
 | [`gaze audit safety-net query`](../../crates/gaze-cli/README.md#audit-safety-net-query) | Print filtered `safety_net_log` rows as TSV. See [guide](#gaze-audit-safety-net-query). | always |
-| `gaze document clean` | OCR a PNG/JPG/PDF into a split `SafeBundle` (`agent/clean.md`, `agent/report.json`, `owner/manifest.json`). See [guide](#gaze-document-clean) and [crate README](../../crates/gaze-document/README.md). | `document` |
-| `gaze mcp install` | Install `gaze mcp serve` into a supported MCP client config. See [guide](#gaze-mcp-install--doctor--serve) and [crate README](../../crates/gaze-cli/README.md#mcp-installation). | `mcp`; in the release binary |
-| `gaze mcp doctor` | Diagnose MCP runtime dependencies, client config, and AGENTS.md guidance. See [guide](#gaze-mcp-install--doctor--serve) and [crate README](../../crates/gaze-cli/README.md#mcp-installation). | `mcp`; in the release binary |
-| `gaze mcp serve` | Run the stdio MCP server exposing agent-tier document tools. See [guide](#gaze-mcp-install--doctor--serve) and [crate README](../../crates/gaze-cli/README.md#mcp-installation). | `mcp`; in the release binary |
-| `gaze mcp bridge` | Run the policy-gated MCP bridge over stdio in front of another MCP server. See [Set up the MCP bridge](../how-to/mcp/set-up-mcp-bridge.md). | `mcp`; in the release binary |
+| `gaze document clean` | Split a PNG/JPG/PDF into agent and owner files. PDFs include an owner-only session. See [guide](#gaze-document-clean) and [crate README](../../crates/gaze-document/README.md). | `document` |
+| `gaze mcp install` | Install `gaze mcp serve` into a supported MCP client config. See [guide](#gaze-mcp-install--doctor--serve) and [crate README](../../crates/gaze-cli/README.md#mcp-installation). | `mcp` |
+| `gaze mcp doctor` | Diagnose MCP runtime dependencies, client config, and AGENTS.md guidance. See [guide](#gaze-mcp-install--doctor--serve) and [crate README](../../crates/gaze-cli/README.md#mcp-installation). | `mcp` |
+| `gaze mcp serve` | Run the stdio MCP server exposing agent-tier document tools. See [guide](#gaze-mcp-install--doctor--serve) and [crate README](../../crates/gaze-cli/README.md#mcp-installation). | `mcp` |
+| `gaze mcp bridge` | Run the policy-gated MCP bridge over stdio in front of another MCP server. See [Set up the MCP bridge](../how-to/mcp/set-up-mcp-bridge.md). | `mcp` |
 | `gaze proxy` | Run or manage the multi-provider HTTP chokepoint daemon. See [guide](#gaze-proxy) and [crate README](../../crates/gaze-proxy/README.md). | built into the default release binary since v0.8.1 |
 
 Source builds with the `index` feature also have `gaze index ingest` and
@@ -270,8 +270,12 @@ filter to access legacy rows.
 ## `gaze document clean`
 
 OCR PNG/JPG/PDF with Tesseract, run Gaze, then split the SafeBundle:
-`clean.md`/`report.json` for the agent; `manifest.json` for the owner.
+`clean.md`/`report.json` for the agent; `manifest.json` and, for PDFs, `session.json` for the owner.
 Requires `document`, Tesseract on PATH and pdfium for PDF.
+
+For PDFs, Gaze always replaces all extracted text with tokens, including ordinary
+prose and headings. You cannot turn this off. A notice goes to stderr so stdout
+remains a single JSON summary.
 
 ```sh
 cargo install gaze-cli --features document
@@ -287,9 +291,11 @@ gaze document clean ./invoice.pdf --agent-out ./agent-bundle/ --owner-out ./owne
 |------|----------|-------------|
 | `--out <PATH>` | Either this or both explicit flags | Convenience shorthand that creates `<PATH>/agent` and `<PATH>/owner`. |
 | `--agent-out <PATH>` | With `--owner-out` | Agent-visible directory for `clean.md` and `report.json`. |
-| `--owner-out <PATH>` | With `--agent-out` | Owner-only directory for `manifest.json`. |
+| `--owner-out <PATH>` | With `--agent-out` | Owner-only directory for `manifest.json` and the PDF session. |
 
-Keep `owner/manifest.json` away from LLM workspaces: it contains restorable PII.
+Keep the entire owner directory outside agent workspaces. PDF cleaning requires
+macOS or Linux and refuses to overwrite `session.json`. This file contains the
+original values. See [Restore cleaned output](../how-to/document/ingest-documents.md#restore-cleaned-output).
 
 The supported inputs are `.png`, `.jpg`, `.jpeg`, and single-page `.pdf`. The
 `BundleReport` schema is versioned via `bundle_version = 2`. See the
@@ -310,9 +316,9 @@ gaze mcp doctor
 gaze mcp serve
 ```
 
-The CLI verbs require the `mcp` feature. Document tools require the `document`
-feature as well, because the tool implementations live in `gaze-document`.
-The release binaries include both features.
+The `mcp` feature enables `document` for the tools in `gaze-document`.
+The release workflow builds both features. The v0.17.0 binaries and default
+Cargo install omit MCP. Check with `gaze mcp --help`.
 
 | Option | Purpose |
 |--------|---------|

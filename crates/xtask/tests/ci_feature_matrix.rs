@@ -171,6 +171,7 @@ fn integration_context_depends_on_every_full_suite_owner() {
             "if: ${{{{ needs.plan.outputs.{flag} == 'true' }}}}"
         )));
     }
+    assert!(workflow.contains("\n  GAZE_PDFIUM_REQUIRED: '1'\n"));
     let dylint = include_str!("../../../.github/workflows/dylint.yml");
     assert!(dylint.contains("  workflow_call:"));
     assert!(dylint.contains("GAZE_DYLINT_REQUIRED: \"1\""));

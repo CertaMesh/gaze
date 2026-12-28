@@ -3025,9 +3025,9 @@ mod recovery_event_tests {
             make(3..12, PiiClass::Email, "c"),
         ]);
         let mut nodes = ResolvedSet::default();
-        for id in 0..2 {
+        for (id, candidate) in pool.originals[..2].iter().enumerate() {
             nodes.push(WholeCandidate {
-                candidate: pool.originals[id].clone(),
+                candidate: candidate.clone(),
                 members: vec![id],
                 participants: vec![id],
                 node: id,

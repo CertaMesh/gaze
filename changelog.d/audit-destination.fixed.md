@@ -1,0 +1,1 @@
+- `gaze audit export` refuses to overwrite its source database, including through another name for the same file.

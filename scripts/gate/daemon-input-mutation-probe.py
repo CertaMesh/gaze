@@ -2,7 +2,7 @@
 """Prove production daemon input bounds, batching, and mutation sensitivity.
 
 Commit the reader first. Compiles the actual dependency-free reader with Rust
-1.96.0; daemon integration tests separately cover protocol/pipeline behavior.
+1.100.1; daemon integration tests separately cover protocol/pipeline behavior.
 The source is restored even if a mutation fails. Inputs are synthetic only.
 """
 
@@ -87,7 +87,7 @@ fn main() {
 
 def compile_rust(source: Path, binary: Path, test: bool = False) -> None:
     subprocess.run([
-        "rustup", "run", "1.96.0", "rustc", "--edition=2021",
+        "rustup", "run", "1.100.1", "rustc", "--edition=2021",
         *(["--test"] if test else []), str(source), "-o", str(binary),
     ], cwd=ROOT, check=True)
 

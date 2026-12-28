@@ -3,7 +3,7 @@
 //! The top-level [`clean`] function is the public adopter entry point. It
 //! routes any supported input (PNG / JPG / single-page PDF) through OCR,
 //! pipes the extracted text through a [`gaze::Pipeline`], and persists the
-//! result as three files split across agent and owner target directories:
+//! result in separate agent and owner target directories:
 //!
 //! ```text
 //! agent_out/
@@ -11,12 +11,12 @@
 //!   report.json     # BundleReport — OCR + PII counts + provenance
 //!
 //! owner_out/
-//!   manifest.json   # gaze::Manifest — restorable, canonical
+//!   manifest.json   # gaze::Manifest — token positions and classes
+//!   session.json    # PDF only: owner-only session for gaze restore
 //! ```
 //!
-//! The manifest contract is the same one the rest of the gaze runtime
-//! uses (`gaze::Manifest`). Because it carries restore material, it is written
-//! only to the owner output directory.
+//! Only `session.json` carries the original values; the manifest describes
+//! their locations in the normalized input and clean body.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -54,7 +54,7 @@ const DEFAULT_LOW_CONFIDENCE_THRESHOLD: f32 = 0.65;
 
 /// Bundle filename written into the agent output directory for tokenized Markdown.
 pub const CLEAN_MARKDOWN_FILE: &str = "clean.md";
-/// Bundle filename written into the owner output directory for the restorable manifest.
+/// Owner-only token span manifest. PDF restoration uses `session.json`.
 pub const MANIFEST_FILE: &str = "manifest.json";
 /// Bundle filename written into the agent output directory for the OCR + PII provenance report.
 pub const REPORT_FILE: &str = "report.json";
@@ -109,7 +109,7 @@ impl OwnerBundleDir {
 pub struct SafeBundle {
     /// Tokenized Markdown safe to hand to an LLM.
     pub clean_markdown: String,
-    /// Reversible manifest produced by the gaze pipeline.
+    /// Token positions and classes, without the original values.
     pub manifest: Manifest,
     /// Opaque layout summary (reserved — single-page in v0.0.x).
     pub layout: LayoutSummary,
@@ -446,24 +446,20 @@ fn clean_with_options(
     // single space inside an email that would otherwise slip past strict
     // recognizers and survive into clean.md.
     let normalized_text = crate::ocr::normalize_ocr_artifacts(&extraction.ocr_result.text);
-    let pipeline = build_document_pipeline()?;
-    let session = Session::new(Scope::Ephemeral).map_err(|err| pipeline_err("session", err))?;
-    let locale_chain = [LocaleTag::Global];
-    let (clean_doc, spans, _leak_report) = pipeline
-        .clean_with_safety_net(&session, RawDocument::Text(normalized_text), &locale_chain)
-        .map_err(|err| pipeline_err("redact", err))?;
-
-    let clean_text = match clean_doc {
-        CleanDocument::Text(text) => text,
-        _ => {
-            return Err(DocumentError::Pipeline(
-                "pipeline returned non-text variant for text input".to_string(),
-            ));
-        }
+    let scope = if kind == InputKind::Pdf {
+        Scope::Conversation("document".into())
+    } else {
+        Scope::Ephemeral
     };
-
-    let manifest = Manifest::from_spans(spans.clone());
-    let counts = count_pii_by_class(&spans);
+    let session = Session::new(scope).map_err(|err| pipeline_err("session", err))?;
+    let (clean_text, manifest) = protect_extracted_text(
+        kind,
+        normalized_text,
+        &session,
+        &[LocaleTag::Global],
+        &Default::default(),
+    )?;
+    let counts = count_pii_by_class(&manifest.spans);
     let pii_token_count: u32 = counts.iter().map(|c| c.count).sum();
 
     let clean_markdown = format_clean_markdown(&clean_text, kind);
@@ -480,7 +476,18 @@ fn clean_with_options(
         options.low_confidence_threshold,
     );
 
-    write_bundle(&agent_out, &owner_out, &clean_markdown, &manifest, &report)?;
+    let snapshot = (kind == InputKind::Pdf)
+        .then(|| session.export())
+        .transpose()
+        .map_err(|err| pipeline_err("session export", err))?;
+    write_bundle(
+        &absolute_agent_out,
+        &absolute_owner_out,
+        &clean_markdown,
+        &manifest,
+        &report,
+        snapshot.as_ref(),
+    )?;
 
     Ok(SafeBundle::new(
         clean_markdown,
@@ -492,6 +499,72 @@ fn clean_with_options(
         absolute_agent_out,
         absolute_owner_out,
     ))
+}
+
+#[cfg(feature = "ocr-tesseract")]
+pub(crate) fn protect_extracted_text(
+    kind: InputKind,
+    text: String,
+    session: &Session,
+    locales: &[LocaleTag],
+    dictionaries: &gaze::DictionaryBundle,
+) -> Result<(String, Manifest), DocumentError> {
+    let mut tx = session.begin_transaction();
+    let (doc, spans, _) = build_document_pipeline()?
+        .clean_transaction_with_safety_net_policy_detect_context(
+            &mut tx,
+            RawDocument::Text(text),
+            locales,
+            dictionaries,
+            Default::default(),
+        )
+        .map_err(|err| pipeline_err("redact", err))?;
+    let CleanDocument::Text(clean) = doc else {
+        return Err(DocumentError::Pipeline("expected a text document".into()));
+    };
+    let mut manifest = Manifest::from_spans(spans);
+    let clean = if kind == InputKind::Pdf {
+        // Only primary token spans have provenance. Text between them, including
+        // a high-confidence transcription, has no authority to cross this boundary.
+        let mut output = String::new();
+        let mut covered = Vec::new();
+        let mut end = 0;
+        let mut raw_end = 0;
+        let other = PiiClass::custom("document_text").expect("valid custom class");
+        let mut spans = manifest.spans.into_iter();
+        loop {
+            let next = spans.next();
+            let gap_end = next.as_ref().map_or(clean.len(), |s| s.clean_span.start);
+            let gap = &clean[end..gap_end];
+            if gap.bytes().all(|b| b.is_ascii_whitespace()) {
+                output.push_str(gap);
+            } else {
+                let pos = output.len();
+                output.push_str(
+                    &tx.tokenize(&other, gap)
+                        .map_err(|err| pipeline_err("document text", err))?,
+                );
+                covered.push(EmittedTokenSpan::new(
+                    pos..output.len(),
+                    raw_end..raw_end + gap.len(),
+                    other.clone(),
+                ));
+            }
+            let Some(mut span) = next else { break };
+            let pos = output.len();
+            output.push_str(&clean[span.clean_span.clone()]);
+            end = span.clean_span.end;
+            raw_end = span.raw_span.end;
+            span.clean_span = pos..output.len();
+            covered.push(span);
+        }
+        manifest = Manifest::from_spans(covered);
+        output
+    } else {
+        clean
+    };
+    tx.commit().map_err(|err| pipeline_err("session", err))?;
+    Ok((clean, manifest))
 }
 
 #[cfg(feature = "ocr-tesseract")]
@@ -754,21 +827,71 @@ fn count_pii_by_class(spans: &[EmittedTokenSpan]) -> Vec<ClassCount> {
 
 #[cfg(feature = "ocr-tesseract")]
 fn write_bundle(
-    agent_out: &AgentBundleDir,
-    owner_out: &OwnerBundleDir,
+    agent_out: &Path,
+    owner_out: &Path,
     clean_markdown: &str,
     manifest: &Manifest,
     report: &BundleReport,
+    snapshot: Option<&gaze::SensitiveSnapshot>,
 ) -> Result<(), DocumentError> {
-    fs::write(
-        agent_out.as_path().join(CLEAN_MARKDOWN_FILE),
-        clean_markdown,
+    let session_path = owner_out.join("session.json");
+    // Serialize cooperating PDF writers so a losing writer cannot replace the
+    // winning bundle's tokens before exclusive session publication.
+    let _owner_lock = if snapshot.is_some() {
+        let directory = fs::File::open(owner_out)?;
+        directory.try_lock().map_err(std::io::Error::from)?;
+        match fs::symlink_metadata(&session_path) {
+            Ok(_) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    "session.json already exists; use a fresh owner directory",
+                )
+                .into())
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err.into()),
+        }
+        Some(directory)
+    } else {
+        None
+    };
+
+    // Replace every destination before the session can be reached through a
+    // dangling link, even if a later bundle write fails.
+    replace_output(agent_out, CLEAN_MARKDOWN_FILE, clean_markdown.as_bytes())?;
+    replace_output(
+        owner_out,
+        MANIFEST_FILE,
+        &serde_json::to_vec_pretty(manifest)?,
     )?;
-    let manifest_json = serde_json::to_vec_pretty(manifest)?;
-    fs::write(owner_out.as_path().join(MANIFEST_FILE), manifest_json)?;
-    let report_json = serde_json::to_vec_pretty(report)?;
-    fs::write(agent_out.as_path().join(REPORT_FILE), report_json)?;
+    replace_output(agent_out, REPORT_FILE, &serde_json::to_vec_pretty(report)?)?;
+    if let Some(snapshot) = snapshot {
+        snapshot
+            .write_owner_file(&session_path, false)
+            .map_err(|err| {
+                std::io::Error::new(err.kind(), format!("cannot publish session.json: {err}"))
+            })?;
+    }
     Ok(())
+}
+
+#[cfg(feature = "ocr-tesseract")]
+fn replace_output(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::{self, Write};
+
+    let write = || -> io::Result<()> {
+        let mut builder = tempfile::Builder::new();
+        // Private by default, which would hide the bundle from an agent that
+        // runs as another user. The umask still applies.
+        #[cfg(unix)]
+        builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666));
+        let mut staged = builder.tempfile_in(dir)?;
+        staged.write_all(bytes)?;
+        staged.as_file().sync_all()?;
+        staged.persist(dir.join(name)).map_err(|err| err.error)?;
+        Ok(())
+    };
+    write().map_err(|err| io::Error::new(err.kind(), format!("cannot publish {name}: {err}")))
 }
 
 #[cfg(feature = "ocr-tesseract")]
@@ -843,7 +966,7 @@ pub(crate) fn format_clean_markdown(text: &str, kind: InputKind) -> String {
     out.push_str(&format!("Source kind: `{}`\n\n", kind_label(kind)));
     out.push_str("---\n\n");
     out.push_str(text);
-    if !text.ends_with('\n') {
+    if kind != InputKind::Pdf && !text.ends_with('\n') {
         out.push('\n');
     }
     out

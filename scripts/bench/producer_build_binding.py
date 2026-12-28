@@ -481,8 +481,9 @@ def validate_tar_headers(archive):
     require(False)
 
 
-def prepare_inputs(root, *, registry, native, toolchain, deadline):
+def prepare_inputs(root, *, registry, native, toolchain, channel, deadline):
     platform_preflight()
+    require(channel in ('1.96.0', '1.100.1'), 'invalid_state')
     require(shutil.disk_usage(root).free >= 20*1024**3, 'input_limit')
     home, cargo_home, tmp = (root/x for x in ('home', 'cargo-home', 'tmp'))
     for path in (home, cargo_home, tmp):
@@ -496,7 +497,7 @@ def prepare_inputs(root, *, registry, native, toolchain, deadline):
     tool_inventory = {k: file_digest(v, deadline) for k, v in tools.items()}
     for name, path in tools.items():
         version = metadata([str(path), '--version'], env=minimal, deadline=deadline)
-        require(version.startswith((name+' 1.96.0 ').encode()), 'invalid_state')
+        require(version.startswith((name+' '+channel+' ').encode()), 'invalid_state')
     host = metadata([str(tools['rustc']), '-vV'], env=minimal, deadline=deadline)
     hosts = [line[6:].decode('ascii') for line in host.splitlines() if line.startswith(b'host: ')]
     require(len(hosts) == 1)
@@ -733,12 +734,13 @@ class BindingSession:
             self.free_before = shutil.disk_usage(parent).free
             require(self.free_before >= 20*1024**3, 'input_limit')
             self.root = Path(tempfile.mkdtemp(prefix='producer-binding-', dir=parent))
+            self.source, self.target = self.root/'snapshot', self.root/'target'
+            self.source_before, archive_size = snapshot(self.repo, i.revision, self.source, self.work_end)
+            pin = tomllib.loads((self.source/'rust-toolchain.toml').read_text())
             (self.tools, self.host, self.env, self.native_before, self.tools_before,
              self.cache_before, cache_size) = prepare_inputs(
                 self.root, registry=self.registry, native=self.native,
-                toolchain=self.toolchain, deadline=self.work_end)
-            self.source, self.target = self.root/'snapshot', self.root/'target'
-            self.source_before, archive_size = snapshot(self.repo, i.revision, self.source, self.work_end)
+                toolchain=self.toolchain, channel=pin['toolchain']['channel'], deadline=self.work_end)
             lock = tomllib.loads((self.source/'Cargo.lock').read_text())
             ort = [p for p in lock.get('package', []) if p.get('name') == 'ort-sys']
             require(len(ort) == 1 and ort[0].get('version') == '2.0.0-rc.12', 'invalid_state')

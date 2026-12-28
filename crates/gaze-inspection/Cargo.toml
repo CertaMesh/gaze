@@ -2,10 +2,9 @@
 name = "gaze-inspection"
 version = "0.17.0"
 edition = "2021"
-rust-version = "1.89"
+rust-version = "1.100"
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 description = "Provider-neutral inspection runtime for Gaze"
 readme = "README.md"
 keywords = ["pii", "inspection", "gaze"]

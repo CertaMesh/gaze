@@ -12,18 +12,20 @@ flowchart LR
     A[PNG / JPG / PDF] --> B[OCR or PDF text extraction]
     B --> C[Gaze redact]
     C --> D[Agent: clean.md + report.json]
-    C --> E[Owner: manifest.json]
+    C --> E[Owner: manifest.json and PDF session.json]
 ```
 
-`clean.md` contains tokenized Markdown. `report.json` records OCR, layout, and
-PII counts without raw PII. `manifest.json` holds the restore mapping; keep it
-out of LLM workspaces. Runtime path validation separates the agent and owner outputs.
+For PDFs, both the CLI and MCP replace all extracted text with tokens, including
+headings and ordinary prose. There is no opt-out. The agent cannot read or
+summarize the original prose. `report.json` counts replacements, including
+`Custom:document_text` tokens that do not indicate a PII finding.
 
 ## Prerequisites
 
 - A `gaze` binary built with the `document` feature.
 - `tesseract` on PATH for OCR.
-- The pdfium runtime when PDF input is used.
+- For PDFs, the pdfium runtime and macOS or Linux. Use a fresh owner directory:
+  Gaze refuses to overwrite an existing `session.json`.
 
 Install from the repository:
 
@@ -62,11 +64,12 @@ safe-bundle/
     report.json
   owner/
     manifest.json
+    session.json   # PDF only
 ```
 
 ## Read the SafeBundle
 
-Share `agent/clean.md` and `agent/report.json`. Keep `owner/manifest.json` private.
+Share `agent/clean.md` and `agent/report.json`. Keep the entire `owner/` directory private.
 Reports use `BundleReport`, `bundle_version = 2`; v1 reports still deserialize.
 
 | Field | Meaning |
@@ -86,9 +89,17 @@ inline cell boundaries.
 
 ## Restore cleaned output
 
-Restore model output with the owner-held `manifest.json`; never ask the model
-to infer originals. Follow the [restore contract](../../../crates/gaze-cli/README.md#restore)
-for your embedding surface.
+For PDFs, run this on the owner's machine:
+
+```sh
+gaze restore --session-file safe-bundle/owner/session.json < safe-bundle/agent/clean.md
+```
+
+This keeps the generated Markdown header. To restore just the normalized extracted
+text, pipe only the bytes after the first `---\n\n` separator, without trimming.
+Restoration cannot recreate the original PDF or recover text that extraction missed.
+`manifest.json` describes token spans and classes. It cannot restore values by itself,
+so PNG and JPG bundles, which have no `session.json`, cannot be restored.
 
 ## Plug in another OCR backend with `OcrBackend`
 

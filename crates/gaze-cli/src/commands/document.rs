@@ -25,6 +25,11 @@ pub(crate) fn run_clean(args: CleanArgs) -> Result<(), CliError> {
     )
     .map_err(|err| CliError::DocumentDetail(err.to_string()))?;
 
+    if bundle.report.input_kind == "pdf" {
+        eprintln!(
+            "PDF: Gaze always replaces all text, including headings and ordinary prose, with tokens. Keep session.json private for restoration."
+        );
+    }
     let summary = serde_json::json!({
         "ok": true,
         "input": bundle.source_path.display().to_string(),

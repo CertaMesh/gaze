@@ -12,20 +12,15 @@ use std::path::Path;
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 use crate::error::CliError;
-
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-mod acl;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-mod staging;
 
 /// Read cap for a session file. Sessions are owner-side and grow with the
 /// number of distinct values; this only stops a wrong path from exhausting memory.
 const MAX_SESSION_FILE_BYTES: u64 = 256 * 1024 * 1024;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 struct SessionFileJson {
     session_blob: String,
 }
@@ -53,24 +48,16 @@ impl SessionOut<'_> {
 
     /// Write and sync inside a verified private directory, then atomically
     /// publish the file. Without `overwrite`, refuse an existing destination.
-    pub(crate) fn write(&self, session_blob: &str) -> Result<(), CliError> {
-        let mut body = serde_json::to_vec(&SessionFileJson {
-            session_blob: session_blob.to_string(),
-        })
-        .map_err(|_| CliError::Pipeline)?;
-        body.push(b'\n');
-
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
-        let result = staging::write(self.path, self.overwrite, &body);
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-        let result: std::io::Result<()> = Err(std::io::ErrorKind::Unsupported.into());
-        result.map_err(|err| {
-            if !self.overwrite && err.kind() == ErrorKind::AlreadyExists {
-                self.exists_error()
-            } else {
-                write_error(self.path, &err)
-            }
-        })
+    pub(crate) fn write(&self, snapshot: &gaze::SensitiveSnapshot) -> Result<(), CliError> {
+        snapshot
+            .write_owner_file(self.path, self.overwrite)
+            .map_err(|err| {
+                if !self.overwrite && err.kind() == ErrorKind::AlreadyExists {
+                    self.exists_error()
+                } else {
+                    write_error(self.path, &err)
+                }
+            })
     }
 
     fn exists_error(&self) -> CliError {

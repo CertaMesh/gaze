@@ -194,6 +194,9 @@ def build_plan(candidate, previous, inputs_path, output, root=ROOT):
                        '--execute', *dataset_args],
                       root, [history / 'history.json', base_record,
                              *(base / f'scorecard-v{number}.json' for number in GATED_CONTRACTS)]))
+    # A previous release can be measured before the candidate is frozen. Keep
+    # the scoring checkout separate from the runtime that produced the bytes.
+    harness = path('external_harness_root') if 'external_harness_root' in inputs else root
     sets = {}
     for name in EXTERNAL_SETS:
         options = _field(inputs, 'external', name)
@@ -215,14 +218,14 @@ def build_plan(candidate, previous, inputs_path, output, root=ROOT):
             raise RefusedError(f'inputs: external.{name}.predictions_dir is required')
         scores, quality = external / f'{name}-scores.json', external / f'{name}-quality.json'
         steps.append(step(f'external-receipt-{name}', 'prerequisite', None,
-                          [python, 'scripts/bench/external_quality_receipt.py', '--benchmark', name,
+                          [python, '-I', harness / 'scripts/bench/external_quality_receipt.py', '--benchmark', name,
                            '--driver', driver['path'], '--driver-sha256', driver['sha256'],
-                           '--harness-root', root, '--runtime-root', root, '--binary', binary,
+                           '--harness-root', harness, '--runtime-root', root, '--binary', binary,
                            '--policy', policy, '--model-dir', models['ner'],
                            '--nym-model-dir', models['nym'], '--data', data,
                            '--driver-output', scores, '--quality-output', quality,
                            *(['--predictions-dir', root / predictions] if predictions else [])],
-                          root, [scores, quality]))
+                          harness, [scores, quality]))
     presidio = _field(inputs, 'presidio_research')
     steps.append(step('presidio-research', 'report', 'Presidio Research reproduction',
                       [interpreter(presidio, 'python'), 'scripts/bench/compare/theirbench/presidio_research_repro.py',
@@ -256,6 +259,7 @@ def build_plan(candidate, previous, inputs_path, output, root=ROOT):
             'previous': previous, 'root': str(root), 'output': str(output),
             'inputs': {'path': str(inputs_path), 'sha256': sha256(inputs_path)},
             'history_plan': history_plan,
+            'external_harness': str(harness),
             'pins': pins, 'steps': steps}
 
 
@@ -279,6 +283,36 @@ def pin_problems(plan):
             problems.append(f'pinned input is missing: {path}')
         elif sha256(path) != pin['sha256']:
             problems.append(f'pinned input SHA-256 differs: {path}')
+    if not problems:
+        root = Path(plan['root'])
+        harness = Path(plan['external_harness'])
+        try:
+            inputs = json.loads(Path(plan['inputs']['path']).read_text())
+            revision = _git(harness, 'rev-parse', 'HEAD').strip()
+            if Path(_git(harness, 'rev-parse', '--show-toplevel').strip()) != harness.resolve() or \
+                    _git(harness, 'status', '--porcelain').strip():
+                problems.append('external harness must be a clean checkout root')
+            scorer = harness / 'scripts/bench/gaze_bench_score.py'
+            if not scorer.is_file() or scorer.is_symlink():
+                problems.append('external harness scorer missing or linked')
+            wrapper = sha256(harness / 'scripts/bench/external_quality_receipt.py')
+            history = json.loads(Path(plan['history_plan']).read_text())
+            previous, = [job['subject']['revision'] for job in history['releases']
+                         if job['version'] == plan['previous']]
+            if not HEX40.fullmatch(previous):
+                problems.append('invalid previous runtime revision')
+            for name in EXTERNAL_SETS:
+                options = inputs['external'][name]
+                receipt = json.loads((root / options['previous_quality']['path']).read_text())
+                expected = {'harness_revision': revision, 'runtime_revision': previous, 'wrapper_sha256': wrapper,
+                            'driver_sha256': options['driver']['sha256'],
+                            'driver_output_sha256': options['previous_scores']['sha256'],
+                            'inputs_sha256': options['data_files'],
+                            **{key: inputs['models'][key] for key in ('ner_manifest_sha256', 'nym_manifest_sha256')}}
+                if receipt['benchmark'] != name or any(receipt['receipts'][k] != v for k, v in expected.items()):
+                    problems.append(f'{name}: previous external measurement inputs differ')
+        except (OSError, KeyError, ValueError, TypeError, subprocess.CalledProcessError):
+            problems.append('cannot verify external harness and previous receipts')
     return problems
 
 
@@ -377,7 +411,7 @@ def load_plan(path, directory):
     if not isinstance(plan, dict) or plan.get('kind') != 'gaze-release-all-plan' \
             or plan.get('schema_version') != SCHEMA_VERSION:
         raise RefusedError('not a release-all plan')
-    if not (all(isinstance(plan.get(key), str) for key in ('candidate', 'previous', 'root', 'output', 'history_plan'))
+    if not (all(isinstance(plan.get(key), str) for key in ('candidate', 'previous', 'root', 'output', 'history_plan', 'external_harness'))
             and _pin_shape(plan.get('inputs')) and isinstance(plan.get('pins'), list)
             and all(_pin_shape(pin) for pin in plan['pins'])
             and isinstance(plan.get('steps'), list) and all(_step_shape(item) for item in plan['steps'])):

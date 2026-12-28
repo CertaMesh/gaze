@@ -43,7 +43,9 @@ fn testdata_dir() -> PathBuf {
 fn skip_reason(err: &DocumentError) -> Option<&'static str> {
     match err {
         DocumentError::TesseractNotFound(_) => Some("tesseract not installed"),
-        DocumentError::PdfiumNotFound(_) => Some("pdfium dynamic library not installed"),
+        DocumentError::PdfiumNotFound(_) if std::env::var_os("GAZE_PDFIUM_REQUIRED").is_none() => {
+            Some("pdfium dynamic library not installed")
+        }
         _ => None,
     }
 }
@@ -170,6 +172,15 @@ fn assert_clean_bundle(input: &Path, expect_pdf_fields: bool) {
         assert_eq!(report.pdf_page_count, Some(1));
         assert_eq!(report.pdf_page_index, Some(0));
         assert_eq!(report.pages[0].ocr_source, OcrSource::VectorPdf);
+        let (_, body) = clean_text.split_once("---\n\n").unwrap();
+        let mut end = 0;
+        for span in &manifest.spans {
+            assert!(body[end..span.clean_span.start]
+                .bytes()
+                .all(|b| b.is_ascii_whitespace()));
+            end = span.clean_span.end;
+        }
+        assert!(body[end..].bytes().all(|b| b.is_ascii_whitespace()));
     } else {
         assert!(matches!(report.input_kind.as_str(), "png" | "jpeg"));
         assert!(report.pdf_page_count.is_none());

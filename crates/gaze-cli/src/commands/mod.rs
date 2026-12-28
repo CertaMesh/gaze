@@ -165,6 +165,8 @@ enum Cmd {
 #[derive(Subcommand, Debug)]
 enum DocumentCmd {
     /// Run OCR + Gaze redact on `<input>` and split agent-safe files from owner restore material.
+    ///
+    /// PDF output always replaces headings and ordinary prose with tokens too.
     #[command(group(
         clap::ArgGroup::new("document_output")
             .required(true)
@@ -179,7 +181,7 @@ enum DocumentCmd {
         /// Agent-visible output directory for `clean.md` and `report.json`.
         #[arg(long, requires = "owner_out")]
         agent_out: Option<PathBuf>,
-        /// Owner-only output directory for `manifest.json`.
+        /// Owner-only directory for `manifest.json` and, for PDFs, a new `session.json`.
         #[arg(long, requires = "agent_out")]
         owner_out: Option<PathBuf>,
     },

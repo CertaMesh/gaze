@@ -846,7 +846,7 @@ fn response_tags(route: ValidatedDashboardRequestV1, stage: InspectionStageDomai
 
 fn acquire_slot(active: &AtomicUsize, max: usize) -> bool {
     active
-        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |value| {
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |value| {
             (value < max).then_some(value + 1)
         })
         .is_ok()

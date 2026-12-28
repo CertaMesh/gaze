@@ -295,7 +295,7 @@ impl GazeModuleIsolation {
     ) -> Option<String> {
         let source_map = cx.sess().source_map();
         let filename = source_map.span_to_filename(span);
-        let filename = filename.prefer_local().to_string();
+        let filename = filename.prefer_local_unconditionally().to_string();
 
         self.config
             .protected_paths
@@ -311,7 +311,7 @@ fn source_span_note(cx: &LateContext<'_>, span: Span) -> String {
     let end = source_map.lookup_char_pos(span.hi());
     format!(
         "{}:{}:{}-{}:{}",
-        start.file.name.prefer_local(),
+        start.file.name.prefer_local_unconditionally(),
         start.line,
         start.col_display + 1,
         end.line,

@@ -967,7 +967,7 @@ impl PrimedInspectionHarness {
 fn assert_request_groups(events: &[RecordedEvent], request_count: usize) {
     assert_eq!(events.len(), request_count * 4);
     let mut logical_ids = Vec::with_capacity(request_count);
-    for group in events.chunks_exact(4) {
+    for group in events.as_chunks::<4>().0 {
         let logical_id = group[0].logical_id;
         assert!(
             !logical_ids.contains(&logical_id),

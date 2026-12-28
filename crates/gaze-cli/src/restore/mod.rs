@@ -98,9 +98,9 @@ pub(crate) fn run_restore(
         restore_warning,
         restore_telemetry,
     };
-    let json = serde_json::to_string(&response).map_err(|_| CliError::Pipeline)?;
-    println!("{json}");
-    Ok(())
+    let mut json = serde_json::to_vec(&response).map_err(|_| CliError::Pipeline)?;
+    json.push(b'\n');
+    write_stdout_exact(&json)
 }
 
 fn restore_policy(mode: RestoreMode) -> RestorePolicy {

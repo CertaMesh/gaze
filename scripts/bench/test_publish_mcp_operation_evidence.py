@@ -1,15 +1,19 @@
 """Public metadata redaction must not alter the synthetic observations."""
 import copy
 import hashlib
+from pathlib import PurePosixPath
 
 import pytest
 import publish_mcp_operation_evidence as publish
 
+PRIVATE_HOME = PurePosixPath('/', 'Users', 'private')
+
 
 def capture():
-    policy = '[ner]\nmodel_dir="/Users/private/ner"\nthreshold=0.3\n[safety_net.nym]\nmodel_dir="/Users/private/nym"\n'
+    policy = (f'[ner]\nmodel_dir="{PRIVATE_HOME}/ner"\nthreshold=0.3\n'
+              f'[safety_net.nym]\nmodel_dir="{PRIVATE_HOME}/nym"\n')
     return {"policy_document": policy, "policy_sha256": hashlib.sha256(policy.encode()).hexdigest(),
-            "host_build": {"command": ["cargo", "build", "--manifest-path", "/Users/private/host/Cargo.toml"]},
+            "host_build": {"command": ["cargo", "build", "--manifest-path", str(PRIVATE_HOME / 'host/Cargo.toml')]},
             "records": [{"synthetic": "public fixture payload", "snapshot_hex": "00"}], "scores": {"v1": {"leaked": 1}}}
 
 
@@ -31,7 +35,7 @@ def test_publication_refuses_a_policy_digest_mismatch_or_unclassified_private_pa
     with pytest.raises(ValueError, match="digest"):
         publish.public_capture(original)
     original = capture()
-    original["records"][0]["synthetic"] = "/Users/private/unclassified"
+    original["records"][0]["synthetic"] = str(PRIVATE_HOME / 'unclassified')
     with pytest.raises(ValueError, match="path remains"):
         publish.public_capture(original)
 

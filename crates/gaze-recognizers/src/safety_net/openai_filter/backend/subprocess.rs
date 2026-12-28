@@ -97,6 +97,7 @@ pub struct SubprocessOpenAiFilterConfig {
     max_stdout_bytes: usize,
     capture_stderr: bool,
     verify_checkpoint_bundle_sha256: bool,
+    expected_checkpoint_bundle_sha256: Option<String>,
     version: String,
     decoding_params: Vec<(&'static str, String)>,
 }
@@ -119,6 +120,7 @@ impl SubprocessOpenAiFilterConfig {
             max_stdout_bytes: DEFAULT_MAX_STDOUT_BYTES,
             capture_stderr: false,
             verify_checkpoint_bundle_sha256: false,
+            expected_checkpoint_bundle_sha256: None,
             version: "openai/privacy-filter:external".to_string(),
             decoding_params: vec![
                 ("format", "json".to_string()),
@@ -178,6 +180,20 @@ impl SubprocessOpenAiFilterConfig {
         self
     }
 
+    /// Verifies the checkpoint bundle against `sha256` instead of
+    /// [`OPF_CHECKPOINT_BUNDLE_SHA256`], and turns verification on. For callers that ship
+    /// their own checkpoint; the `gaze` CLI always uses the pin.
+    ///
+    /// Compute `sha256` the same way as the pin, as lowercase hex: the SHA-256 of a
+    /// `<sha256>  <file>` line per file in [`REQUIRED_OPF_ARTIFACTS`], in that order. The
+    /// directory must contain those files and no `*.safetensors` file other than
+    /// `model.safetensors`.
+    pub fn with_expected_checkpoint_bundle_sha256(mut self, sha256: impl Into<String>) -> Self {
+        self.verify_checkpoint_bundle_sha256 = true;
+        self.expected_checkpoint_bundle_sha256 = Some(sha256.into());
+        self
+    }
+
     pub fn with_version(mut self, version: impl Into<String>) -> Self {
         self.version = version.into();
         self
@@ -209,14 +225,40 @@ pub struct SubprocessOpenAiFilterBackend {
 
 impl SubprocessOpenAiFilterBackend {
     pub fn new(config: SubprocessOpenAiFilterConfig) -> Result<Self, SafetyNetError> {
+        let backend = Self::prepare(config)?;
+        verify_checkpoint_bundle_integrity(&backend.config)?;
+        Ok(backend)
+    }
+
+    // The safety net caches this backend, but each new child reopens the checkpoint.
+    pub(in crate::safety_net::openai_filter) fn prepare(
+        mut config: SubprocessOpenAiFilterConfig,
+    ) -> Result<Self, SafetyNetError> {
         if config.command.as_os_str().is_empty() {
             return Err(SafetyNetError::Unavailable {
                 reason: "opf command path is empty".to_string(),
             });
         }
         verify_command_path(&config.command)?;
+        if config.verify_checkpoint_bundle_sha256 {
+            // OPF expands a leading '~'. Bind verification and every launch to the same
+            // literal absolute path, without canonicalizing away symlinks before inspection.
+            let path = config
+                .checkpoint_path
+                .take()
+                .or_else(|| std::env::var_os("OPF_CHECKPOINT").map(PathBuf::from))
+                .or_else(default_checkpoint_path)
+                .ok_or_else(|| SafetyNetError::WeightsMissing {
+                    path: "<missing:privacy_filter>".to_string(),
+                })?;
+            config.checkpoint_path =
+                Some(
+                    std::path::absolute(&path).map_err(|_| SafetyNetError::WeightsMissing {
+                        path: sanitize_path(&path),
+                    })?,
+                );
+        }
         verify_sensitive_paths(&config)?;
-        verify_checkpoint_bundle_integrity(&config)?;
 
         Ok(Self { config })
     }
@@ -252,6 +294,7 @@ impl SubprocessOpenAiFilterBackend {
             },
         );
 
+        verify_checkpoint_bundle_integrity(&self.config)?;
         let mut child = command
             .spawn()
             .map_err(|error| SafetyNetError::ModelUnavailable {
@@ -713,8 +756,14 @@ fn verify_checkpoint_bundle_integrity(
         return Ok(());
     }
 
-    let Some(expected_sha256) = OPF_CHECKPOINT_BUNDLE_SHA256 else {
-        return Ok(());
+    let Some(expected_sha256) = config
+        .expected_checkpoint_bundle_sha256
+        .clone()
+        .or_else(|| OPF_CHECKPOINT_BUNDLE_SHA256.map(str::to_string))
+    else {
+        return Err(SafetyNetError::Unavailable {
+            reason: "OPF checkpoint digest is not pinned".to_string(),
+        });
     };
 
     if REQUIRED_OPF_ARTIFACTS.is_empty() {
@@ -724,21 +773,28 @@ fn verify_checkpoint_bundle_integrity(
         });
     }
 
-    let checkpoint_dir = config
-        .checkpoint_path
-        .clone()
-        .or_else(|| std::env::var_os("OPF_CHECKPOINT").map(PathBuf::from))
-        .or_else(default_checkpoint_path)
-        .ok_or_else(|| SafetyNetError::WeightsMissing {
-            path: "<missing:privacy_filter>".to_string(),
-        })?;
+    let checkpoint_dir =
+        config
+            .checkpoint_path
+            .as_deref()
+            .ok_or_else(|| SafetyNetError::WeightsMissing {
+                path: "<missing:privacy_filter>".to_string(),
+            })?;
+    verify_sensitive_tree(checkpoint_dir)?;
 
-    if !checkpoint_dir.exists() {
-        return Err(SafetyNetError::WeightsMissing {
-            path: sanitize_path(&checkpoint_dir),
-        });
+    // OPF opens every top-level *.safetensors file, including hidden shards.
+    let unreadable = |_| SafetyNetError::WeightsMissing {
+        path: sanitize_path(checkpoint_dir),
+    };
+    for entry in checkpoint_dir.read_dir().map_err(unreadable)? {
+        let name = entry.map_err(unreadable)?.file_name();
+        if name.as_encoded_bytes().ends_with(b".safetensors") && name != "model.safetensors" {
+            return Err(SafetyNetError::ModelIntegrityMismatch {
+                expected: "only model.safetensors".to_string(),
+                actual: "unexpected OPF weights".to_string(),
+            });
+        }
     }
-    verify_sensitive_tree(&checkpoint_dir)?;
 
     let mut manifest = String::new();
     for required in REQUIRED_OPF_ARTIFACTS {
@@ -754,16 +810,20 @@ fn verify_checkpoint_bundle_integrity(
                 actual: "<nested>".to_string(),
             });
         }
-        let bytes = std::fs::read(&artifact).map_err(|_| SafetyNetError::WeightsMissing {
-            path: sanitize_path(&artifact),
-        })?;
-        push_sha256sum_manifest_line(&mut manifest, required, &hex_sha256(&bytes));
+        // Stream the multi-gigabyte weights instead of allocating a second model-sized buffer.
+        let mut hash = Sha256::new();
+        std::fs::File::open(&artifact)
+            .and_then(|mut file| std::io::copy(&mut file, &mut hash))
+            .map_err(|_| SafetyNetError::WeightsMissing {
+                path: sanitize_path(&artifact),
+            })?;
+        push_sha256sum_manifest_line(&mut manifest, required, &hex::encode(hash.finalize()));
     }
 
     let actual_sha256 = hex_sha256(manifest.as_bytes());
     if actual_sha256 != expected_sha256 {
         return Err(SafetyNetError::ModelIntegrityMismatch {
-            expected: expected_sha256.to_string(),
+            expected: expected_sha256,
             actual: actual_sha256,
         });
     }

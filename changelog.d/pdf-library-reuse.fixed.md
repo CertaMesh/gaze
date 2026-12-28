@@ -1,0 +1,1 @@
+- One MCP server or library process can read several PDFs. Before, every PDF after the first failed as if pdfium were not installed.
