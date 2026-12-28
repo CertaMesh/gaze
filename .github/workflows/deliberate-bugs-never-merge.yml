@@ -1,0 +1,171 @@
+# DELIBERATE BUGS. NEVER MERGE.
+#
+# This workflow and its branch exist only to score test files against deliberately introduced
+# bugs, for the slow-test rewrite experiment in #1047. The bugs live in
+# .github/deliberate-bugs/hand_mutants.py and are applied one per job; nothing here may reach
+# main. It runs only on a push to its own branch, with read-only contents and no secrets.
+# Delete the branch only with naoray's own yes.
+#
+# Files compared, on the same commit and runner in every job:
+#   old: crates/*/tests/old_card_prefix_enumeration.rs, old_default_ignorable_boundaries.rs
+#        (copied unchanged from main at bd716709)
+#   new: crates/*/tests/card_prefix_enumeration.rs, default_ignorable_boundaries.rs (#1047)
+name: "DELIBERATE BUGS - never merge - slow-test mutation score"
+
+on:
+  push:
+    branches: [deliberate-bugs-never-merge/slow-test-mutation]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deliberate-bugs-slow-test-mutation
+  cancel-in-progress: true
+
+env:
+  CARGO_BUILD_JOBS: '4'
+  CARGO_TERM_COLOR: never
+  GAZE_DISABLE_OS_KEYSTORE: '1'
+
+jobs:
+  baseline:
+    name: "No bug: all four files pass (release), with batch diagnostic"
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    outputs:
+      mutants: ${{ steps.list.outputs.mutants }}
+      run_mutants: ${{ steps.list.outputs.run_mutants }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # 1.100.1
+        with:
+          toolchain: 1.100.1
+      - name: List the deliberate bugs
+        id: list
+        run: |
+          python3 -I .github/deliberate-bugs/hand_mutants.py check
+          echo "mutants=$(python3 -I .github/deliberate-bugs/hand_mutants.py list)" >> "$GITHUB_OUTPUT"
+          if [ -f .github/deliberate-bugs/RUN_MUTANTS ]; then
+            echo run_mutants=true >> "$GITHUB_OUTPUT"
+          else
+            echo run_mutants=false >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build test binaries
+        run: cargo test --locked --release -p gaze-assembly -p gaze-recognizers --no-run
+      - name: Run all four files with no bug
+        run: |
+          r=.github/deliberate-bugs/run_binary.sh
+          $r none gaze-assembly old_card_prefix_enumeration results/baseline.tsv
+          $r none gaze-assembly card_prefix_enumeration results/baseline.tsv
+          $r none gaze-recognizers old_default_ignorable_boundaries results/baseline.tsv
+          $r none gaze-recognizers default_ignorable_boundaries results/baseline.tsv --test-threads=1 --nocapture
+          grep '^DIAG' results/none-default_ignorable_boundaries.log || true
+          if grep -vP '\tpassed\t' results/baseline.tsv; then
+            echo "A file fails with no bug; mutation scores would mean nothing."
+            exit 1
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ always() }}
+        with:
+          name: baseline
+          path: results/
+          retention-days: 14
+
+  timing:
+    name: "No bug: CI-profile timing, debug, old then new"
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # 1.100.1
+        with:
+          toolchain: 1.100.1
+      - name: Install pinned nextest
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/nextest.tar.gz" \
+            https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.146/cargo-nextest-0.9.146-x86_64-unknown-linux-gnu.tar.gz
+          echo "682c21b777c333e96fd532e114d3a5a894e0729ab88d94c0a9f20f8419695428  $RUNNER_TEMP/nextest.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/nextest.tar.gz" -C "$HOME/.cargo/bin" cargo-nextest
+      - name: Build test binaries
+        run: cargo test --locked -p gaze-assembly -p gaze-recognizers --no-run
+      - name: Time old files, then new files
+        run: |
+          old='binary_id(=gaze-assembly::old_card_prefix_enumeration) | binary_id(=gaze-recognizers::old_default_ignorable_boundaries)'
+          new='binary_id(=gaze-assembly::card_prefix_enumeration) | binary_id(=gaze-recognizers::default_ignorable_boundaries)'
+          for side in old new; do
+            filter=$old; [ "$side" = new ] && filter=$new
+            cargo nextest run --locked --profile ci --no-fail-fast -p gaze-assembly -p gaze-recognizers -E "$filter" || true
+            mkdir -p timing/$side
+            cp target/nextest/ci/junit.xml timing/$side/junit.xml
+          done
+          nproc; lscpu | grep 'Model name' || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ always() }}
+        with:
+          name: timing
+          path: timing/
+          retention-days: 14
+
+  mutants:
+    name: "Deliberate bug ${{ matrix.mutant }}"
+    needs: baseline
+    if: ${{ needs.baseline.outputs.run_mutants == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        mutant: ${{ fromJSON(needs.baseline.outputs.mutants) }}
+    env:
+      MUTANT: ${{ matrix.mutant }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # 1.100.1
+        with:
+          toolchain: 1.100.1
+      - name: Apply the deliberate bug
+        run: python3 -I .github/deliberate-bugs/hand_mutants.py apply "$MUTANT"
+      - name: Build test binaries
+        run: cargo test --locked --release -p gaze-assembly -p gaze-recognizers --no-run || true
+      - name: Run old and new files against the bug
+        run: |
+          r=.github/deliberate-bugs/run_binary.sh
+          $r "$MUTANT" gaze-assembly old_card_prefix_enumeration results/result.tsv
+          $r "$MUTANT" gaze-assembly card_prefix_enumeration results/result.tsv
+          $r "$MUTANT" gaze-recognizers old_default_ignorable_boundaries results/result.tsv
+          $r "$MUTANT" gaze-recognizers default_ignorable_boundaries results/result.tsv
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ always() }}
+        with:
+          name: mutant-${{ matrix.mutant }}
+          path: results/
+          retention-days: 14
+
+  summary:
+    name: "Mutation score summary"
+    needs: mutants
+    if: ${{ always() && needs.mutants.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: mutant-*
+          path: all
+      - name: Table per bug
+        run: |
+          cat all/*/result.tsv | sort > results.tsv
+          {
+            echo '| bug | file | result | seconds |'
+            echo '| --- | --- | --- | --- |'
+            awk -F'\t' '{ r = ($3 == "passed") ? "missed" : $3; print "| " $1 " | " $2 " | " r " | " $4 " |" }' results.tsv
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat results.tsv

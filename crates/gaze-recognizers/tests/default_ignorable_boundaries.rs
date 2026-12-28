@@ -67,6 +67,21 @@ const CASE_GAP_LINES: usize = 66;
 const SWEEP_ID: &str = "manifest_sweep";
 const MAX_EXAMPLES: usize = 12;
 
+// DIAGNOSTIC, experiment branch only: why batches fall back and where the time goes.
+// 0 batches, 1 clean error, 2 non-text, 3 swept, 4 restore mismatch, 5 span outside a case,
+// 6 single reruns, 7 batch clean ns, 8 single rerun ns.
+static DIAG: [AtomicUsize; 9] = [const { AtomicUsize::new(0) }; 9];
+fn diag(slot: usize, amount: usize) {
+    DIAG[slot].fetch_add(amount, Ordering::Relaxed);
+}
+fn diag_report(what: &str) {
+    let v: Vec<usize> = DIAG.iter().map(|d| d.swap(0, Ordering::Relaxed)).collect();
+    eprintln!(
+        "DIAG {what}: batches={} clean_error={} non_text={} swept={} restore_mismatch={} span_outside={} single_reruns={} batch_clean_s={:.1} single_rerun_s={:.1}",
+        v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7] as f64 / 1e9, v[8] as f64 / 1e9
+    );
+}
+
 fn inventory() -> Vec<char> {
     DEFAULT_IGNORABLE
         .iter()
@@ -259,6 +274,14 @@ fn harness() -> &'static Harness {
 
 /// Why `case` is not protected as a document of its own, or `None` when it is.
 fn unprotected_alone(case: &Case) -> Option<String> {
+    diag(6, 1);
+    let started = std::time::Instant::now();
+    let result = unprotected_alone_inner(case);
+    diag(8, started.elapsed().as_nanos() as usize);
+    result
+}
+
+fn unprotected_alone_inner(case: &Case) -> Option<String> {
     let session = Session::new(Scope::Ephemeral).expect("session");
     let clean = support::clean(&harness().pipeline, &session, &case.text, &LOCALES);
     let mut problems = Vec::new();
@@ -300,17 +323,24 @@ struct Batch {
 fn clean_batch(document: &str, regions: &[Range<usize>]) -> Option<Batch> {
     let harness = harness();
     let session = Session::new(Scope::Ephemeral).expect("session");
+    diag(0, 1);
+    let started = std::time::Instant::now();
     // The call `support::clean` makes, keeping the emitted spans.
-    let (clean, spans, _) = harness
+    let cleaned = harness
         .pipeline
         .clean_with_safety_net_detect_context(
             &session,
             RawDocument::Text(document.to_string()),
             &LOCALES,
             &DictionaryBundle::default(),
-        )
-        .ok()?;
+        );
+    diag(7, started.elapsed().as_nanos() as usize);
+    let Ok((clean, spans, _)) = cleaned else {
+        diag(1, 1);
+        return None;
+    };
     let CleanDocument::Text(clean) = clean else {
+        diag(2, 1);
         return None;
     };
     let swept = {
@@ -323,7 +353,11 @@ fn clean_batch(document: &str, regions: &[Range<usize>]) -> Option<Batch> {
     let restores = session
         .restore_strict_text(&clean)
         .is_ok_and(|restored| restored == document);
-    if swept || !restores || !spans_stay_in_cases(&spans, regions) {
+    let inside = spans_stay_in_cases(&spans, regions);
+    diag(3, usize::from(swept));
+    diag(4, usize::from(!restores));
+    diag(5, usize::from(!inside));
+    if swept || !restores || !inside {
         return None;
     }
     let entries = session
@@ -434,6 +468,7 @@ fn assert_protected(what: &str, cases: &[Case]) {
     .into_iter()
     .flatten()
     .collect();
+    diag_report(what);
     if failures.is_empty() {
         return;
     }
