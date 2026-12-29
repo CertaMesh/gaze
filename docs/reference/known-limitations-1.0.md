@@ -44,11 +44,10 @@ when it is written without JSON escapes.
 - The value is itself an object key.
 - The text holding the document is not one strict JSON document, such as a log
   line with JSON in it, JSON Lines, `data:` lines of an event stream, or an object
-  that repeats a key. Escapes stay undecoded there, so
-  `alice\u0040example.invalid` is not recognized as an email address either.
+  that repeats a key. Escapes stay undecoded there.
 - The value shares its string with a token issued earlier in the session.
-- The value has no checksum and stands inside longer text, split by an escaped
-  invisible character such as `\u200b`, for example a postcode.
+- The value stands inside longer text, split by an escaped invisible character,
+  and is not an email address, an access token or a checksummed number.
 - The value is a schema `minimum`, `maximum`, `default` or `example`.
 
 Numbers are read with their field name too. `gaze clean` reads only plain digits;

@@ -176,15 +176,19 @@ fn carrier<'a>(
 ) -> Carrier<'a> {
     // A validated parse locates the carrier itself; a caller declaration only locates the
     // value, so the parse decides what carries it.
-    let parsed = spans.iter().find(|(parsed, provenance)| {
-        provenance.evidence == FieldEvidence::ValidatedParse
-            && parsed.start <= range.start
-            && range.end <= parsed.end
-    });
-    let (parsed, json_type) = match (field.evidence, parsed) {
-        (FieldEvidence::ValidatedParse, _) => (Some(range), field.json_type),
-        (_, Some((parsed, provenance))) => (Some(parsed), provenance.json_type),
-        (_, None) => (None, JsonScalarType::String),
+    let (parsed, json_type) = if field.evidence == FieldEvidence::ValidatedParse {
+        (Some(range), field.json_type)
+    } else {
+        spans
+            .iter()
+            .find(|(parsed, provenance)| {
+                provenance.evidence == FieldEvidence::ValidatedParse
+                    && parsed.start <= range.start
+                    && range.end <= parsed.end
+            })
+            .map_or((None, JsonScalarType::String), |(parsed, provenance)| {
+                (Some(parsed), provenance.json_type)
+            })
     };
     match json_type {
         JsonScalarType::Number => Carrier::Number,

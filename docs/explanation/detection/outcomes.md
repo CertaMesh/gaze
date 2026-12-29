@@ -82,8 +82,11 @@ ancestor, so `{"customer_id": {"primary": …}}` is a customer ID. The qualifier
 `home`, `work`, `office`, `business`, `private`, `personal`, `primary`,
 `secondary`, `main`, `other`, `preferred` and `current`.
 
-Reading every level of escaping can multiply a value. Text whose readings pass
-four times its own size plus 1 MiB refuses with `Provenance`.
+Reading every level of escaping can multiply a value, and an array repeats its
+name beside every element. Text refuses with `Provenance` when its decoded values
+pass four times its own size plus 1 MiB, or the names beside them sixteen times
+plus 1 MiB. A document nested more than 128 levels deep, or holding a number longer
+than 128 bytes, refuses the same way, because its fields would go unread.
 
 Reasons contain closed variants rather than input values. Field paths store
 unescaped JSON-pointer segments without scalar values. Object keys can contain

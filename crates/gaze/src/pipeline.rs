@@ -1405,7 +1405,7 @@ impl Pipeline {
                 &mut vetoed,
             )?;
         }
-        self.add_field_views(&normalized, field, &ctx, &mut pool, &mut vetoed)?;
+        self.add_field_views(&normalized, field, field_name, &ctx, &mut pool, &mut vetoed)?;
         // Refusals wait for the repeat sweep, so the one error names every refused field.
         let (pool, mut refusals) =
             self.enforce_outcomes(target, pool, field_name, document_kind)?;

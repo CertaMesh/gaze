@@ -529,6 +529,36 @@ fn a_string_value_is_read_decoded_and_with_its_field_name() {
             r#"{"note":"Kontakt:\nalice@example.invalid"}"#,
             "alice@example.invalid",
         ),
+        // A backslash of the value itself starts no escape, whatever letters follow it.
+        (
+            r#"{"x":"CORP\\u123456@example.invalid"}"#,
+            "u123456@example.invalid",
+        ),
+        (
+            r#"{"x":"CORP\\bob@example.invalid"}"#,
+            "bob@example.invalid",
+        ),
+        (
+            r#"{"x":"C:\\tmp\\rosa@example.invalid"}"#,
+            "rosa@example.invalid",
+        ),
+        // Rules that read escapes themselves, also behind more than one level of them.
+        (
+            r#"{"x":"see https://example.invalid/cb?n=1\u0026token=abcdef123456 now"}"#,
+            r"https://example.invalid/cb?n=1\u0026token=abcdef123456",
+        ),
+        (
+            r#"{"x":"https:\/\/example.invalid\/reset\/alice1980"}"#,
+            r"https:\/\/example.invalid\/reset\/alice1980",
+        ),
+        (
+            r#"{"x":"$argon2id$v=19$m=8192,t=1,p=1$aaaa$bb\/b"}"#,
+            r"$argon2id$v=19$m=8192,t=1,p=1$aaaa$bb\/b",
+        ),
+        (
+            r#"{"note":"key AKIAIOSF\u200bODNN7EXAMPLE ok"}"#,
+            r"AKIAIOSF\u200bODNN7EXAMPLE",
+        ),
         (r#"{"customer_id":{"primary":"C-731284"}}"#, "C-731284"),
         (r#"{"member_id":{"current":["C-731284"]}}"#, "C-731284"),
     ] {
@@ -663,6 +693,26 @@ fn carried_numbers_keys_and_depth_overruns_refuse() {
         refusal(&pipeline, &active, &deep),
         ProtectionError::Provenance
     ));
+}
+
+#[test]
+fn a_document_past_a_parse_limit_refuses_and_a_large_one_is_read() {
+    let (pipeline, active) = stock();
+    let nested = format!("{}{}", "[".repeat(140), "]".repeat(140));
+    for extra in [nested, "1".repeat(200)] {
+        let input = format!(r#"{{"x":"alice\u0040example.invalid","d":{extra}}}"#);
+        assert!(matches!(
+            refusal(&pipeline, &active, &input),
+            ProtectionError::Provenance
+        ));
+    }
+    let many = vec!["true"; 100_001].join(",");
+    let input = format!(r#"{{"x":"alice\u0040example.invalid","d":[{many}]}}"#);
+    protects_each(&pipeline, &active, &input, r"alice\u0040example.invalid");
+    // Many short values under a long name are ordinary data.
+    let codes = vec![r#""DE""#; 20_000].join(",");
+    let input = format!(r#"{{"{}":[{codes}]}}"#, "allowed_country_code_".repeat(3));
+    assert_eq!(protected(&pipeline, &active, &input), input);
 }
 
 #[test]

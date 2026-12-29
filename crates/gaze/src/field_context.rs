@@ -168,8 +168,18 @@ fn locate(
     is_label: IsLabel<'_>,
     with_keys: bool,
 ) -> Result<Option<Located>, crate::ProtectionError> {
-    let Some(Ok(tree)) = document_tree(text, path, JsonTreeLimits::default()) else {
-        return Ok(None);
+    // The caller already holds `text`, so its size bounds the parse. Depth and number length
+    // keep their fixed limits.
+    let limits = JsonTreeLimits::default()
+        .with_max_body_bytes(text.len())
+        .with_max_nodes(text.len())
+        .with_max_string_bytes(text.len());
+    let tree = match document_tree(text, path, limits) {
+        Some(Ok(tree)) => tree,
+        Some(Err(error)) if !is_plain_text(error) => {
+            return Err(crate::ProtectionError::Provenance)
+        }
+        _ => return Ok(None),
     };
     let mut located = Located::default();
     let mut remaining = MAX_CARRIED_OCCURRENCES;
@@ -265,6 +275,14 @@ fn locate(
     Ok(Some(located))
 }
 
+/// Whether a failed parse means that the text is no document, not that a limit stopped it.
+fn is_plain_text(error: JsonTreeError) -> bool {
+    matches!(
+        error,
+        JsonTreeError::InvalidUtf8 | JsonTreeError::InvalidJson | JsonTreeError::DuplicateObjectKey
+    )
+}
+
 /// The document a string value carries, if any. A value that only looks like one is ordinary
 /// text, unless a tool call requires it to parse. A value past a parse, occurrence or level
 /// limit refuses, because its fields would go unread. The occurrence budget caps the parse.
@@ -282,11 +300,7 @@ fn carried_tree(
     let limits = JsonTreeLimits::default().with_max_nodes(remaining);
     match document_tree(value, path, limits) {
         Some(Ok(tree)) if level < MAX_CARRIED_LEVELS => Ok(Some(tree)),
-        Some(Err(
-            JsonTreeError::InvalidUtf8
-            | JsonTreeError::InvalidJson
-            | JsonTreeError::DuplicateObjectKey,
-        )) if !required => Ok(None),
+        Some(Err(error)) if !required && is_plain_text(error) => Ok(None),
         _ => Err(crate::ProtectionError::Provenance),
     }
 }

@@ -15,11 +15,13 @@ use std::collections::{HashMap, HashSet};
 /// Longer names label nothing the rules know.
 const MAX_LABEL_BYTES: usize = 128;
 
-/// A view may grow to this many times its input, plus a fixed allowance for short ones.
-const MAX_VIEW_FACTOR: usize = 4;
+/// The values in a view may grow to this many times the input through decoding, and the names
+/// beside them to this many times, each plus a fixed allowance for short inputs.
+const MAX_VALUE_FACTOR: usize = 4;
+const MAX_NAME_FACTOR: usize = 16;
 const VIEW_ALLOWANCE_BYTES: usize = 1 << 20;
 
-/// Rules whose own patterns read JSON escapes in the source spelling.
+/// Rules whose own patterns read one level of JSON escapes in the source spelling.
 fn reads_escapes(recognizer: &str) -> bool {
     matches!(recognizer, "url.anchored" | "password.hash")
 }
@@ -108,6 +110,18 @@ struct Reading {
     source: FieldProvenance,
     /// Shown beside a name, with the value's own quotes replaced.
     labelled: bool,
+    escaping: Escaping,
+}
+
+/// How a reading's decoding relates to the escaping its value really has.
+#[derive(Clone, Copy, PartialEq)]
+enum Escaping {
+    /// The document itself holds the value, so the source shows it escaped once.
+    Once,
+    /// A carried document holds the value, so the source shows it escaped more than once.
+    Carried,
+    /// Decoded further than the documents around the value account for.
+    Beyond,
 }
 
 /// Every reading of the located values, one per line, and where each value sits in it.
@@ -117,7 +131,9 @@ struct FieldView {
     readings: Vec<Reading>,
     /// Where a labelled reading replaced a quote of the value, ascending.
     replaced: Vec<usize>,
-    /// Where each decoded escape ends in the primary text, and its earliest start.
+    /// Bytes of `mapped` that belong to names, not to values.
+    names: usize,
+    /// Where each escape of the documents around a value ends in the primary text, and its earliest start.
     escapes: HashMap<usize, usize>,
 }
 
@@ -138,6 +154,14 @@ impl FieldView {
         .is_some_and(|before| before.ends_with('"') && !before.ends_with("\\\""))
     }
 
+    /// How many times the documents around a value escape it, from the backslashes before its
+    /// opening quote. `None` when that quote is itself written as an escape.
+    fn levels(primary: &str, start: usize) -> Option<usize> {
+        let before = primary[..start].strip_suffix('"')?;
+        let backslashes = before.len() - before.trim_end_matches('\\').len();
+        Some((backslashes + 1).ilog2() as usize + 1)
+    }
+
     /// Without a label the value keeps its own quotes, as rules read any other text.
     fn add(
         &mut self,
@@ -145,11 +169,13 @@ impl FieldView {
         value: &Mapped,
         field: &FieldProvenance,
         source: &FieldProvenance,
+        escaping: Escaping,
     ) {
         let quote = (source.json_type == JsonScalarType::String).then_some('"');
         let name = label.map(|label| format!("\"{label}\":"));
         for ch in name.iter().flat_map(|name| name.chars()).chain(quote) {
             self.mapped.push(ch, (0, 0));
+            self.names += ch.len_utf8();
         }
         let start = self.mapped.text.len();
         let mut before = None;
@@ -179,6 +205,7 @@ impl FieldView {
             field: field.clone(),
             source: source.clone(),
             labelled: label.is_some(),
+            escaping,
         });
         for ch in quote.into_iter().chain(['\n']) {
             self.mapped.push(ch, (0, 0));
@@ -226,29 +253,42 @@ impl FieldView {
         labels.retain(|(label, _)| {
             label.len() <= MAX_LABEL_BYTES && !label.contains(['"', '\\', '\n'])
         });
-        let limit = primary.text.len() * MAX_VIEW_FACTOR + VIEW_ALLOWANCE_BYTES;
+        let limit = |factor: usize| primary.text.len() * factor + VIEW_ALLOWANCE_BYTES;
+        let levels = Self::levels(&primary.text, range.start);
         let mut value = Mapped::identity(primary, range.clone());
         // A leaf cannot say how many documents carry it, so read every level it decodes at.
-        let mut decoded = false;
+        let mut passes = 0;
         loop {
+            let decoded = passes > 0;
+            let escaping = match levels {
+                Some(levels) if passes > levels => Escaping::Beyond,
+                Some(1) => Escaping::Once,
+                _ => Escaping::Carried,
+            };
             for (at, (label, bound)) in labels.iter().enumerate() {
                 if decoded
                     || standalone
                     || !Self::shows(&primary.text, range.start, label, quoted)
                     || at > 0
                 {
-                    self.add(Some(label), &value, bound, field);
+                    self.add(Some(label), &value, bound, field, escaping);
                 }
             }
             if decoded && (labels.is_empty() || value.text.contains(['"', '\u{ff02}'])) {
-                self.add(None, &value, field, field);
+                self.add(None, &value, field, field, escaping);
             }
-            if self.mapped.text.len() > limit {
+            if self.names > limit(MAX_NAME_FACTOR)
+                || self.mapped.text.len() - self.names > limit(MAX_VALUE_FACTOR)
+            {
                 return Err(ProtectionError::Provenance.into());
             }
             match value.unescaped().filter(|_| quoted && !standalone) {
                 Some(next) => value = next,
                 None => break,
+            }
+            passes += 1;
+            if passes > levels.unwrap_or(1) {
+                continue;
             }
             for (from, to) in &value.primary {
                 if to - from > 1 {
@@ -256,7 +296,6 @@ impl FieldView {
                     *start = (*start).min(*from);
                 }
             }
-            decoded = true;
         }
         Ok(())
     }
@@ -269,6 +308,7 @@ impl Pipeline {
         &self,
         normalized: &NormalizedText,
         field: Option<FieldContext<'_>>,
+        field_name: Option<&str>,
         ctx: &DetectContext<'_>,
         pool: &mut crate::resolver::CandidatePool,
         vetoed: &mut Vec<crate::validator_veto::VetoedCandidate>,
@@ -314,8 +354,8 @@ impl Pipeline {
                 return None;
             }
             // Digits joined over a removed invisible character are weak evidence; the encoded
-            // view judges those. Here only a complete value, an email address or a checksum over
-            // the whole run of digits can prove one.
+            // view judges those. Here only a complete value, an email address, an access token or
+            // a checksum over the whole run of digits can prove one.
             let joined = folded.spans[candidate.span.clone()]
                 .windows(2)
                 .any(|pair| pair[0].1 < pair[1].0);
@@ -324,7 +364,7 @@ impl Pipeline {
                 && !bytes[candidate.span.end].is_ascii_digit();
             if joined
                 && candidate.span != *range
-                && candidate.class != PiiClass::Email
+                && !matches!(candidate.class, PiiClass::Email | PiiClass::SecurityToken)
                 && !(whole_run && candidate.checksum_validated())
             {
                 return None;
@@ -373,15 +413,23 @@ impl Pipeline {
             .iter()
             .map(|c| (c.recognizer_id.clone(), c.span.start))
             .collect::<HashSet<_>>();
+        let context = build_context(field_name);
         let mut added = Vec::new();
         for (candidate, reading, crosses) in placed {
             let start = (candidate.recognizer_id.clone(), candidate.span.start);
-            let own_reading = reads_escapes(&candidate.recognizer_id) && matched.contains(&start);
+            // Such a rule cannot read the escapes of a carried document, only its own level.
+            let own_reading = reads_escapes(&candidate.recognizer_id)
+                && reading.escaping != Escaping::Carried
+                && matched.contains(&start);
             // A number the primary view already protects needs no refusal.
             let protected_number = reading.source.json_type == JsonScalarType::Number
                 && candidates.iter().any(|primary| {
                     primary.span.start <= candidate.span.start
                         && candidate.span.end <= primary.span.end
+                        && self
+                            .resolve_action(&primary.class, &context)
+                            .action
+                            .is_protective()
                 });
             if !(crosses && unlabelled.contains(&start) || own_reading || protected_number) {
                 added.push(candidate);
