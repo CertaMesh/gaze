@@ -1333,7 +1333,6 @@ struct PipelineRequestPseudonymizer<'pipeline, 'context, 'transaction, 'session>
     refusal: Option<BoundaryRefusal>,
     token_gap_pass: TokenGapPass,
     numeric_probe_remaining: usize,
-    labelled_probe_remaining: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1360,7 +1359,6 @@ impl<'pipeline, 'context, 'transaction, 'session>
             refusal: None,
             token_gap_pass: TokenGapPass::Initial,
             numeric_probe_remaining: DEFAULT_MAX_REQUEST_BYTES,
-            labelled_probe_remaining: LABELLED_PROBE_LIMIT_BYTES,
         }
     }
 
@@ -1400,7 +1398,7 @@ impl<'pipeline, 'context, 'transaction, 'session>
 
 impl RequestPseudonymizer for PipelineRequestPseudonymizer<'_, '_, '_, '_> {
     fn discover_rule_sources(&mut self, input: &str) -> Result<(), CodecErrorCode> {
-        self.discover(input).map(|_| ())
+        self.discover(input, None).map(|_| ())
     }
 
     fn discover_field_rule_sources(
@@ -1410,15 +1408,9 @@ impl RequestPseudonymizer for PipelineRequestPseudonymizer<'_, '_, '_, '_> {
     ) -> Result<(), CodecErrorCode> {
         // A value that only its label identifies is a source too, so an earlier or later copy
         // of it in this request is protected in the same pass.
-        self.discover(input)?;
-        let result = self.pipeline.discover_labelled_sources(
-            self.transaction,
-            gaze::ProtectionContext::strict(self.locale_chain, self.dictionaries),
-            field,
-            input,
-            &mut self.labelled_probe_remaining,
-        );
-        self.refused(result)
+        // Prose rules stay silent on a leaf marked as a field, so read it without one first.
+        self.discover(input, None)?;
+        self.discover(input, Some(field)).map(|_| ())
     }
 
     fn deterministic_control_would_mutate(&mut self, input: &str) -> Result<bool, CodecErrorCode> {
@@ -1475,35 +1467,32 @@ impl RequestPseudonymizer for PipelineRequestPseudonymizer<'_, '_, '_, '_> {
 
 impl PipelineRequestPseudonymizer<'_, '_, '_, '_> {
     /// Stage every rule source in one leaf and return its rule-protected text.
-    fn discover(&mut self, input: &str) -> Result<String, CodecErrorCode> {
+    fn discover(
+        &mut self,
+        input: &str,
+        field: Option<&gaze_types::FieldProvenance>,
+    ) -> Result<String, CodecErrorCode> {
         self.validate_token_shapes(input)?;
         let expanded = self
             .transaction
             .restore_strict_text_bounded(input, DEFAULT_MAX_REQUEST_BYTES)
             .map_err(|_| CodecErrorCode::ProtectionFailedClosed)?;
-        let result = self.pipeline.resolve_staged_rules_in_context(
-            self.transaction,
-            &expanded,
-            gaze::ProtectionContext::strict(self.locale_chain, self.dictionaries),
-        );
+        let path = field.map(|field| field.path.clone()).unwrap_or_default();
+        let embedded = self
+            .pipeline
+            .json_text_field_spans(&expanded, &path)
+            .map_err(BoundaryRefusal::from);
+        let embedded = self.refused(embedded)?;
+        let mut context = gaze::ProtectionContext::strict(self.locale_chain, self.dictionaries);
+        context = match field {
+            _ if !embedded.is_empty() => context.with_field_spans(&embedded),
+            Some(field) => context.with_field(field),
+            None => context,
+        };
+        let result =
+            self.pipeline
+                .resolve_staged_rules_in_context(self.transaction, &expanded, context);
         self.refused(result)
-    }
-
-    /// Protect what only the field name identifies in an otherwise protected string leaf.
-    fn protect_labelled(
-        &mut self,
-        text: String,
-        field: &gaze_types::FieldProvenance,
-    ) -> Result<String, CodecErrorCode> {
-        let result = self.pipeline.protect_labelled_text(
-            self.transaction,
-            gaze::ProtectionContext::strict(self.locale_chain, self.dictionaries),
-            None,
-            field,
-            &text,
-            &mut self.labelled_probe_remaining,
-        );
-        Ok(self.refused(result)?.unwrap_or(text))
     }
 
     fn protect_leaf(
@@ -1552,10 +1541,6 @@ impl PipelineRequestPseudonymizer<'_, '_, '_, '_> {
         let field = if embedded.is_empty() { field } else { None };
         let output =
             self.protect_preserving_tokens(input, prefix_cache_write_mode, field, &embedded)?;
-        let output = match field {
-            Some(field) => self.protect_labelled(output, field)?,
-            None => output,
-        };
         let resolved = self.pipeline.resolve_staged_owned_text(
             self.transaction,
             &output,
@@ -3431,7 +3416,6 @@ fn redact_surfaces<'session>(
     let mut pseudonymizer =
         PipelineRequestPseudonymizer::new(pipeline, locale_chain, dictionaries, &mut transaction);
     pseudonymizer.numeric_probe_remaining = numeric_probe_limit;
-    pseudonymizer.labelled_probe_remaining = numeric_probe_limit;
     // Discovery expands owned tokens but runs no learned detectors or nets.
     for surface in &surfaces {
         let discovered = match &surface.field {
@@ -3521,8 +3505,6 @@ fn residual_scan_request(
     })?;
     // Before any value probe: those refusals name a path, and a path spells its keys.
     scan.admit_keys(body)?;
-    let owned = scan.transaction.tokens();
-    let mut labelled_remaining = limit_bytes;
     scan.visit_request(body, route, &mut |path, text, kind| match kind {
         ResidualKind::Model => residual_scan_model_control(
             scan.pipeline,
@@ -3533,7 +3515,7 @@ fn residual_scan_request(
         ),
         ResidualKind::Text(field) => {
             scan.probe(path, text)?;
-            scan.admit_labelled_text(field, text, &owned, &mut labelled_remaining)?;
+            scan.admit_field_text(field, text)?;
             // A document in a string no adapter surfaces, such as Responses `arguments`,
             // carries its own fields. They refuse as they would outside the string.
             let carried = scan
@@ -3543,20 +3525,9 @@ fn residual_scan_request(
                     refusal: error.into(),
                 })?;
             for (range, leaf) in &carried {
-                let value = &text[range.clone()];
-                match leaf.json_type {
-                    gaze_types::JsonScalarType::Number => {
-                        scan.admit_labelled_number(&leaf.path, value, &mut remaining_bytes)?;
-                    }
-                    gaze_types::JsonScalarType::String => {
-                        scan.admit_labelled_text(
-                            &leaf.path,
-                            value,
-                            &owned,
-                            &mut labelled_remaining,
-                        )?;
-                    }
-                    _ => {}
+                if leaf.json_type == gaze_types::JsonScalarType::Number {
+                    let value = &text[range.clone()];
+                    scan.admit_labelled_number(&leaf.path, value, &mut remaining_bytes)?;
                 }
             }
             Ok(())
@@ -3614,10 +3585,6 @@ fn rule_hit_is_covered(text: &str, covered: &[bool], span: std::ops::Range<usize
             || (character.is_whitespace() && bytes.iter().all(|byte| !*byte))
     })
 }
-
-/// Work limit for these reads in one direct request, 16 times the largest body, the same ratio
-/// as [`crate::ProxyConfig::residual_expansion_limit`].
-const LABELLED_PROBE_LIMIT_BYTES: usize = 16 * DEFAULT_MAX_REQUEST_BYTES;
 
 fn no_safe_rendering(path: &gaze_types::FieldPath) -> BoundaryRefusal {
     gaze::ProtectionError::Untransformable {
@@ -3903,37 +3870,28 @@ impl RequestResidualScan<'_, '_> {
     }
 
     /// An unsurfaced string cannot be rewritten, so a value its field name identifies refuses.
-    fn admit_labelled_text(
-        &self,
-        path: &gaze_types::FieldPath,
-        text: &str,
-        owned: &[String],
-        remaining: &mut usize,
-    ) -> Result<(), ProxyError> {
+    fn admit_field_text(&self, path: &gaze_types::FieldPath, text: &str) -> Result<(), ProxyError> {
         let field = gaze_types::FieldProvenance::new(
             path.clone(),
             gaze_types::JsonScalarType::String,
             gaze_types::FieldEvidence::ValidatedParse,
         );
-        let session =
-            Session::new(Scope::Ephemeral).map_err(|source| ProxyError::Pipeline { source })?;
-        let protected = self
+        let changes = self
             .pipeline
-            .protect_labelled_text(
-                &mut session.begin_transaction(),
-                gaze::ProtectionContext::strict(self.locale_chain, self.dictionaries),
-                Some(owned),
-                &field,
+            .field_text_would_mutate(
+                self.transaction,
                 text,
-                remaining,
+                &field,
+                self.locale_chain,
+                self.dictionaries,
             )
             .map_err(|refusal| ProxyError::Refused { refusal })?;
-        match protected {
-            None => Ok(()),
-            Some(_) => Err(ProxyError::Refused {
+        if changes {
+            return Err(ProxyError::Refused {
                 refusal: no_safe_rendering(path),
-            }),
+            });
         }
+        Ok(())
     }
 
     fn probe(
@@ -3955,7 +3913,12 @@ impl RequestResidualScan<'_, '_> {
                     self.locale_chain,
                     self.dictionaries,
                 )
-                .map_err(|source| ProxyError::Pipeline { source })?
+                .map_err(|source| match source {
+                    gaze::Error::Protection(error) => ProxyError::Refused {
+                        refusal: error.into(),
+                    },
+                    source => ProxyError::Pipeline { source },
+                })?
             {
                 return Ok(());
             }

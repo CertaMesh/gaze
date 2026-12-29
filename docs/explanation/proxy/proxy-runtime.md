@@ -141,14 +141,12 @@ A text rule can need a label beside the value: `12025550142` alone is any
 number, `"phone": 12025550142` is a phone number. On every route the proxy
 therefore checks a scalar alone and then beside its field name.
 
-- The field name is the nearest object key; array indices are skipped. When that
-  key only qualifies its parent (`id`, `value`, `values`, `number`, `num`, `no`,
-  `nr`, `const`, `enum`, `items`, `anyOf`, `oneOf`, `allOf`), the nearest ancestor
-  that names something is checked too, as in `{"phone": {"value": …}}`.
+- The field name, and the qualifiers that also look one name further up, are the
+  same [as in text cleaning](../detection/outcomes.md#string-values-and-their-field-names).
 - Numbers run the full policy. An integer written with a sign, a zero fraction or
   an exponent is also checked as plain digits, up to 40. A hit refuses with
   `json_number_no_text_only_path`.
-- Strings of at most 256 bytes that contain a digit run rules only. A hit is
+- Strings run rules only on this reading, decoded. A hit is
   tokenized in place and restored like any other value; the name never changes.
   Where the route cannot rewrite the string, the request refuses with
   `no_safe_rendering`, or `ControlWouldMutate` for an Anthropic schema literal.
@@ -156,7 +154,7 @@ therefore checks a scalar alone and then beside its field name.
   key. The OpenAI and Gemini routes rewrite values only, so they refuse with
   `no_safe_rendering`. Tokens the session issued pass.
 
-These checks have byte budgets that are charged before each check. A request
+Number and key checks have byte budgets that are charged before each check. A request
 past a budget refuses with `UnsupportedCoverage`, or for keys with
 `ResidualExpansionLimitExceeded`.
 

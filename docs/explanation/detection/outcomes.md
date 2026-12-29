@@ -60,6 +60,21 @@ unread. A string that does not parse strictly stays ordinary text, except
 non-empty Chat Completions `tool_calls[].function.arguments` and
 `function_call.arguments`, which must parse.
 
+### String values and their field names
+
+Escapes and nesting change how a value looks to a text rule. For each located
+string value, Gaze therefore also reads the decoded value beside its field name,
+as a plain JSON document would show it. Only rules run on this reading. A hit
+inside the value competes with every other candidate, and its token replaces the
+value's own source bytes, so restore stays byte-exact. The name never changes.
+
+The field name is the nearest object key; array indices are skipped. When that
+key only qualifies its parent, the nearest ancestor that names something is read
+too, as in `{"phone": {"value": …}}`. The qualifiers are `id`, `value`, `values`,
+`number`, `num`, `no`, `nr`, `const`, `enum`, `items`, `anyOf`, `oneOf`, `allOf`,
+`home`, `work`, `office`, `business`, `private`, `personal`, `primary`,
+`secondary`, `main`, `other`, `preferred`, `default` and `current`.
+
 Reasons contain closed variants rather than input values. Field paths store
 unescaped JSON-pointer segments without scalar values. Object keys can contain
 PII, so path Debug and Display hide their text. Path serialization retains the

@@ -13,9 +13,13 @@ use serde_json::Value;
 const LOCALES: &str = r#"["de-DE", "en-US", "en-GB", "global"]"#;
 
 fn pipeline(outcomes: &str, context: &str) -> (Pipeline, LocaleChain) {
+    pipeline_with(&["core", "locale-de", "locale-en"], outcomes, context)
+}
+
+fn pipeline_with(packs: &[&str], outcomes: &str, context: &str) -> (Pipeline, LocaleChain) {
     let text = format!(
         "schema_version = \"0.1.0\"\n\n[session]\nscope = \"persistent\"\nttl_secs = 86400\n\n\
-         [policy.rulepacks]\nbundled = [\"core\", \"locale-de\", \"locale-en\"]\n\n\
+         [policy.rulepacks]\nbundled = {packs:?}\n\n\
          [locale]\nactive = {LOCALES}\n\n{outcomes}\n[[rule]]\nkind = \"default\"\naction = \"tokenize\"\n"
     );
     let path = std::env::temp_dir().join(format!(
@@ -26,12 +30,15 @@ fn pipeline(outcomes: &str, context: &str) -> (Pipeline, LocaleChain) {
     std::fs::write(&path, text).expect("write policy");
     let policy = Policy::load(&path).expect("policy");
     let _ = std::fs::remove_file(&path);
-    let packs = ["core", "locale-de", "locale-en"].map(|name| {
-        Rulepack::load(RulepackSource::Embedded(
-            gaze_recognizers::embedded(name).expect("embedded rulepack"),
-        ))
-        .expect("rulepack")
-    });
+    let packs: Vec<_> = packs
+        .iter()
+        .map(|name| {
+            Rulepack::load(RulepackSource::Embedded(
+                gaze_recognizers::embedded(name).expect("embedded rulepack"),
+            ))
+            .expect("rulepack")
+        })
+        .collect();
     let context = Context::from_json_str(context).expect("context");
     let active = LocaleChain::merge_policy_and_cli(policy.locale.as_deref(), None);
     let pipeline = build_pipeline(&policy, &context, &packs, &active, None).expect("pipeline");
@@ -439,6 +446,110 @@ fn documents_carried_in_any_string_bind_their_own_fields() {
             .unwrap_or_else(|| panic!("only the value may change: {cleaned}"));
         assert!(token.starts_with('<') && token.ends_with('>'), "{token}");
         assert!(!token.contains(['"', '\\']), "{token}");
+    }
+}
+
+/// `input` with every occurrence of `raw` gone and the rest of the document unchanged.
+fn protects_each(pipeline: &Pipeline, active: &LocaleChain, input: &str, raw: &str) {
+    let cleaned = protected(pipeline, active, input);
+    assert!(!cleaned.contains(raw), "{input}: {cleaned}");
+    let mut rest = cleaned.as_str();
+    for (at, part) in input.split(raw).enumerate() {
+        if at > 0 {
+            let end = rest.find('>').expect("a token replaces the value") + 1;
+            assert!(rest.starts_with('<'), "{input}: {cleaned}");
+            rest = &rest[end..];
+        }
+        rest = rest
+            .strip_prefix(part)
+            .unwrap_or_else(|| panic!("only the value may change: {input}: {cleaned}"));
+    }
+    assert!(rest.is_empty(), "{input}: {cleaned}");
+}
+
+#[test]
+fn a_string_value_is_read_decoded_and_with_its_field_name() {
+    let (pipeline, active) = pipeline_with(
+        &["core", "locale-de", "locale-en", "secrets"],
+        "",
+        r#"{"dictionaries":{},"class_map":{},"fields":{}}"#,
+    );
+    for (document, raw) in [
+        // Escaped spellings of values that need no label.
+        (
+            r#"{"x":"alice\u0040example.invalid"}"#,
+            r"alice\u0040example.invalid",
+        ),
+        (
+            r#"{"x":"4111\u002d1111\u002d1111\u002d1111"}"#,
+            r"4111\u002d1111\u002d1111\u002d1111",
+        ),
+        (
+            r#"{"x":"mail alice\u0040example.invalid\nnow"}"#,
+            r"alice\u0040example.invalid",
+        ),
+        // Escaped spellings of values that only their label identifies.
+        (
+            r#"{"phone":"\u0031\u0032025550142"}"#,
+            r"\u0031\u0032025550142",
+        ),
+        (r#"{"dob":"01\/02\/1980"}"#, r"01\/02\/1980"),
+        (r#"{"phone":"12025550142"}"#, "12025550142"),
+        (r#"{"phone":["12025550142"]}"#, "12025550142"),
+        (r#"{"phone":{"home":"12025550142"}}"#, "12025550142"),
+        (
+            r#"{"contact":{"mobile":{"work":["12025550142"]}}}"#,
+            "12025550142",
+        ),
+        (
+            r#"{"password":"correct-horse-battery"}"#,
+            "correct-horse-battery",
+        ),
+        (r#"{"password":"ab\"c1234"}"#, r#"ab\"c1234"#),
+    ] {
+        protects_each(&pipeline, &active, document, raw);
+        // Each carrying document escapes the one inside it once more.
+        let (mut carried, mut inner) = (document.to_owned(), raw.to_owned());
+        for _ in 0..3 {
+            carried = serde_json::json!({ "body": carried }).to_string();
+            let quoted = Value::from(inner).to_string();
+            inner = quoted[1..quoted.len() - 1].to_owned();
+            protects_each(&pipeline, &active, &carried, &inner);
+        }
+    }
+}
+
+#[test]
+fn a_short_labelled_value_is_protected_in_every_document_that_names_it() {
+    let (pipeline, active) = stock();
+    let input = serde_json::json!({
+        "age": "30",
+        "body": serde_json::json!({"age": "30", "seats": "30"}).to_string(),
+    })
+    .to_string();
+    let cleaned: Value =
+        serde_json::from_str(&protected(&pipeline, &active, &input)).expect("valid JSON");
+    let body: Value = serde_json::from_str(cleaned["body"].as_str().unwrap()).unwrap();
+    assert_ne!(cleaned["age"], "30");
+    assert_eq!(body["age"], cleaned["age"]);
+    // A short number means nothing without its label.
+    assert_eq!(body["seats"], "30");
+}
+
+#[test]
+fn ordinary_escaped_and_labelled_text_stays_byte_identical() {
+    let (pipeline, active) = stock();
+    for document in [
+        r#"{"path":"C:\\new\\temp","regex":"\\d{4}-\\d{2}","text":"a\tb\nc \"d\" \u00fc \ud83d\ude00"}"#,
+        r#"{"home":"start page","work":{"status":"open"},"default":"12","primary":"blue"}"#,
+        r#"{"phone":{"max_length":"15","required":"yes"},"password":""}"#,
+        r#"{"file":"src\/server\/main.rs","date":"2026\/12\/28"}"#,
+    ] {
+        let mut carried = document.to_owned();
+        for _ in 0..3 {
+            assert_eq!(protected(&pipeline, &active, &carried), carried);
+            carried = serde_json::json!({ "body": carried }).to_string();
+        }
     }
 }
 

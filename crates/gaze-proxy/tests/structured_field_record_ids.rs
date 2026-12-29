@@ -928,7 +928,13 @@ async fn a_string_its_field_name_identifies_is_protected_and_restored_on_every_r
 /// Responses adapter surfaces neither, so there only the outbound scan reads their fields.
 #[tokio::test]
 async fn openai_tool_documents_never_forward_a_labelled_value() {
-    let rig = Rig::new(CorePipelineConfig::new().build().unwrap()).await;
+    let rig = Rig::new(
+        CorePipelineConfig::new()
+            .with_bundled_rulepack("secrets")
+            .build()
+            .unwrap(),
+    )
+    .await;
     let bodies = |document: &str| {
         let text = json!(document);
         [
@@ -961,6 +967,16 @@ async fn openai_tool_documents_never_forward_a_labelled_value() {
         (r#"{"customer_id":731284}"#, "731284"),
         (r#"{"body":"{\"customer_id\":\"C-731284\"}"}"#, "731284"),
         (r#"{"body":"{\"customer_id\":731284}"}"#, "731284"),
+        (r#"{"phone":{"home":"12025550142"}}"#, "2025550142"),
+        (r#"{"phone":"\u0031\u0032025550142"}"#, "025550142"),
+        (
+            r#"{"note":"alice\u0040example.invalid"}"#,
+            "example.invalid",
+        ),
+        (
+            r#"{"body":"{\"password\":\"correct-horse-battery\"}"}"#,
+            "correct-horse",
+        ),
     ] {
         for (slot, body) in bodies(document) {
             let (_, reply, sent) = rig.post(slot, body.to_string(), false).await;
@@ -972,6 +988,14 @@ async fn openai_tool_documents_never_forward_a_labelled_value() {
                 "{reply}"
             );
         }
+    }
+    // Fields past the nesting limit would go unread, so the request refuses with a reason.
+    let deep = (0..10).fold(json!({"a": "b"}).to_string(), |inner, _| {
+        json!({ "body": inner }).to_string()
+    });
+    for (slot, body) in bodies(&deep) {
+        let (_, reply, sent) = rig.post(slot, body.to_string(), false).await;
+        assert!(sent.is_none() && reply.contains("Provenance"), "{reply}");
     }
     for document in [
         r#"{"quantity":12025550142,"count":-3,"batch_id":"O-731284"}"#,
@@ -1035,13 +1059,37 @@ async fn strings_without_an_identifying_field_name_stay_byte_identical() {
 
 #[tokio::test]
 async fn a_replayed_token_under_a_label_is_not_tokenized_again() {
-    let mut rig = Rig::new(CorePipelineConfig::new().build().unwrap()).await;
+    let mut rig = Rig::new(
+        CorePipelineConfig::new()
+            .with_bundled_rulepack("secrets")
+            .build()
+            .unwrap(),
+    )
+    .await;
     rig.session = Some("synthetic-labelled-replay");
     for slot in [Slot::ChatMetadata, Slot::GeminiResponse] {
         let sent = rig
             .protects(slot, r#"{"phone":"12025550142"}"#, "12025550142")
             .await;
         rig.passes(slot, &sent.to_string()).await;
+    }
+    // Responses surfaces no tool text, so only the outbound scan reads these.
+    for (payload, raw) in [
+        (r#"{"phone":"12025550142"}"#, "12025550142"),
+        (r#"{"owner":"alice@example.invalid"}"#, "alice@"),
+    ] {
+        let sent = rig
+            .protects(Slot::ChatMetadata, payload, raw)
+            .await
+            .to_string();
+        let document = json!({ "body": sent }).to_string();
+        let body = json!({"model":"gpt-test","input":[
+            {"type":"function_call","call_id":"call_1","name":"lookup","arguments":document},
+            {"type":"function_call_output","call_id":"call_1","output":document}]});
+        let (_, reply, sent) = rig
+            .post(Slot::ResponsesMetadata, body.to_string(), false)
+            .await;
+        assert_eq!(sent, Some(body), "{reply}");
     }
 }
 

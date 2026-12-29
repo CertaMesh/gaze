@@ -1,10 +1,5 @@
 use super::*;
 
-/// Longest string value, and longest field name, read together. Rules bind a label to the value
-/// right beside it, so longer text gains nothing from its field name.
-const MAX_LABELLED_VALUE_BYTES: usize = 256;
-const MAX_LABEL_BYTES: usize = 128;
-
 /// Strict boundary inputs. There is deliberately no tolerant or one-way mode.
 /// Zero installed safety nets means primary-only protection, not PII completeness.
 #[derive(Clone, Copy)]
@@ -211,120 +206,27 @@ impl Pipeline {
         pipeline.resolve_boundary_text_transaction_in_context(transaction, input, context)
     }
 
-    /// Read a digit-bearing string value beside its field name, as text rules see it in a JSON
-    /// document: `{"phone": "12025550142"}`. `Some` is `text` with that value protected; the
-    /// name itself is never replaced. Only rules run, so an ordinary value cannot trip a learned
-    /// detector on a view nobody sent.
-    ///
-    /// `text` may hold tokens already: what precedes the first one is still raw and beside the
-    /// label. `owned` lists those tokens, or `None` for the transaction's own. `remaining` is
-    /// the caller's byte budget for these reads, charged before each one; past it the value
-    /// refuses with [`ProtectionError::UnsupportedCoverage`].
-    pub fn protect_labelled_text(
+    /// Whether rules would protect any part of a complete string leaf that cannot be rewritten,
+    /// read with its field name and with the fields of a document it carries. Owned tokens stay
+    /// as they are. Every mutation stays in a discarded copy of `transaction`.
+    pub fn field_text_would_mutate(
         &self,
-        transaction: &mut SessionTransaction<'_>,
-        context: ProtectionContext<'_>,
-        owned: Option<&[String]>,
+        transaction: &SessionTransaction<'_>,
+        input: &str,
         field: &gaze_types::FieldProvenance,
-        text: &str,
-        remaining: &mut usize,
-    ) -> std::result::Result<Option<String>, BoundaryRefusal> {
-        let has_digit = |text: &str| {
-            text.chars()
-                .take(MAX_LABELLED_VALUE_BYTES)
-                .any(char::is_numeric)
+        locale_chain: &[crate::LocaleTag],
+        dictionaries: &DictionaryBundle,
+    ) -> std::result::Result<bool, BoundaryRefusal> {
+        let carried = self.json_text_field_spans(input, &field.path)?;
+        let context = ProtectionContext::strict(locale_chain, dictionaries);
+        let context = if carried.is_empty() {
+            context.with_field(field)
+        } else {
+            context.with_field_spans(&carried)
         };
-        if field.json_type != gaze_types::JsonScalarType::String || !has_digit(text) {
-            return Ok(None);
-        }
-        let staged;
-        let owned = match owned {
-            Some(owned) => owned,
-            None => {
-                staged = transaction.tokens();
-                &staged
-            }
-        };
-        let end = owned
-            .iter()
-            .filter_map(|token| text.find(token.as_str()))
-            .min()
-            .unwrap_or(text.len());
-        let (value, rest) = text.split_at(end);
-        if value.len() > MAX_LABELLED_VALUE_BYTES || !has_digit(value) {
-            return Ok(None);
-        }
-        let refusal = || ProtectionError::Untransformable {
-            reason: gaze_types::UntransformableReason::NoSafeRendering,
-            field_path: field.path.clone(),
-            others: Vec::new(),
-        };
-        let close = if rest.is_empty() { "\"" } else { "" };
-        let segments = field.path.segments();
-        let (name, ancestor) = crate::field_context::member_names(&segments);
-        for label in name.into_iter().chain(ancestor) {
-            if label.len() > MAX_LABEL_BYTES {
-                continue;
-            }
-            *remaining = remaining
-                .checked_sub(label.len() + value.len() + 5)
-                .ok_or(ProtectionError::UnsupportedCoverage)?;
-            let open = format!("\"{label}\":\"");
-            let view = format!("{open}{value}{close}");
-            // The parsed location keeps prose-only rules out, as on the leaf itself.
-            let spans = [(open.len()..open.len() + value.len(), field.clone())];
-            let protected = self.resolve_staged_rules_in_context(
-                transaction,
-                &view,
-                context.with_field_spans(&spans),
-            )?;
-            if protected == view {
-                continue;
-            }
-            let replaced = protected
-                .strip_prefix(open.as_str())
-                .and_then(|rest| rest.strip_suffix(close));
-            let Some(replaced) = replaced else {
-                // A rule that matched the name alone leaves the value to its own checks.
-                if protected.ends_with(&format!("\":\"{value}{close}")) {
-                    continue;
-                }
-                return Err(refusal().into());
-            };
-            let restored = transaction
-                .restore_strict_text_bounded(replaced, value.len())
-                .map_err(|_| refusal())?;
-            if restored != value {
-                return Err(refusal().into());
-            }
-            return Ok(Some(format!("{replaced}{rest}")));
-        }
-        Ok(None)
-    }
-
-    /// Stage the values that only their field name identifies in one string leaf, so every copy
-    /// in the operation is protected. A leaf that carries a JSON document is read field by
-    /// field; its values are replaced later as repeats, above the repeat length floor. Budget
-    /// and errors are as in [`Self::protect_labelled_text`].
-    pub fn discover_labelled_sources(
-        &self,
-        transaction: &mut SessionTransaction<'_>,
-        context: ProtectionContext<'_>,
-        field: &gaze_types::FieldProvenance,
-        text: &str,
-        remaining: &mut usize,
-    ) -> std::result::Result<(), BoundaryRefusal> {
-        let carried = self.json_text_field_spans(text, &field.path)?;
-        if carried.is_empty() {
-            return self
-                .protect_labelled_text(transaction, context, None, field, text, remaining)
-                .map(|_| ());
-        }
-        for (range, leaf) in &carried {
-            let value = &text[range.clone()];
-            self.protect_labelled_text(transaction, context, None, leaf, value, remaining)?;
-        }
-        Ok(())
+        let mut probe = transaction.fork_for_probe();
+        self.resolve_staged_rules_in_context(&mut probe, input, context)
+            .map(|output| output != input)
     }
 
     /// Find policy-protected repeats of staged Rule values in raw text coordinates.

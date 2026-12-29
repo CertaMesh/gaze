@@ -448,9 +448,33 @@ pub fn field_pieces(
 /// Keys that qualify the value of the object holding them and name nothing themselves, in
 /// [`gaze_types::normalize::fold_field_label`] form. Schema bounds stay out: `minimum` and
 /// `maximum` limit a value, so an `age` property may declare them.
-const QUALIFIER_KEYS: [&str; 13] = [
-    "id", "value", "values", "number", "num", "no", "nr", "const", "enum", "items", "anyof",
-    "oneof", "allof",
+const QUALIFIER_KEYS: [&str; 26] = [
+    "id",
+    "value",
+    "values",
+    "number",
+    "num",
+    "no",
+    "nr",
+    "const",
+    "enum",
+    "items",
+    "anyof",
+    "oneof",
+    "allof",
+    "home",
+    "work",
+    "office",
+    "business",
+    "private",
+    "personal",
+    "primary",
+    "secondary",
+    "main",
+    "other",
+    "preferred",
+    "default",
+    "current",
 ];
 const MAX_QUALIFIER_BYTES: usize = 32;
 

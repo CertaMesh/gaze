@@ -1496,23 +1496,27 @@ impl RecognizerRegistry {
     ) -> PoolResult {
         let _perf = gaze_types::perf_span!("registry_ns");
         let locale_chain = LocaleChain::from(ctx.locale_chain);
-        let classes = entries
-            .iter()
-            .map(|recognizer| recognizer.supported_class().clone())
-            .collect::<BTreeSet<_>>();
+        // Group once: comparing every entry with every class at every locale step dominated
+        // short inputs. Entries keep their registration order inside a class.
+        let mut classes = BTreeMap::<&PiiClass, Vec<(usize, &Arc<dyn Recognizer>)>>::new();
+        for (index, recognizer) in entries.iter().enumerate() {
+            classes
+                .entry(recognizer.supported_class())
+                .or_default()
+                .push((index, recognizer));
+        }
         let mut candidates = Vec::new();
 
-        for class in classes {
-            for recognizer in entries
+        for (class, members) in classes {
+            for (_, recognizer) in members
                 .iter()
-                .filter(|recognizer| recognizer.supported_class() == &class)
-                .filter(|recognizer| recognizer.locale_basis() == LocaleBasis::Format)
-                .filter(|recognizer| !recognizer.requires_prior_candidates())
+                .filter(|(_, recognizer)| recognizer.locale_basis() == LocaleBasis::Format)
+                .filter(|(_, recognizer)| !recognizer.requires_prior_candidates())
             {
                 candidates.extend(
                     detect_declared(recognizer.as_ref(), input, ctx)?
                         .into_iter()
-                        .filter(|candidate| candidate.score >= min_score(&class)),
+                        .filter(|candidate| candidate.score >= min_score(class)),
                 );
             }
 
@@ -1536,10 +1540,8 @@ impl RecognizerRegistry {
                 locale_ctx.tabular_edges = ctx.tabular_edges;
                 locale_ctx.degraded.set(ctx.degraded.get());
                 let mut class_candidates = Vec::new();
-                for (index, recognizer) in entries
+                for &(index, recognizer) in members
                     .iter()
-                    .enumerate()
-                    .filter(|(_, recognizer)| recognizer.supported_class() == &class)
                     .filter(|(_, recognizer)| recognizer.locale_basis() == LocaleBasis::Document)
                     .filter(|(_, recognizer)| !recognizer.requires_prior_candidates())
                     .filter(|(_, recognizer)| {
@@ -1560,7 +1562,7 @@ impl RecognizerRegistry {
                     class_candidates.extend(
                         detected
                             .iter()
-                            .filter(|candidate| candidate.score >= min_score(&class))
+                            .filter(|candidate| candidate.score >= min_score(class))
                             .filter(|candidate| {
                                 if candidate.regex_guard_rejected {
                                     guard_audit_seen.insert((

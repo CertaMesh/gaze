@@ -762,23 +762,21 @@ fn protect_json(
     })?;
     // A value that only its field name identifies is a source too, so its copies in earlier or
     // later leaves are protected in the same operation.
-    let mut labelled_remaining = rule_coverage::MAX_OPERATION_EXPANDED_BYTES;
     for (field, view) in expanded {
-        pipeline
-            .resolve_staged_rules_in_context(transaction, &view, context)
-            .map_err(|refusal| refusal.error)?;
-        pipeline
-            .discover_labelled_sources(transaction, context, &field, &view, &mut labelled_remaining)
-            .map_err(|refusal| refusal.error)?;
+        let embedded = pipeline.json_text_field_spans(&view, &field.path)?;
+        let leaf = if embedded.is_empty() {
+            context.with_field(&field)
+        } else {
+            context.with_field_spans(&embedded)
+        };
+        // Prose rules stay silent on a leaf marked as a field, so read it without one first.
+        for context in [context, leaf] {
+            pipeline
+                .resolve_staged_rules_in_context(transaction, &view, context)
+                .map_err(|refusal| refusal.error)?;
+        }
     }
-    let output = protect_json_leaves(
-        pipeline,
-        transaction,
-        context,
-        value,
-        &root,
-        &mut labelled_remaining,
-    )?;
+    let output = protect_json_leaves(pipeline, transaction, context, value, &root)?;
     verify_json_rule_coverage(pipeline, transaction, &output)?;
     for token in transaction
         .tokens()
@@ -846,7 +844,6 @@ fn protect_json_leaves(
     context: gaze::ProtectionContext<'_>,
     value: &serde_json::Value,
     path: &gaze_types::FieldPath,
-    labelled_remaining: &mut usize,
 ) -> Result<serde_json::Value, DispatchError> {
     use serde_json::Value as JsonValue;
     match value {
@@ -871,27 +868,8 @@ fn protect_json_leaves(
                 leaf,
                 rule_coverage::MAX_OPERATION_EXPANDED_BYTES,
             )?;
-            // Protect what only the field name identifies. Carried documents hold their own names.
-            let labelled = if embedded.is_empty() {
-                pipeline
-                    .protect_labelled_text(
-                        transaction,
-                        context,
-                        None,
-                        &field,
-                        &primary,
-                        labelled_remaining,
-                    )
-                    .map_err(|refusal| refusal.error)?
-            } else {
-                None
-            };
-            let protected = rule_coverage::cover_rule_repeats(
-                pipeline,
-                transaction,
-                text,
-                labelled.as_deref().unwrap_or(&primary),
-            )?;
+            let protected =
+                rule_coverage::cover_rule_repeats(pipeline, transaction, text, &primary)?;
             if rule_coverage::expand_owned_bounded(
                 transaction,
                 &protected,
@@ -915,14 +893,7 @@ fn protect_json_leaves(
             .enumerate()
             .map(|(index, value)| {
                 let child = path.child(index.to_string());
-                protect_json_leaves(
-                    pipeline,
-                    transaction,
-                    context,
-                    value,
-                    &child,
-                    labelled_remaining,
-                )
+                protect_json_leaves(pipeline, transaction, context, value, &child)
             })
             .collect::<Result<Vec<_>, _>>()
             .map(JsonValue::Array),
@@ -931,14 +902,7 @@ fn protect_json_leaves(
             .map(|(key, value)| {
                 Ok((key.clone(), {
                     let child = path.child(key.clone());
-                    protect_json_leaves(
-                        pipeline,
-                        transaction,
-                        context,
-                        value,
-                        &child,
-                        labelled_remaining,
-                    )?
+                    protect_json_leaves(pipeline, transaction, context, value, &child)?
                 }))
             })
             .collect::<Result<serde_json::Map<_, _>, _>>()
