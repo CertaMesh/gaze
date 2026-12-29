@@ -334,3 +334,43 @@ async fn mcp_owned_tokens_and_json_text_arguments_bind_with_stock_core() {
     .unwrap();
     assert!(sent["payload"].as_str().unwrap().contains("C-731284"));
 }
+
+/// A value that only its field name identifies is protected with its copies, in either order,
+/// and restores exactly. The same digits under a neutral name stay as they are.
+#[tokio::test]
+async fn mcp_strings_their_field_name_identifies_are_protected() {
+    let (pipeline, chain) = stock_pipeline();
+    for args in [
+        json!({"phone": "12025550142"}),
+        json!({"phone": {"value": "12025550142"}}),
+        json!({"rows": [{"mobile": ["12025550142"]}]}),
+        json!({"payload": r#"{"phone":{"value":"12025550142"}}"#}),
+        json!({"a_note": "call 12025550142 today", "phone": "12025550142", "z_ref": "12025550142"}),
+    ] {
+        let session = Session::new(Scope::Conversation("synthetic-mcp-label".into())).unwrap();
+        let sent = dispatch_capture(&pipeline, &chain, &session, args.clone())
+            .await
+            .unwrap_or_else(|error| panic!("{args}: {error:?}"));
+        let wire = sent.to_string();
+        assert!(!wire.contains("2025550142"), "{wire}");
+        assert_eq!(
+            session.restore_strict_text(&wire).unwrap(),
+            args.to_string()
+        );
+        // A replayed token under its label keeps its spelling.
+        let replayed = dispatch_capture(&pipeline, &chain, &session, sent.clone())
+            .await
+            .unwrap_or_else(|error| panic!("{sent}: {error:?}"));
+        assert_eq!(replayed, sent);
+    }
+    let neutral = json!({"quantity": "12025550142", "batch_id": "O-731284", "phone": "unknown"});
+    let sent = dispatch_capture(
+        &pipeline,
+        &chain,
+        &Session::new(Scope::Ephemeral).unwrap(),
+        neutral.clone(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(sent, neutral);
+}

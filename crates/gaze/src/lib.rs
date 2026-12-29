@@ -42,7 +42,7 @@ pub use dictionaries::{
     dictionary_bundle_from_context, DictionaryBundle, DictionaryBundleExt, DictionaryEntry,
     DictionaryLoadError, DictionarySource, DictionaryStats, RulepackDict,
 };
-pub use field_context::{field_pieces, CallerFields, FieldPiece};
+pub use field_context::{field_pieces, member_names, CallerFields, FieldPiece};
 /// The one-way `[REDACTED:<class>]` marker the safety net writes in place of flagged bytes.
 ///
 /// Re-exported so adopters recognise protected output through the SAME predicate the runtime

@@ -1410,8 +1410,15 @@ impl RequestPseudonymizer for PipelineRequestPseudonymizer<'_, '_, '_, '_> {
     ) -> Result<(), CodecErrorCode> {
         // A value that only its label identifies is a source too, so an earlier or later copy
         // of it in this request is protected in the same pass.
-        let discovered = self.discover(input)?;
-        self.protect_labelled(discovered, field).map(|_| ())
+        self.discover(input)?;
+        let result = self.pipeline.discover_labelled_sources(
+            self.transaction,
+            gaze::ProtectionContext::strict(self.locale_chain, self.dictionaries),
+            field,
+            input,
+            &mut self.labelled_probe_remaining,
+        );
+        self.refused(result)
     }
 
     fn deterministic_control_would_mutate(&mut self, input: &str) -> Result<bool, CodecErrorCode> {
@@ -1488,15 +1495,10 @@ impl PipelineRequestPseudonymizer<'_, '_, '_, '_> {
         text: String,
         field: &gaze_types::FieldProvenance,
     ) -> Result<String, CodecErrorCode> {
-        if !reads_with_label(field, &text) {
-            return Ok(text);
-        }
-        let owned = self.transaction.tokens();
-        let result = protect_labelled_value(
-            self.pipeline,
+        let result = self.pipeline.protect_labelled_text(
             self.transaction,
             gaze::ProtectionContext::strict(self.locale_chain, self.dictionaries),
-            &owned,
+            None,
             field,
             &text,
             &mut self.labelled_probe_remaining,
@@ -3531,7 +3533,33 @@ fn residual_scan_request(
         ),
         ResidualKind::Text(field) => {
             scan.probe(path, text)?;
-            scan.admit_labelled_text(field, text, &owned, &mut labelled_remaining)
+            scan.admit_labelled_text(field, text, &owned, &mut labelled_remaining)?;
+            // A document in a string no adapter surfaces, such as Responses `arguments`,
+            // carries its own fields. They refuse as they would outside the string.
+            let carried = scan
+                .pipeline
+                .json_text_field_spans(text, field)
+                .map_err(|error| ProxyError::Refused {
+                    refusal: error.into(),
+                })?;
+            for (range, leaf) in &carried {
+                let value = &text[range.clone()];
+                match leaf.json_type {
+                    gaze_types::JsonScalarType::Number => {
+                        scan.admit_labelled_number(&leaf.path, value, &mut remaining_bytes)?;
+                    }
+                    gaze_types::JsonScalarType::String => {
+                        scan.admit_labelled_text(
+                            &leaf.path,
+                            value,
+                            &owned,
+                            &mut labelled_remaining,
+                        )?;
+                    }
+                    _ => {}
+                }
+            }
+            Ok(())
         }
         ResidualKind::Number(field) => {
             scan.admit_labelled_number(field, text, &mut remaining_bytes)?;
@@ -3587,40 +3615,6 @@ fn rule_hit_is_covered(text: &str, covered: &[bool], span: std::ops::Range<usize
     })
 }
 
-/// Keys that qualify the value of the object holding them and name nothing themselves, in
-/// [`gaze_types::normalize::fold_field_label`] form. Schema bounds stay out: `minimum` and
-/// `maximum` limit a value, so an `age` property may declare them.
-const QUALIFIER_KEYS: [&str; 13] = [
-    "id", "value", "values", "number", "num", "no", "nr", "const", "enum", "items", "anyof", "oneof",
-    "allof",
-];
-const MAX_QUALIFIER_BYTES: usize = 32;
-
-fn is_qualifier(key: &str) -> bool {
-    key.len() <= MAX_QUALIFIER_BYTES
-        && QUALIFIER_KEYS.contains(&gaze_types::normalize::fold_field_label(key).as_str())
-}
-
-/// The nearest key above a scalar and, when that key is only a qualifier, the nearest ancestor
-/// that names something. Array indices name nothing.
-fn member_names<'a>(segments: &[&'a str]) -> (Option<&'a str>, Option<&'a str>) {
-    let mut keys = segments
-        .iter()
-        .rev()
-        .copied()
-        .filter(|key| key.len() > 20 || !key.bytes().all(|b| b.is_ascii_digit()));
-    let nearest = keys.next();
-    let ancestor = match nearest {
-        Some(key) if is_qualifier(key) => keys.find(|key| !is_qualifier(key)),
-        _ => None,
-    };
-    (nearest, ancestor)
-}
-
-/// Longest string value, and longest field name, read together. Rules bind a label to the value
-/// right beside it, so longer text gains nothing from its field name.
-const MAX_LABELLED_VALUE_BYTES: usize = 256;
-const MAX_LABEL_BYTES: usize = 128;
 /// Work limit for these reads in one direct request, 16 times the largest body, the same ratio
 /// as [`crate::ProxyConfig::residual_expansion_limit`].
 const LABELLED_PROBE_LIMIT_BYTES: usize = 16 * DEFAULT_MAX_REQUEST_BYTES;
@@ -3632,82 +3626,6 @@ fn no_safe_rendering(path: &gaze_types::FieldPath) -> BoundaryRefusal {
         others: Vec::new(),
     }
     .into()
-}
-
-/// Whether a leaf can hold a digit-bearing value short enough to read with its field name.
-fn reads_with_label(field: &gaze_types::FieldProvenance, text: &str) -> bool {
-    field.json_type == gaze_types::JsonScalarType::String
-        && text
-            .chars()
-            .take(MAX_LABELLED_VALUE_BYTES)
-            .any(char::is_numeric)
-}
-
-/// Read a digit-bearing string value beside its field name, as text rules see it in a JSON
-/// document: `{"phone": "12025550142"}`. `Some` is `text` with that value protected; the name
-/// itself is never replaced. Only rules run, so an ordinary value cannot trip a learned detector
-/// on a view nobody sent. `text` may hold tokens already: what precedes the first one is still
-/// raw and beside the label.
-fn protect_labelled_value(
-    pipeline: &Pipeline,
-    transaction: &mut SessionTransaction<'_>,
-    context: gaze::ProtectionContext<'_>,
-    owned: &[String],
-    field: &gaze_types::FieldProvenance,
-    text: &str,
-    remaining: &mut usize,
-) -> Result<Option<String>, BoundaryRefusal> {
-    if !reads_with_label(field, text) {
-        return Ok(None);
-    }
-    let end = owned_token_ranges(text, owned)
-        .first()
-        .map_or(text.len(), |range| range.start);
-    let (value, rest) = text.split_at(end);
-    if value.len() > MAX_LABELLED_VALUE_BYTES || !reads_with_label(field, value) {
-        return Ok(None);
-    }
-    let close = if rest.is_empty() { "\"" } else { "" };
-    let segments = field.path.segments();
-    let (name, ancestor) = member_names(&segments);
-    for label in name.into_iter().chain(ancestor) {
-        if label.len() > MAX_LABEL_BYTES {
-            continue;
-        }
-        *remaining = remaining
-            .checked_sub(label.len() + value.len() + 5)
-            .ok_or(gaze::ProtectionError::UnsupportedCoverage)?;
-        let open = format!("\"{label}\":\"");
-        let view = format!("{open}{value}{close}");
-        // The parsed location keeps prose-only rules out, as on the leaf itself.
-        let spans = [(open.len()..open.len() + value.len(), field.clone())];
-        let protected = pipeline.resolve_staged_rules_in_context(
-            transaction,
-            &view,
-            context.with_field_spans(&spans),
-        )?;
-        if protected == view {
-            continue;
-        }
-        let replaced = protected
-            .strip_prefix(open.as_str())
-            .and_then(|rest| rest.strip_suffix(close));
-        let Some(replaced) = replaced else {
-            // A rule that matched the name alone leaves the value to its own checks.
-            if protected.ends_with(&format!("\":\"{value}{close}")) {
-                continue;
-            }
-            return Err(no_safe_rendering(&field.path));
-        };
-        let restored = transaction
-            .restore_strict_text_bounded(replaced, DEFAULT_MAX_REQUEST_BYTES)
-            .map_err(|_| gaze::ProtectionError::Provenance)?;
-        if restored != value {
-            return Err(no_safe_rendering(&field.path));
-        }
-        return Ok(Some(format!("{replaced}{rest}")));
-    }
-    Ok(None)
 }
 
 /// Longest plain spelling worth probing, matching the labelled-identifier value bound.
@@ -3754,7 +3672,7 @@ fn admit_numeric_member(
     remaining: &mut usize,
 ) -> Result<(), BoundaryRefusal> {
     let segments = path.segments();
-    let (name, ancestor) = member_names(&segments);
+    let (name, ancestor) = gaze::member_names(&segments);
     let plain = plain_integer(spelling);
     let spellings: Vec<&str> = std::iter::once(spelling).chain(plain.as_deref()).collect();
     // Up to six JSON-escaped bytes per source byte, two quotes and a colon, and braces around
@@ -3999,16 +3917,17 @@ impl RequestResidualScan<'_, '_> {
         );
         let session =
             Session::new(Scope::Ephemeral).map_err(|source| ProxyError::Pipeline { source })?;
-        let protected = protect_labelled_value(
-            self.pipeline,
-            &mut session.begin_transaction(),
-            gaze::ProtectionContext::strict(self.locale_chain, self.dictionaries),
-            owned,
-            &field,
-            text,
-            remaining,
-        )
-        .map_err(|refusal| ProxyError::Refused { refusal })?;
+        let protected = self
+            .pipeline
+            .protect_labelled_text(
+                &mut session.begin_transaction(),
+                gaze::ProtectionContext::strict(self.locale_chain, self.dictionaries),
+                Some(owned),
+                &field,
+                text,
+                remaining,
+            )
+            .map_err(|refusal| ProxyError::Refused { refusal })?;
         match protected {
             None => Ok(()),
             Some(_) => Err(ProxyError::Refused {

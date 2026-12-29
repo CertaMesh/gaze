@@ -445,6 +445,36 @@ pub fn field_pieces(
     pieces
 }
 
+/// Keys that qualify the value of the object holding them and name nothing themselves, in
+/// [`gaze_types::normalize::fold_field_label`] form. Schema bounds stay out: `minimum` and
+/// `maximum` limit a value, so an `age` property may declare them.
+const QUALIFIER_KEYS: [&str; 13] = [
+    "id", "value", "values", "number", "num", "no", "nr", "const", "enum", "items", "anyof",
+    "oneof", "allof",
+];
+const MAX_QUALIFIER_BYTES: usize = 32;
+
+fn is_qualifier(key: &str) -> bool {
+    key.len() <= MAX_QUALIFIER_BYTES
+        && QUALIFIER_KEYS.contains(&gaze_types::normalize::fold_field_label(key).as_str())
+}
+
+/// The nearest key above a scalar and, when that key is only a qualifier, the nearest ancestor
+/// that names something. Array indices name nothing.
+pub fn member_names<'a>(segments: &[&'a str]) -> (Option<&'a str>, Option<&'a str>) {
+    let mut keys = segments
+        .iter()
+        .rev()
+        .copied()
+        .filter(|key| key.len() > 20 || !key.bytes().all(|b| b.is_ascii_digit()));
+    let nearest = keys.next();
+    let ancestor = match nearest {
+        Some(key) if is_qualifier(key) => keys.find(|key| !is_qualifier(key)),
+        _ => None,
+    };
+    (nearest, ancestor)
+}
+
 /// Whether `text` opens like a JSON object or array, the only documents that carry fields.
 fn opens_document(text: &str) -> bool {
     matches!(text.trim_start().as_bytes().first(), Some(b'{' | b'['))

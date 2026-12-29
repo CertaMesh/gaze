@@ -751,22 +751,24 @@ fn protect_json(
     // literal must never acquire ownership from an earlier discovery leaf.
     let mut expanded = Vec::new();
     let mut remaining = rule_coverage::MAX_OPERATION_EXPANDED_BYTES;
-    visit_text(value, &mut |text| {
+    let root = gaze_types::FieldPath::default();
+    visit_text(value, &root, &mut |path, text| {
         let view = rule_coverage::expand_owned_bounded(transaction, text, remaining)?;
         remaining -= view.len();
         if !view.is_empty() {
-            expanded.push(view);
+            expanded.push((string_field(path), view));
         }
         Ok(())
     })?;
-    for view in expanded {
+    // A value that only its field name identifies is a source too, so its copies in earlier or
+    // later leaves are protected in the same operation.
+    let mut labelled_remaining = rule_coverage::MAX_OPERATION_EXPANDED_BYTES;
+    for (field, view) in expanded {
         pipeline
-            .discover_staged_rule_sources(
-                transaction,
-                &view,
-                context.locale_chain(),
-                context.dictionaries(),
-            )
+            .resolve_staged_rules_in_context(transaction, &view, context)
+            .map_err(|refusal| refusal.error)?;
+        pipeline
+            .discover_labelled_sources(transaction, context, &field, &view, &mut labelled_remaining)
             .map_err(|refusal| refusal.error)?;
     }
     let output = protect_json_leaves(
@@ -774,7 +776,8 @@ fn protect_json(
         transaction,
         context,
         value,
-        &gaze_types::FieldPath::default(),
+        &root,
+        &mut labelled_remaining,
     )?;
     verify_json_rule_coverage(pipeline, transaction, &output)?;
     for token in transaction
@@ -789,18 +792,29 @@ fn protect_json(
     Ok(output)
 }
 
+fn string_field(path: &gaze_types::FieldPath) -> gaze_types::FieldProvenance {
+    gaze_types::FieldProvenance::new(
+        path.clone(),
+        gaze_types::JsonScalarType::String,
+        gaze_types::FieldEvidence::ValidatedParse,
+    )
+}
+
 fn visit_text(
     value: &serde_json::Value,
-    visit: &mut impl FnMut(&str) -> Result<(), DispatchError>,
+    path: &gaze_types::FieldPath,
+    visit: &mut impl FnMut(&gaze_types::FieldPath, &str) -> Result<(), DispatchError>,
 ) -> Result<(), DispatchError> {
     match value {
-        serde_json::Value::String(text) => visit(text),
+        serde_json::Value::String(text) => visit(path, text),
         serde_json::Value::Array(values) => {
-            values.iter().try_for_each(|value| visit_text(value, visit))
+            values.iter().enumerate().try_for_each(|(index, value)| {
+                visit_text(value, &path.child(index.to_string()), visit)
+            })
         }
         serde_json::Value::Object(values) => values
-            .values()
-            .try_for_each(|value| visit_text(value, visit)),
+            .iter()
+            .try_for_each(|(key, value)| visit_text(value, &path.child(key.clone()), visit)),
         _ => Ok(()),
     }
 }
@@ -810,7 +824,7 @@ fn verify_json_rule_coverage(
     transaction: &gaze::SessionTransaction<'_>,
     value: &serde_json::Value,
 ) -> Result<(), DispatchError> {
-    visit_text(value, &mut |text| {
+    visit_text(value, &gaze_types::FieldPath::default(), &mut |_, text| {
         rule_coverage::verify_rule_coverage(pipeline, transaction, text)
     })
 }
@@ -832,6 +846,7 @@ fn protect_json_leaves(
     context: gaze::ProtectionContext<'_>,
     value: &serde_json::Value,
     path: &gaze_types::FieldPath,
+    labelled_remaining: &mut usize,
 ) -> Result<serde_json::Value, DispatchError> {
     use serde_json::Value as JsonValue;
     match value {
@@ -841,11 +856,7 @@ fn protect_json_leaves(
                 text,
                 rule_coverage::MAX_OPERATION_EXPANDED_BYTES,
             )?;
-            let field = gaze_types::FieldProvenance::new(
-                path.clone(),
-                gaze_types::JsonScalarType::String,
-                gaze_types::FieldEvidence::ValidatedParse,
-            );
+            let field = string_field(path);
             // A string whose whole text strictly parses as one JSON object or array carries
             // its own fields; bind them as a whole-document clean does.
             let embedded = pipeline.json_text_field_spans(text, path)?;
@@ -860,8 +871,27 @@ fn protect_json_leaves(
                 leaf,
                 rule_coverage::MAX_OPERATION_EXPANDED_BYTES,
             )?;
-            let protected =
-                rule_coverage::cover_rule_repeats(pipeline, transaction, text, &primary)?;
+            // Protect what only the field name identifies. Carried documents hold their own names.
+            let labelled = if embedded.is_empty() {
+                pipeline
+                    .protect_labelled_text(
+                        transaction,
+                        context,
+                        None,
+                        &field,
+                        &primary,
+                        labelled_remaining,
+                    )
+                    .map_err(|refusal| refusal.error)?
+            } else {
+                None
+            };
+            let protected = rule_coverage::cover_rule_repeats(
+                pipeline,
+                transaction,
+                text,
+                labelled.as_deref().unwrap_or(&primary),
+            )?;
             if rule_coverage::expand_owned_bounded(
                 transaction,
                 &protected,
@@ -885,7 +915,14 @@ fn protect_json_leaves(
             .enumerate()
             .map(|(index, value)| {
                 let child = path.child(index.to_string());
-                protect_json_leaves(pipeline, transaction, context, value, &child)
+                protect_json_leaves(
+                    pipeline,
+                    transaction,
+                    context,
+                    value,
+                    &child,
+                    labelled_remaining,
+                )
             })
             .collect::<Result<Vec<_>, _>>()
             .map(JsonValue::Array),
@@ -894,7 +931,14 @@ fn protect_json_leaves(
             .map(|(key, value)| {
                 Ok((key.clone(), {
                     let child = path.child(key.clone());
-                    protect_json_leaves(pipeline, transaction, context, value, &child)?
+                    protect_json_leaves(
+                        pipeline,
+                        transaction,
+                        context,
+                        value,
+                        &child,
+                        labelled_remaining,
+                    )?
                 }))
             })
             .collect::<Result<serde_json::Map<_, _>, _>>()

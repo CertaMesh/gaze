@@ -504,9 +504,7 @@ impl Slot {
             Self::GeminiArgs | Self::GeminiResponse if stream => {
                 "/v1beta/models/gemini-test:streamGenerateContent?alt=sse"
             }
-            Self::GeminiArgs | Self::GeminiResponse => {
-                "/v1beta/models/gemini-test:generateContent"
-            }
+            Self::GeminiArgs | Self::GeminiResponse => "/v1beta/models/gemini-test:generateContent",
         }
     }
 
@@ -526,11 +524,13 @@ impl Slot {
             Self::ChatMetadata => format!(
                 r#"{{"model":"gpt-test"{flag},"messages":[{{"role":"user","content":"hello"}}],"metadata":{payload}}}"#
             ),
-            Self::ResponsesMetadata => format!(
-                r#"{{"model":"gpt-test"{flag},"input":"hello","metadata":{payload}}}"#
-            ),
+            Self::ResponsesMetadata => {
+                format!(r#"{{"model":"gpt-test"{flag},"input":"hello","metadata":{payload}}}"#)
+            }
+            // The space matters: this route refuses a prompt of 64 or more bytes whose joined text
+            // looks like one encoded blob.
             Self::AnthropicInput => format!(
-                r#"{{"model":"claude-test","max_tokens":16{flag},"messages":[{{"role":"user","content":"hello"}},{{"role":"assistant","content":[{{"type":"tool_use","id":"toolu_synthetic","name":"lookup","input":{payload}}}]}}]}}"#
+                r#"{{"model":"claude-test","max_tokens":16{flag},"messages":[{{"role":"user","content":"hello there"}},{{"role":"assistant","content":[{{"type":"tool_use","id":"toolu_synthetic","name":"lookup","input":{payload}}}]}}]}}"#
             ),
             Self::GeminiArgs => format!(
                 r#"{{"contents":[{{"role":"user","parts":[{{"text":"hello"}}]}},{{"role":"model","parts":[{{"functionCall":{{"name":"lookup","args":{payload}}}}}]}}]}}"#
@@ -899,7 +899,10 @@ async fn a_string_its_field_name_identifies_is_protected_and_restored_on_every_r
         for (payload, pointer) in [
             (r#"{"phone":"12025550142"}"#, "/phone"),
             (r#"{"phone":{"value":"12025550142"}}"#, "/phone/value"),
-            (r#"{"rows":[{"mobile":["12025550142"]}]}"#, "/rows/0/mobile/0"),
+            (
+                r#"{"rows":[{"mobile":["12025550142"]}]}"#,
+                "/rows/0/mobile/0",
+            ),
         ] {
             let sent = rig.protects(slot, payload, "12025550142").await;
             // The whole value becomes one token and the document keeps its keys.
@@ -910,13 +913,74 @@ async fn a_string_its_field_name_identifies_is_protected_and_restored_on_every_r
             assert_eq!(sent, serde_json::from_str::<Value>(&expected).unwrap());
         }
         // Copies beside prose and under an unrelated key share the token, in either order.
-        let payload = r#"{"a_note":"call 12025550142 today","phone":"12025550142","z_ref":"12025550142"}"#;
+        let payload =
+            r#"{"a_note":"call 12025550142 today","phone":"12025550142","z_ref":"12025550142"}"#;
         let sent = rig.protects(slot, payload, "12025550142").await;
         assert_eq!(sent["phone"], sent["z_ref"]);
         assert_eq!(
             sent["a_note"],
             format!("call {} today", sent["phone"].as_str().unwrap())
         );
+    }
+}
+
+/// Tool arguments and results as each OpenAI API carries them: JSON inside a string. The
+/// Responses adapter surfaces neither, so there only the outbound scan reads their fields.
+#[tokio::test]
+async fn openai_tool_documents_never_forward_a_labelled_value() {
+    let rig = Rig::new(CorePipelineConfig::new().build().unwrap()).await;
+    let bodies = |document: &str| {
+        let text = json!(document);
+        [
+            (
+                Slot::ResponsesMetadata,
+                json!({"model":"gpt-test","input":[{"type":"function_call","call_id":"call_1","name":"lookup","arguments":text}]}),
+            ),
+            (
+                Slot::ResponsesMetadata,
+                json!({"model":"gpt-test","input":[{"type":"function_call_output","call_id":"call_1","output":text}]}),
+            ),
+            (
+                Slot::ChatMetadata,
+                json!({"model":"gpt-test","messages":[{"role":"assistant","tool_calls":[{"id":"call_1","type":"function","function":{"name":"lookup","arguments":text}}]}]}),
+            ),
+            (
+                Slot::ChatMetadata,
+                json!({"model":"gpt-test","messages":[{"role":"tool","tool_call_id":"call_1","content":text}]}),
+            ),
+        ]
+    };
+    for (document, raw) in [
+        (r#"{"phone":12025550142}"#, "2025550142"),
+        (r#"{"phone":-12025550142}"#, "2025550142"),
+        (r#"{"phone":1.2025550142e10}"#, "2025550142"),
+        (r#"{"phone":{"value":12025550142}}"#, "2025550142"),
+        (r#"{"phone":"12025550142"}"#, "2025550142"),
+        (r#"{"phone":{"value":"12025550142"}}"#, "2025550142"),
+        (r#"{"customer_id":"C-731284"}"#, "731284"),
+        (r#"{"customer_id":731284}"#, "731284"),
+        (r#"{"body":"{\"customer_id\":\"C-731284\"}"}"#, "731284"),
+        (r#"{"body":"{\"customer_id\":731284}"}"#, "731284"),
+    ] {
+        for (slot, body) in bodies(document) {
+            let (_, reply, sent) = rig.post(slot, body.to_string(), false).await;
+            if let Some(sent) = sent {
+                assert!(!sent.to_string().contains(raw), "{slot:?} {document}");
+            }
+            assert!(
+                !reply.contains(raw) || slot == Slot::ChatMetadata,
+                "{reply}"
+            );
+        }
+    }
+    for document in [
+        r#"{"quantity":12025550142,"count":-3,"batch_id":"O-731284"}"#,
+        r#"{"phone":{"max_length":15},"age":{"minimum":18},"rows":[1,2.5,null,true]}"#,
+    ] {
+        for (slot, body) in bodies(document) {
+            let (_, reply, sent) = rig.post(slot, body.to_string(), false).await;
+            assert_eq!(sent, Some(body), "{slot:?} {document}: {reply}");
+        }
     }
 }
 

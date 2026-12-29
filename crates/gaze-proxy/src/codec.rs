@@ -580,7 +580,8 @@ impl<'a> RequestTransformContext<'a> {
             return self.protect(input);
         }
         if self.discovering_rules {
-            self.pseudonymizer.discover_field_rule_sources(input, field)?;
+            self.pseudonymizer
+                .discover_field_rule_sources(input, field)?;
             return Ok(input.to_owned());
         }
         self.pseudonymizer.protect_field(input, field)

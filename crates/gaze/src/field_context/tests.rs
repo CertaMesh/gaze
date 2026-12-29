@@ -95,9 +95,7 @@ fn documents_that_do_not_parse_strictly_get_no_parse_context() {
         "prefix {\"customer_id\":\"C-731284\"}",
     ] {
         assert!(
-            spans_of(text, &CallerFields::default())
-                .unwrap()
-                .is_empty(),
+            spans_of(text, &CallerFields::default()).unwrap().is_empty(),
             "{text:?} must fall back to legacy detection"
         );
     }

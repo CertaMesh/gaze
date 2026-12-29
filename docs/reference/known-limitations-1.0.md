@@ -29,25 +29,26 @@ at a named sink; it does not exempt request bytes from detection. Do not turn
 off a class or preserve an entire namespace to work around these cases: the
 same shapes can hold private data. See the [policy reference](policy.md).
 
-## Field names the proxy does not use
+## Field names the proxy and MCP do not use
 
-The proxy [reads a value with its field
+The proxy and MCP [read a value with its field
 name](../explanation/proxy/proxy-runtime.md#field-names-in-structured-requests),
 because some rules need a label. These positions are not read that way, so a
-value that only its label identifies can reach the provider:
+value that only its label identifies can reach the model:
 
 - under a descriptive child key, such as `{"phone": {"home": "12025550142"}}`;
 - in a schema `minimum`, `maximum`, `default` or `example`, read with the
   property name;
 - in a string longer than 256 bytes, or after a token in the same string;
 - as an object key, such as `{"phone": {"12025550142": "active"}}`;
-- in a string value of a JSON document stored two or more strings deep, for text
-  rules that do not accept escaped quotes, such as the phone rule. Labelled
-  record IDs are protected there.
+- as a string value of fewer than four characters in a JSON document that a
+  string carries, when only an outer key names it, such as
+  `{"age": {"value": "30"}}` in tool-call `arguments`.
 
-MCP tool arguments and `gaze clean` do not use this reading. `gaze clean` sees
-labels as part of the document text, but not the plain digits of
-`{"phone": -12025550142}`. A value that a rule detects without its label is
+MCP reads strings this way and refuses undeclared numbers. It does not read a
+number the tool declared with its field name. `gaze clean` does not use this
+reading: it sees labels as part of the document text, but not the plain digits
+of `{"phone": -12025550142}`. A value that a rule detects without its label is
 protected in all of these positions.
 
 ## Scoped workflow exception for 1.0.0
