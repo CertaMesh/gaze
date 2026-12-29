@@ -506,6 +506,31 @@ fn a_string_value_is_read_decoded_and_with_its_field_name() {
             "correct-horse-battery",
         ),
         (r#"{"password":"ab\"c1234"}"#, r#"ab\"c1234"#),
+        // An escaped invisible character inside a value, as Python's json.dumps writes it.
+        (
+            r#"{"x":"mail alice@exam\u200bple.invalid now"}"#,
+            r"alice@exam\u200bple.invalid",
+        ),
+        (
+            r#"{"x":"card 4111\u200b111111111111 ok"}"#,
+            r"4111\u200b111111111111",
+        ),
+        // A fullwidth backslash escapes nothing.
+        (
+            r#"{"x":"\uff3c(^o^)\uff0f alice\u0040example.invalid"}"#,
+            r"alice\u0040example.invalid",
+        ),
+        (
+            r#"{"x":"＼(^o^)／ alice\u0040example.invalid"}"#,
+            r"alice\u0040example.invalid",
+        ),
+        // The letter of the escape before a value is not part of it.
+        (
+            r#"{"note":"Kontakt:\nalice@example.invalid"}"#,
+            "alice@example.invalid",
+        ),
+        (r#"{"customer_id":{"primary":"C-731284"}}"#, "C-731284"),
+        (r#"{"member_id":{"current":["C-731284"]}}"#, "C-731284"),
     ] {
         protects_each(&pipeline, &active, document, raw);
         // Each carrying document escapes the one inside it once more.
@@ -542,6 +567,10 @@ fn ordinary_escaped_and_labelled_text_stays_byte_identical() {
     for document in [
         r#"{"path":"C:\\new\\temp","regex":"\\d{4}-\\d{2}","text":"a\tb\nc \"d\" \u00fc \ud83d\ude00"}"#,
         r#"{"home":"start page","work":{"status":"open"},"default":"12","primary":"blue"}"#,
+        r#"{"age":{"type":"integer","default":30},"customer_id":{"default":1001}}"#,
+        r#"{"password":{"type":"string","default":"changeme"}}"#,
+        r#"{"message":"Catalog reference = ZZ89\u200b0000\u200b0000\u200b8980\u200b2767\u200b97"}"#,
+        r#"{"art":"＼(^o^)／","seats":30,"price":12025550142}"#,
         r#"{"phone":{"max_length":"15","required":"yes"},"password":""}"#,
         r#"{"file":"src\/server\/main.rs","date":"2026\/12\/28"}"#,
     ] {
@@ -602,12 +631,49 @@ fn carried_numbers_keys_and_depth_overruns_refuse() {
             "{input}: {error:?}"
         );
     }
+    // Numbers that only their label identifies, in the document itself and in a carried one.
+    for (document, at) in [
+        (r#"{"phone":{"home":12025550142}}"#, &["phone", "home"][..]),
+        (r#"{"age":{"value":30}}"#, &["age", "value"]),
+        (
+            r#"{"customer_id":{"primary":731284}}"#,
+            &["customer_id", "primary"],
+        ),
+        (r#"{"body":"{\"phone\":12025550142}"}"#, &["body", "phone"]),
+        (r#"{"body":"{\"age\":30}"}"#, &["body", "age"]),
+    ] {
+        let error = refusal(&pipeline, &active, document);
+        assert!(
+            matches!(
+                &error,
+                ProtectionError::Untransformable {
+                    reason: UntransformableReason::JsonNumberNoTextOnlyPath,
+                    field_path,
+                    ..
+                } if *field_path == path(at)
+            ),
+            "{document}: {error:?}"
+        );
+    }
     let mut deep = r#"{"customer_id":"C-731284"}"#.to_owned();
     for _ in 0..9 {
         deep = serde_json::json!({ "body": deep }).to_string();
     }
     assert!(matches!(
         refusal(&pipeline, &active, &deep),
+        ProtectionError::Provenance
+    ));
+}
+
+#[test]
+fn a_value_whose_decoded_readings_outgrow_the_input_refuses() {
+    let (pipeline, active) = stock();
+    let input = format!(
+        r#"{{"x":"{}"}}"#,
+        "\\".repeat(1 << 19) + &"a".repeat(1 << 20)
+    );
+    assert!(matches!(
+        refusal(&pipeline, &active, &input),
         ProtectionError::Provenance
     ));
 }

@@ -67,13 +67,23 @@ string value, Gaze therefore also reads the decoded value beside its field name,
 as a plain JSON document would show it. Only rules run on this reading. A hit
 inside the value competes with every other candidate, and its token replaces the
 value's own source bytes, so restore stays byte-exact. The name never changes.
+A token stands for the source spelling: a date sent as `01\/02\/1980` is restored
+with its backslashes, also where a model reuses the token in its reply.
+
+Numbers written as plain digits are read beside their field name too. A token
+would change a number's type, so a hit that the ordinary reading does not already
+protect refuses with `json_number_no_text_only_path`.
 
 The field name is the nearest object key; array indices are skipped. When that
 key only qualifies its parent, the nearest ancestor that names something is read
-too, as in `{"phone": {"value": …}}`. The qualifiers are `id`, `value`, `values`,
+too, as in `{"phone": {"value": …}}`. `field_labelled` recognizers then bind that
+ancestor, so `{"customer_id": {"primary": …}}` is a customer ID. The qualifiers are `id`, `value`, `values`,
 `number`, `num`, `no`, `nr`, `const`, `enum`, `items`, `anyOf`, `oneOf`, `allOf`,
 `home`, `work`, `office`, `business`, `private`, `personal`, `primary`,
-`secondary`, `main`, `other`, `preferred`, `default` and `current`.
+`secondary`, `main`, `other`, `preferred` and `current`.
+
+Reading every level of escaping can multiply a value. Text whose readings pass
+four times its own size plus 1 MiB refuses with `Provenance`.
 
 Reasons contain closed variants rather than input values. Field paths store
 unescaped JSON-pointer segments without scalar values. Object keys can contain

@@ -35,19 +35,25 @@ Some rules need a label beside a value. `gaze clean`, the proxy and MCP [read a
 string value with its field
 name](../explanation/detection/outcomes.md#string-values-and-their-field-names).
 In these positions they do not, so a value that only its label identifies can
-reach the model. A value that a rule detects without a label is still protected.
+reach the model. A value that a rule detects without a label is still protected
+when it is written without JSON escapes.
 
 - The label is not the nearest key, and the nearest key is not one of the
   listed qualifiers.
 - The label belongs to a table header or a separate name field, not to the value.
 - The value is itself an object key.
-- The text holding the document is not JSON as a whole, such as a log line with
-  JSON in it.
+- The text holding the document is not one strict JSON document, such as a log
+  line with JSON in it, JSON Lines, `data:` lines of an event stream, or an object
+  that repeats a key. Escapes stay undecoded there, so
+  `alice\u0040example.invalid` is not recognized as an email address either.
 - The value shares its string with a token issued earlier in the session.
+- The value has no checksum and stands inside longer text, split by an escaped
+  invisible character such as `\u200b`, for example a postcode.
 - The value is a schema `minimum`, `maximum`, `default` or `example`.
 
-The proxy reads numbers with their field name too. `gaze clean` reads the plain
-digits of a number only as they are written. MCP refuses numbers a tool does not
+Numbers are read with their field name too. `gaze clean` reads only plain digits;
+the proxy also reads integers written with a sign, a zero fraction or an exponent.
+MCP refuses numbers a tool does not
 declare and does not inspect the ones it does, so a tool must not declare a field
 that can hold personal data.
 

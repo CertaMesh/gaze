@@ -6,11 +6,23 @@
 use super::*;
 use crate::field_context::member_names;
 use crate::normalize::NormalizedText;
-use gaze_types::{FieldContext, FieldProvenance, JsonScalarType};
-use std::borrow::Cow;
+use gaze_types::{
+    FieldContext, FieldPath, FieldProvenance, JsonScalarType, ProtectionOutcome,
+    UntransformableReason,
+};
+use std::collections::{HashMap, HashSet};
 
 /// Longer names label nothing the rules know.
 const MAX_LABEL_BYTES: usize = 128;
+
+/// A view may grow to this many times its input, plus a fixed allowance for short ones.
+const MAX_VIEW_FACTOR: usize = 4;
+const VIEW_ALLOWANCE_BYTES: usize = 1 << 20;
+
+/// Rules whose own patterns read JSON escapes in the source spelling.
+fn reads_escapes(recognizer: &str) -> bool {
+    matches!(recognizer, "url.anchored" | "password.hash")
+}
 
 /// Text in which every byte knows the primary bytes it stands for.
 #[derive(Default)]
@@ -26,10 +38,18 @@ impl Mapped {
             .extend(std::iter::repeat_n(primary, ch.len_utf8()));
     }
 
-    fn identity(text: &str, start: usize) -> Self {
+    /// Folding turned a fullwidth backslash into an ASCII one, which would read as an escape.
+    fn identity(primary: &NormalizedText, range: Range<usize>) -> Self {
         let mut mapped = Self::default();
-        for (at, ch) in text.char_indices() {
-            mapped.push(ch, (start + at, start + at + ch.len_utf8()));
+        for (at, ch) in primary.text[range.clone()].char_indices() {
+            let at = range.start + at;
+            let (from, to) = primary.spans[at];
+            let shown = if ch == '\\' && to - from > 1 {
+                '\u{ff3c}'
+            } else {
+                ch
+            };
+            mapped.push(shown, (at, at + ch.len_utf8()));
         }
         mapped
     }
@@ -79,100 +99,166 @@ impl Mapped {
     }
 }
 
-/// Every reading of the located strings, one per line, and where each value sits in it.
+/// One reading of one located value.
+struct Reading {
+    range: Range<usize>,
+    /// What rules bind: the value's own field, or the ancestor it qualifies.
+    field: FieldProvenance,
+    /// The value's own field, for audit and refusals.
+    source: FieldProvenance,
+    /// Shown beside a name, with the value's own quotes replaced.
+    labelled: bool,
+}
+
+/// Every reading of the located values, one per line, and where each value sits in it.
 #[derive(Default)]
 struct FieldView {
     mapped: Mapped,
-    values: Vec<(Range<usize>, FieldProvenance)>,
+    readings: Vec<Reading>,
+    /// Where a labelled reading replaced a quote of the value, ascending.
+    replaced: Vec<usize>,
+    /// Where each decoded escape ends in the primary text, and its earliest start.
+    escapes: HashMap<usize, usize>,
 }
 
 impl FieldView {
     /// Whether the primary view already shows `label` directly before the value.
-    fn shows(primary: &str, start: usize, label: &str) -> bool {
-        primary[..start]
-            .strip_suffix('"')
-            .map(str::trim_end)
-            .and_then(|before| before.strip_suffix(':'))
-            .map(str::trim_end)
-            .and_then(|before| before.strip_suffix('"'))
-            .and_then(|before| before.strip_suffix(label))
-            .is_some_and(|before| before.ends_with('"') && !before.ends_with("\\\""))
+    fn shows(primary: &str, start: usize, label: &str, quoted: bool) -> bool {
+        let before = &primary[..start];
+        if quoted {
+            before.strip_suffix('"')
+        } else {
+            Some(before)
+        }
+        .map(str::trim_end)
+        .and_then(|before| before.strip_suffix(':'))
+        .map(str::trim_end)
+        .and_then(|before| before.strip_suffix('"'))
+        .and_then(|before| before.strip_suffix(label))
+        .is_some_and(|before| before.ends_with('"') && !before.ends_with("\\\""))
     }
 
-    fn add(&mut self, label: Option<&str>, value: &Mapped, field: &FieldProvenance) {
-        for ch in label
-            .map_or(Cow::Borrowed("\""), |label| {
-                Cow::Owned(format!("\"{label}\":\""))
-            })
-            .chars()
-        {
+    /// Without a label the value keeps its own quotes, as rules read any other text.
+    fn add(
+        &mut self,
+        label: Option<&str>,
+        value: &Mapped,
+        field: &FieldProvenance,
+        source: &FieldProvenance,
+    ) {
+        let quote = (source.json_type == JsonScalarType::String).then_some('"');
+        let name = label.map(|label| format!("\"{label}\":"));
+        for ch in name.iter().flat_map(|name| name.chars()).chain(quote) {
             self.mapped.push(ch, (0, 0));
         }
         let start = self.mapped.text.len();
         let mut before = None;
         let mut chars = value.text.char_indices().peekable();
         while let Some((at, ch)) = chars.next() {
-            // A quote inside the value must not end it for a rule that reads to the quote.
+            // A quote inside a labelled value must not end it for a rule that reads to the quote.
             let after = chars.peek().map(|(_, ch)| *ch);
             let shown = match ch {
-                '"' if before.is_some_and(char::is_alphanumeric)
-                    && after.is_some_and(char::is_alphanumeric) =>
+                '"' | '\u{ff02}' if label.is_none() => ch,
+                '"' | '\u{ff02}'
+                    if before.is_some_and(char::is_alphanumeric)
+                        && after.is_some_and(char::is_alphanumeric) =>
                 {
                     '_'
                 }
-                '"' => ' ',
+                '"' | '\u{ff02}' => ' ',
                 _ => ch,
             };
+            if shown != ch {
+                self.replaced.push(self.mapped.text.len());
+            }
             self.mapped.push(shown, value.primary[at]);
             before = Some(ch);
         }
-        self.values
-            .push((start..self.mapped.text.len(), field.clone()));
-        self.mapped.push('"', (0, 0));
-        self.mapped.push('\n', (0, 0));
+        self.readings.push(Reading {
+            range: start..self.mapped.text.len(),
+            field: field.clone(),
+            source: source.clone(),
+            labelled: label.is_some(),
+        });
+        for ch in quote.into_iter().chain(['\n']) {
+            self.mapped.push(ch, (0, 0));
+        }
     }
 
     /// `standalone` is a whole leaf: already decoded, with no field name around it.
     fn read(
         &mut self,
-        primary: &str,
+        primary: &NormalizedText,
         range: Range<usize>,
         field: &FieldProvenance,
         standalone: bool,
-    ) {
-        let Some(text) = primary.get(range.clone()).filter(|text| !text.is_empty()) else {
-            return;
+    ) -> Result<()> {
+        let Some(text) = primary
+            .text
+            .get(range.clone())
+            .filter(|text| !text.is_empty())
+        else {
+            return Ok(());
         };
-        if field.json_type != JsonScalarType::String {
-            return;
-        }
+        let quoted = match field.json_type {
+            JsonScalarType::String => true,
+            // Other number spellings are not identifiers as written.
+            JsonScalarType::Number
+                if !standalone && text.bytes().all(|byte| byte.is_ascii_digit()) =>
+            {
+                false
+            }
+            _ => return Ok(()),
+        };
         let segments = field.path.segments();
         let (name, ancestor) = member_names(&segments);
-        let labels = || {
-            name.into_iter().chain(ancestor).filter(|label| {
-                label.len() <= MAX_LABEL_BYTES && !label.contains(['"', '\\', '\n'])
-            })
-        };
-        let mut value = Mapped::identity(text, range.start);
+        let mut labels = Vec::with_capacity(2);
+        labels.extend(name.map(|name| (name, field.clone())));
+        // The value of an ancestor's qualifier is the ancestor's own value.
+        labels.extend(ancestor.and_then(|name| {
+            let end = segments.iter().rposition(|segment| *segment == name)?;
+            let path = FieldPath::new(segments[..=end].iter().map(|key| key.to_string()));
+            Some((
+                name,
+                FieldProvenance::new(path, field.json_type, field.evidence),
+            ))
+        }));
+        labels.retain(|(label, _)| {
+            label.len() <= MAX_LABEL_BYTES && !label.contains(['"', '\\', '\n'])
+        });
+        let limit = primary.text.len() * MAX_VIEW_FACTOR + VIEW_ALLOWANCE_BYTES;
+        let mut value = Mapped::identity(primary, range.clone());
         // A leaf cannot say how many documents carry it, so read every level it decodes at.
         let mut decoded = false;
         loop {
-            let mut labelled = false;
-            for label in labels() {
-                if decoded || standalone || !Self::shows(primary, range.start, label) {
-                    self.add(Some(label), &value, field);
+            for (at, (label, bound)) in labels.iter().enumerate() {
+                if decoded
+                    || standalone
+                    || !Self::shows(&primary.text, range.start, label, quoted)
+                    || at > 0
+                {
+                    self.add(Some(label), &value, bound, field);
                 }
-                labelled = true;
             }
-            if decoded && !labelled {
-                self.add(None, &value, field);
+            if decoded && (labels.is_empty() || value.text.contains(['"', '\u{ff02}'])) {
+                self.add(None, &value, field, field);
             }
-            match value.unescaped().filter(|_| !standalone) {
+            if self.mapped.text.len() > limit {
+                return Err(ProtectionError::Provenance.into());
+            }
+            match value.unescaped().filter(|_| quoted && !standalone) {
                 Some(next) => value = next,
                 None => break,
             }
+            for (from, to) in &value.primary {
+                if to - from > 1 {
+                    let start = self.escapes.entry(*to).or_insert(*from);
+                    *start = (*start).min(*from);
+                }
+            }
             decoded = true;
         }
+        Ok(())
     }
 }
 
@@ -190,21 +276,26 @@ impl Pipeline {
         let mut view = FieldView::default();
         match field {
             Some(FieldContext::WholeInput(field)) => {
-                view.read(&normalized.text, 0..normalized.text.len(), field, true);
+                view.read(normalized, 0..normalized.text.len(), field, true)?;
             }
             Some(FieldContext::Spans(fields)) => {
                 for (range, field) in fields {
-                    view.read(&normalized.text, range.clone(), field, false);
+                    view.read(normalized, range.clone(), field, false)?;
                 }
             }
             _ => {}
         }
-        if view.values.is_empty() {
+        if view.readings.is_empty() {
             return Ok(());
         }
         // Decoding can produce separators and invisible characters the primary view folds.
         let folded = normalize(&view.mapped.text);
-        let fields = project_to_normalized(&view.values, &folded.spans, &folded.text);
+        let bound = view
+            .readings
+            .iter()
+            .map(|reading| (reading.range.clone(), reading.field.clone()))
+            .collect::<Vec<_>>();
+        let fields = project_to_normalized(&bound, &folded.spans, &folded.text);
         let mut view_ctx = DetectContext::new(ctx.locale_chain, ctx.dictionaries)
             .with_source_spans(&folded.spans)
             .with_fields(FieldContext::Spans(&fields));
@@ -214,6 +305,8 @@ impl Pipeline {
             .registry
             .deterministic_only()
             .detect_candidate_pool(&folded.text, &view_ctx)?;
+        // The candidate in primary coordinates, its reading, and whether it crosses a quote that
+        // the reading replaced.
         let place = |mut candidate: Candidate| {
             let at = fields.partition_point(|(range, _)| range.end < candidate.span.end);
             let (range, _) = fields.get(at)?;
@@ -221,29 +314,109 @@ impl Pipeline {
                 return None;
             }
             // Digits joined over a removed invisible character are weak evidence; the encoded
-            // view judges those. Here only a complete value can be one.
+            // view judges those. Here only a complete value, an email address or a checksum over
+            // the whole run of digits can prove one.
             let joined = folded.spans[candidate.span.clone()]
                 .windows(2)
                 .any(|pair| pair[0].1 < pair[1].0);
-            if joined && candidate.span != *range {
+            let bytes = folded.text.as_bytes();
+            let whole_run = !bytes[candidate.span.start - 1].is_ascii_digit()
+                && !bytes[candidate.span.end].is_ascii_digit();
+            if joined
+                && candidate.span != *range
+                && candidate.class != PiiClass::Email
+                && !(whole_run && candidate.checksum_validated())
+            {
                 return None;
             }
+            let (shown, _) = folded.spans[range.start];
+            let reading = view
+                .readings
+                .partition_point(|reading| reading.range.end <= shown);
+            let reading = view.readings.get(reading)?;
             let primary = |at: usize| {
                 let (start, end) = folded.spans[at];
                 (view.mapped.primary[start].0, view.mapped.primary[end - 1].1)
             };
+            let (from, _) = folded.spans[candidate.span.start];
+            let (_, to) = folded.spans[candidate.span.end - 1];
+            let next = view.replaced.partition_point(|quote| *quote < from);
+            let crosses = view.replaced.get(next).is_some_and(|quote| *quote < to);
             candidate.labelled_value_capture_end = candidate
                 .labelled_value_capture_end
                 .map(|end| primary(end.clamp(range.start + 1, range.end) - 1).1);
             candidate.span = primary(candidate.span.start).0..primary(candidate.span.end - 1).1;
-            Some(candidate)
+            if candidate.field.is_some() {
+                candidate.field = Some(reading.source.clone());
+            }
+            if reading.source.json_type == JsonScalarType::Number {
+                candidate.field = Some(reading.source.clone());
+                candidate.outcome = Some(ProtectionOutcome::ConfirmedUntransformable(
+                    UntransformableReason::JsonNumberNoTextOnlyPath,
+                ));
+            }
+            Some((candidate, reading, crosses))
         };
+        let placed = extra
+            .take_originals()
+            .into_iter()
+            .filter_map(place)
+            .collect::<Vec<_>>();
+        // A rule that matches without the label is judged with the value's quotes in place.
+        let unlabelled = placed
+            .iter()
+            .filter(|(_, reading, _)| !reading.labelled)
+            .map(|(c, ..)| (c.recognizer_id.clone(), c.span.start))
+            .collect::<HashSet<_>>();
         let mut candidates = pool.take_originals();
+        let matched = candidates
+            .iter()
+            .map(|c| (c.recognizer_id.clone(), c.span.start))
+            .collect::<HashSet<_>>();
+        let mut added = Vec::new();
+        for (candidate, reading, crosses) in placed {
+            let start = (candidate.recognizer_id.clone(), candidate.span.start);
+            let own_reading = reads_escapes(&candidate.recognizer_id) && matched.contains(&start);
+            // A number the primary view already protects needs no refusal.
+            let protected_number = reading.source.json_type == JsonScalarType::Number
+                && candidates.iter().any(|primary| {
+                    primary.span.start <= candidate.span.start
+                        && candidate.span.end <= primary.span.end
+                });
+            if !(crosses && unlabelled.contains(&start) || own_reading || protected_number) {
+                added.push(candidate);
+            }
+        }
+        // The letter of an escape is not part of the value after it: `\nalice@…`.
+        let mut after_escapes = BTreeMap::<usize, Vec<(usize, &Candidate)>>::new();
+        for hit in &added {
+            if let Some(from) = view.escapes.get(&hit.span.start) {
+                let hits = after_escapes.entry(hit.span.start).or_default();
+                hits.push((*from, hit));
+            }
+        }
+        let takes_escape_letter = |taken: &Candidate| {
+            let inside = taken.span.start + 1..taken.span.end.max(taken.span.start + 1);
+            after_escapes
+                .range(inside)
+                .flat_map(|(_, hits)| hits)
+                .any(|(from, hit)| {
+                    *from < taken.span.start
+                        && hit.class == taken.class
+                        && hit.span.end >= taken.span.end
+                })
+        };
+        candidates.retain(|primary| !takes_escape_letter(primary));
+        let added = added
+            .iter()
+            .filter(|hit| !takes_escape_letter(hit))
+            .cloned()
+            .collect::<Vec<_>>();
         let mut seen = candidates
             .iter()
             .map(|c| (c.span.start, c.span.end, c.recognizer_id.clone()))
-            .collect::<std::collections::HashSet<_>>();
-        for candidate in extra.take_originals().into_iter().filter_map(place) {
+            .collect::<HashSet<_>>();
+        for candidate in added {
             let key = (
                 candidate.span.start,
                 candidate.span.end,
@@ -255,7 +428,7 @@ impl Pipeline {
         }
         *pool = crate::resolver::CandidatePool::new(candidates);
         for mut row in rejected {
-            if let Some(candidate) = place(row.candidate) {
+            if let Some((candidate, ..)) = place(row.candidate) {
                 row.candidate = candidate;
                 vetoed.push(row);
             }
