@@ -48,6 +48,8 @@ when it is written without JSON escapes.
 - The value shares its string with a token issued earlier in the session.
 - The value stands inside longer text, split by an escaped invisible character,
   and is not an email address, an access token or a checksummed number.
+- The value is a password hash that directly follows a backslash of the text itself, and
+  its spelling uses JSON escapes.
 - The value is a schema `minimum`, `maximum`, `default` or `example`.
 
 Numbers are read with their field name too. `gaze clean` reads only plain digits;

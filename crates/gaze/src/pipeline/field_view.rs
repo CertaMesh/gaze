@@ -21,9 +21,19 @@ const MAX_VALUE_FACTOR: usize = 4;
 const MAX_NAME_FACTOR: usize = 16;
 const VIEW_ALLOWANCE_BYTES: usize = 1 << 20;
 
-/// Rules whose own patterns read one level of JSON escapes in the source spelling.
-fn reads_escapes(recognizer: &str) -> bool {
-    matches!(recognizer, "url.anchored" | "password.hash")
+/// Whether a rule that reads escapes in the source spelling keeps its own match, which ends at
+/// `end`, over a decoded `hit` with the same start. The URL rule reads every escape of one
+/// level. The hash rule reads only `\/`, so a hit that reaches further is the whole hash.
+fn keeps_own_match(hit: &Candidate, end: usize, escaping: Escaping) -> bool {
+    let url = hit.recognizer_id == "url.anchored";
+    if !url && hit.recognizer_id != "password.hash" {
+        return false;
+    }
+    match escaping {
+        Escaping::Beyond => true,
+        Escaping::Once if url => true,
+        Escaping::Once | Escaping::Carried => end >= hit.span.end,
+    }
 }
 
 /// Text in which every byte knows the primary bytes it stands for.
@@ -409,18 +419,20 @@ impl Pipeline {
             .map(|(c, ..)| (c.recognizer_id.clone(), c.span.start))
             .collect::<HashSet<_>>();
         let mut candidates = pool.take_originals();
-        let matched = candidates
-            .iter()
-            .map(|c| (c.recognizer_id.clone(), c.span.start))
-            .collect::<HashSet<_>>();
+        let mut matched = HashMap::new();
+        for c in &candidates {
+            let end = matched
+                .entry((c.recognizer_id.clone(), c.span.start))
+                .or_insert(c.span.end);
+            *end = c.span.end.max(*end);
+        }
         let context = build_context(field_name);
         let mut added = Vec::new();
         for (candidate, reading, crosses) in placed {
             let start = (candidate.recognizer_id.clone(), candidate.span.start);
-            // Such a rule cannot read the escapes of a carried document, only its own level.
-            let own_reading = reads_escapes(&candidate.recognizer_id)
-                && reading.escaping != Escaping::Carried
-                && matched.contains(&start);
+            let own_reading = matched
+                .get(&start)
+                .is_some_and(|end| keeps_own_match(&candidate, *end, reading.escaping));
             // A number the primary view already protects needs no refusal.
             let protected_number = reading.source.json_type == JsonScalarType::Number
                 && candidates.iter().any(|primary| {

@@ -168,12 +168,12 @@ fn locate(
     is_label: IsLabel<'_>,
     with_keys: bool,
 ) -> Result<Option<Located>, crate::ProtectionError> {
-    // The caller already holds `text`, so its size bounds the parse. Depth and number length
-    // keep their fixed limits.
+    // The caller already holds `text`, so its size bounds the parse. Depth keeps its limit.
     let limits = JsonTreeLimits::default()
         .with_max_body_bytes(text.len())
         .with_max_nodes(text.len())
-        .with_max_string_bytes(text.len());
+        .with_max_string_bytes(text.len())
+        .with_max_number_bytes(text.len());
     let tree = match document_tree(text, path, limits) {
         Some(Ok(tree)) => tree,
         Some(Err(error)) if !is_plain_text(error) => {
@@ -297,7 +297,9 @@ fn carried_tree(
     if !required && (!opens_document(value) || is_label(&path.segments())) {
         return Ok(None);
     }
-    let limits = JsonTreeLimits::default().with_max_nodes(remaining);
+    let limits = JsonTreeLimits::default()
+        .with_max_nodes(remaining)
+        .with_max_number_bytes(value.len());
     match document_tree(value, path, limits) {
         Some(Ok(tree)) if level < MAX_CARRIED_LEVELS => Ok(Some(tree)),
         Some(Err(error)) if !required && is_plain_text(error) => Ok(None),

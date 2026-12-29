@@ -556,6 +556,14 @@ fn a_string_value_is_read_decoded_and_with_its_field_name() {
             r"$argon2id$v=19$m=8192,t=1,p=1$aaaa$bb\/b",
         ),
         (
+            r#"{"x":"$argon2id$v=19$m=8192,t=1,p=1$aa\u002Baa$bbbb\u002Bbb\u002Fbb ok"}"#,
+            r"$argon2id$v=19$m=8192,t=1,p=1$aa\u002Baa$bbbb\u002Bbb\u002Fbb",
+        ),
+        (
+            r#"{"x":"$argon2id$v=19$m=8192,t=1,p=1$aaaa$bbbb\u002Bbbbb"}"#,
+            r"$argon2id$v=19$m=8192,t=1,p=1$aaaa$bbbb\u002Bbbbb",
+        ),
+        (
             r#"{"note":"key AKIAIOSF\u200bODNN7EXAMPLE ok"}"#,
             r"AKIAIOSF\u200bODNN7EXAMPLE",
         ),
@@ -698,17 +706,19 @@ fn carried_numbers_keys_and_depth_overruns_refuse() {
 #[test]
 fn a_document_past_a_parse_limit_refuses_and_a_large_one_is_read() {
     let (pipeline, active) = stock();
+    let document = |extra: &str| format!(r#"{{"x":"alice\u0040example.invalid","d":{extra}}}"#);
     let nested = format!("{}{}", "[".repeat(140), "]".repeat(140));
-    for extra in [nested, "1".repeat(200)] {
-        let input = format!(r#"{{"x":"alice\u0040example.invalid","d":{extra}}}"#);
-        assert!(matches!(
-            refusal(&pipeline, &active, &input),
-            ProtectionError::Provenance
-        ));
+    assert!(matches!(
+        refusal(&pipeline, &active, &document(&nested)),
+        ProtectionError::Provenance
+    ));
+    for extra in [
+        format!("0.{}", "3".repeat(200)),
+        format!("[{}]", vec!["true"; 100_001].join(",")),
+    ] {
+        let input = document(&extra);
+        protects_each(&pipeline, &active, &input, r"alice\u0040example.invalid");
     }
-    let many = vec!["true"; 100_001].join(",");
-    let input = format!(r#"{{"x":"alice\u0040example.invalid","d":[{many}]}}"#);
-    protects_each(&pipeline, &active, &input, r"alice\u0040example.invalid");
     // Many short values under a long name are ordinary data.
     let codes = vec![r#""DE""#; 20_000].join(",");
     let input = format!(r#"{{"{}":[{codes}]}}"#, "allowed_country_code_".repeat(3));
