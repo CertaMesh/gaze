@@ -209,8 +209,17 @@ fn projection_drops_ranges_that_would_split_a_normalized_character() {
     assert_eq!(values, ["cd"]);
 }
 
-/// Wrap `document` as the string value of a one-key object, `levels` times over.
+/// Wrap `document` as the string value of a one-key object, `levels` times over. Backslash
+/// escaping doubles the text with every level, so only this spelling reaches the level limit.
 fn carried(document: &str, levels: usize) -> String {
+    (0..levels).fold(document.to_owned(), |inner, _| {
+        let inner = inner.replace('\\', r"\u005c").replace('"', r"\u0022");
+        format!(r#"{{"body":"{inner}"}}"#)
+    })
+}
+
+/// The same document as a serializer writes it. Keep `levels` small: the text doubles.
+fn serialized(document: &str, levels: usize) -> String {
     (0..levels).fold(document.to_owned(), |inner, _| {
         json!({ "body": inner }).to_string()
     })
@@ -219,8 +228,10 @@ fn carried(document: &str, levels: usize) -> String {
 #[test]
 fn carried_documents_keep_exact_source_ranges_at_every_level() {
     let inner = r#"{"name":"a\"\n\u00fc\ud83d\ude00z","n":-7.5,"list":["\\",true]}"#;
-    for levels in 0..=MAX_CARRIED_LEVELS {
-        let text = carried(inner, levels);
+    let texts = (0..=MAX_CARRIED_LEVELS)
+        .map(|levels| (levels, carried(inner, levels)))
+        .chain((1..=12).map(|levels| (levels, serialized(inner, levels))));
+    for (levels, text) in texts {
         let spans = spans_of(&text, &CallerFields::default()).unwrap();
         let leaves: Vec<_> = spans
             .iter()

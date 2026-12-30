@@ -698,26 +698,34 @@ fn carried_numbers_keys_and_depth_overruns_refuse() {
 #[test]
 fn documents_nested_as_deep_as_a_serializer_writes_are_read_and_deeper_ones_refuse() {
     let (pipeline, active) = stock();
-    let record = r#"{"customer_id":"C-731284"}"#;
-    let mut serialized = record.to_owned();
-    for _ in 0..12 {
-        serialized = serde_json::json!({ "body": serialized }).to_string();
-    }
-    protects_each(&pipeline, &active, &serialized, "C-731284");
-    // This spelling grows by a constant per level, so a small input can nest without end.
-    let wrap = |inner: &str| {
-        let inner = inner.replace('\\', r"\u005c").replace('"', r"\u0022");
-        format!(r#"{{"body":"{inner}"}}"#)
+    let serialized = |text: &str| {
+        let quoted = Value::from(text).to_string();
+        quoted[1..quoted.len() - 1].to_owned()
     };
-    let mut spelled = record.to_owned();
-    for _ in 0..32 {
-        spelled = wrap(&spelled);
+    // This spelling grows by a constant per level, so a small input can nest without end.
+    let spelled = |text: &str| text.replace('\\', r"\u005c").replace('"', r"\u0022");
+    let wrap = |inner: &str| format!(r#"{{"body":"{inner}"}}"#);
+    for (key, value) in [
+        ("customer_id", "C-731284"),
+        ("x", r"alice\u0040example.invalid"),
+    ] {
+        let escapes: [(&dyn Fn(&str) -> String, usize); 2] = [(&serialized, 12), (&spelled, 32)];
+        for (escape, levels) in escapes {
+            let mut document = format!(r#"{{"{key}":"{value}"}}"#);
+            let mut raw = value.to_owned();
+            for _ in 0..levels {
+                document = wrap(&escape(&document));
+                raw = escape(&raw);
+            }
+            protects_each(&pipeline, &active, &document, &raw);
+            if levels == 32 {
+                assert!(matches!(
+                    refusal(&pipeline, &active, &wrap(&escape(&document))),
+                    ProtectionError::Provenance
+                ));
+            }
+        }
     }
-    protects_each(&pipeline, &active, &spelled, "C-731284");
-    assert!(matches!(
-        refusal(&pipeline, &active, &wrap(&spelled)),
-        ProtectionError::Provenance
-    ));
 }
 
 #[test]
