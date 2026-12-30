@@ -697,6 +697,7 @@ fn carried_numbers_keys_and_depth_overruns_refuse() {
 
 #[test]
 fn documents_nested_as_deep_as_a_serializer_writes_are_read_and_deeper_ones_refuse() {
+    type Escape = fn(&str) -> String;
     let (pipeline, active) = stock();
     let serialized = |text: &str| {
         let quoted = Value::from(text).to_string();
@@ -709,8 +710,7 @@ fn documents_nested_as_deep_as_a_serializer_writes_are_read_and_deeper_ones_refu
         ("customer_id", "C-731284"),
         ("x", r"alice\u0040example.invalid"),
     ] {
-        let escapes: [(&dyn Fn(&str) -> String, usize); 2] = [(&serialized, 12), (&spelled, 32)];
-        for (escape, levels) in escapes {
+        for (escape, levels) in [(serialized as Escape, 12), (spelled as Escape, 32)] {
             let mut document = format!(r#"{{"{key}":"{value}"}}"#);
             let mut raw = value.to_owned();
             for _ in 0..levels {
