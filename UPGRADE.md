@@ -200,18 +200,35 @@ stored inside string values such as tool arguments. It tokenizes detected
 strings in place. Where it cannot replace a detected value, it refuses the
 document or request:
 
-- `json_number_no_text_only_path`: a field name identifies a number, for example
-  a phone number sent as a JSON number. Send the value as a string.
-- `no_safe_rendering`: a JSON object key on the OpenAI or Gemini proxy routes
-  matches a rule, such as an email address used as a key. Move the value out of
-  the key.
+- `json_number_no_text_only_path`: the proxy detects a JSON number, alone or
+  with its field name, for example a phone number sent as a number. `gaze clean`
+  refuses this way for labelled record IDs, for numbers in stored documents and
+  for numbers under a qualifier such as `{"phone": {"home": …}}`. Send the value
+  as a string where the route can rewrite it.
+- `no_safe_rendering`: on the OpenAI and Gemini proxy routes, an object key of
+  the request matches a rule, such as an email address used as a key, or a
+  detected string is in a position the route does not rewrite. Move the value
+  out of the key or that position.
+- `const` and `enum` literals in tool schemas are read with their property name.
+  A detected number refuses with `json_number_no_text_only_path`. On the Anthropic
+  route a detected string refuses with `ControlWouldMutate`, for example a word
+  list under a `password` property. Remove such literals from the schema.
 - OpenAI Responses requests refuse when tool arguments or tool output contain a
-  labelled value, because that route does not rewrite them.
-- `Provenance`: a document nests more than 32 strings deep, or more than 128
-  objects or arrays deep, or passes the size limits for carried documents.
+  detected value, because that route does not rewrite them. The error is
+  `UnsurfacedPii` or `Refused`. Use Chat Completions if these strings must carry
+  such values.
+- `Provenance`: a document nests more than 32 strings deep or more than 128
+  objects or arrays deep, holds more than 100,000 keys and values in stored
+  documents, or passes the [size limits for reading values with their
+  names](docs/explanation/detection/outcomes.md#string-values-and-their-field-names).
+  `gaze clean` reports this as `{"error":"Pipeline","exit":3}`. Split the document
+  or nest it less deeply.
 
-Test representative requests before you switch traffic. Manifests and snapshots
-are unchanged; older manifests still restore.
+The proxy reports the first two and `Provenance` inside `refusal`; see
+[field names in structured requests](docs/explanation/proxy/proxy-runtime.md#field-names-in-structured-requests).
+Test representative requests, including your tool definitions, before you switch
+traffic. This change does not alter manifests or snapshots; older manifests still
+restore.
 
 ### Action required: declare the tools whose proxy arguments restore
 
