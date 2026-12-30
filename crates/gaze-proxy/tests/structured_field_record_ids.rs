@@ -989,9 +989,11 @@ async fn openai_tool_documents_never_forward_a_labelled_value() {
             );
         }
     }
-    // Fields past the nesting limit would go unread, so the request refuses with a reason.
-    let deep = (0..10).fold(json!({"a": "b"}).to_string(), |inner, _| {
-        json!({ "body": inner }).to_string()
+    // Fields past the nesting limit would go unread, so the request refuses with a reason. This
+    // spelling stays small at any depth, where backslashes would double with every level.
+    let deep = (0..34).fold(json!({"a": "b"}).to_string(), |inner, _| {
+        let inner = inner.replace('\\', r"\u005c").replace('"', r"\u0022");
+        format!(r#"{{"body":"{inner}"}}"#)
     });
     for (slot, body) in bodies(&deep) {
         let (_, reply, sent) = rig.post(slot, body.to_string(), false).await;

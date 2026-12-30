@@ -40,9 +40,10 @@ fn owned_token_in_a_labelled_argument_never_exposes_the_rest() {
         .unwrap();
     let adapter = crate::adapters::OpenAiAdapter::new(Url::parse("http://127.0.0.1:1").unwrap());
     // The ID after the token may start with a JSON escape (`\n`, `\u0043` for `C`); the
-    // protected fragment must never split the escape and break the arguments' JSON.
+    // protected fragment must never split the escape and break the arguments' JSON. The repeat
+    // sweep skips values as short as `E-7`, so only their own label protects them.
     for (customer, employee) in [
-        (format!("{owned} C-731284"), "E-731285"),
+        (format!("{owned} C-731284"), "E-7"),
         (format!("{owned} \\nC-731286"), "E-731287"),
         (format!("{owned}\\u0043-731288"), "E-731289"),
     ] {
@@ -58,7 +59,10 @@ fn owned_token_in_a_labelled_argument_never_exposes_the_rest() {
         )
         .unwrap();
         let clean = forwarded_arguments(&body);
-        assert!(!clean.contains("7312"), "{clean}");
+        assert!(
+            !clean.contains("7312") && !clean.contains(employee),
+            "{clean}"
+        );
         assert!(
             clean.contains(&owned),
             "owned token keeps its authority: {clean}"
