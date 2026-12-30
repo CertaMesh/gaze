@@ -202,11 +202,24 @@ fn check_bundle(fixture: &str, link: Option<&str>) {
     Command::cargo_bin("gaze")
         .unwrap()
         .args(["restore", "--session-file"])
-        .arg(session)
+        .arg(&session)
         .write_stdin(body.as_bytes())
         .assert()
         .success()
         .stdout("Bill to: Jane Doe\nEmail: jane.doe@example.invalid\nPhone: +1-555-0142");
+
+    // A second run would strand the tokens an agent already holds.
+    let saved = std::fs::read(&session).unwrap();
+    Command::cargo_bin("gaze")
+        .unwrap()
+        .args(["document", "clean"])
+        .arg(&input)
+        .arg("--out")
+        .arg(tmp.path())
+        .assert()
+        .code(5);
+    assert_eq!(std::fs::read(&session).unwrap(), saved);
+    assert_eq!(std::fs::read_to_string(agent.join("clean.md")).unwrap(), md);
 }
 
 #[cfg(unix)]

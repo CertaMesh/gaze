@@ -70,7 +70,7 @@ The workspace has 14 published crates plus the internal `xtask` and `feature-gra
 | `crates/gaze-cli` | Standalone `gaze` binary; the only allowlisted `gaze-audit` consumer outside compatibility tests. |
 | `crates/gaze-mcp-core` | Transport-free MCP-shaped chokepoint runtime: `Tool` trait, sealed `ToolCtx`, `ToolRegistry`, `PiiEnvelope::dispatch`, `Frontend`/`DispatchHost`, `ManifestStore`, `AuthHook`, `SessionIdPolicy`. |
 | `crates/gaze-mcp-rmcp` | rmcp transport sink: `RmcpFrontend`, stdio default transport, opt-in streamable HTTP transport, adopter-supplied `PrincipalResolver`. |
-| `crates/gaze-document` | OSS document ingestion: PNG/JPG/PDF → Tesseract OCR → gaze redact → `SafeBundle` (`clean.md`, `manifest.json`, `report.json`). Ships a `gaze document clean` CLI verb under the `gaze-cli` `document` feature. `BundleReport` has a versioned `bundle_version` schema. |
+| `crates/gaze-document` | OSS document ingestion: PNG/JPG/PDF → Tesseract OCR → gaze redact → `SafeBundle` (`clean.md`, `report.json`, and owner-only `manifest.json` and `session.json`). Ships a `gaze document clean` CLI verb under the `gaze-cli` `document` feature. `BundleReport` has a versioned `bundle_version` schema. |
 | `crates/gaze-proxy` | Feature-gated HTTP proxy runtime for OpenAI, Anthropic, and Gemini SDK base-URL swaps; backs `gaze proxy`. |
 | `crates/gaze-inspection` | Provider-neutral, bounded inspection delivery: zeroizing payload wrappers and the matched producer/consumer runtime. |
 | `crates/gaze-mcp-bridge` | Optional policy-gated MCP bridge in front of downstream MCP tools. |

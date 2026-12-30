@@ -2,8 +2,8 @@
 
 <!-- tutorial-gate: start=checkout -->
 
-We will turn a fictional invoice image into tokenized Markdown and keep its
-restore manifest in a separate owner directory. Allow fifteen minutes.
+We will turn a fictional invoice image into tokenized Markdown and keep the
+files that restore it in a separate owner directory. Allow fifteen minutes.
 
 Start in a Gaze source checkout. You need Python 3, Tesseract on your path,
 and `gaze` built with the `document` feature. For installation, use
@@ -43,9 +43,9 @@ from pathlib import Path
 
 assert json.loads(Path("summary.json").read_text())["ok"] is True
 assert sorted(p.name for p in Path("agent").iterdir()) == ["clean.md", "report.json"]
-assert sorted(p.name for p in Path("owner").iterdir()) == ["manifest.json"]
+assert sorted(p.name for p in Path("owner").iterdir()) == ["manifest.json", "session.json"]
 print("Agent: clean.md, report.json")
-print("Owner: manifest.json")
+print("Owner: manifest.json, session.json")
 PY
 ```
 
@@ -53,11 +53,11 @@ The directories contain:
 
 ```text
 Agent: clean.md, report.json
-Owner: manifest.json
+Owner: manifest.json, session.json
 ```
 
-The manifest contains restore material. Keep `owner/`, the source image, and
-the working directory private. Share only the files in `agent/`.
+`session.json` contains the original text. Keep `owner/`, the source image,
+and the working directory private. Share only the files in `agent/`.
 
 ## 3. Inspect the protected Markdown
 
@@ -83,8 +83,9 @@ print("Sample PII checks: OK")
 PY
 ```
 
-You see the protected Markdown, followed by the report checks. The session
-prefix changes on each run:
+You see the protected Markdown, followed by the report checks. Tokens replace
+all text from the image, including labels such as `Email:`. The session prefix
+changes on each run:
 
 ```text
 # gaze-document safe bundle
@@ -93,9 +94,7 @@ Source kind: `png`
 
 ---
 
-Bill to: <{session_hex}:Name_1>
-Email: <{session_hex}:Email_1>
-Phone: <{session_hex}:Custom:phone_1>
+<{session_hex}:Custom:document_text_1><{session_hex}:Name_1><{session_hex}:Custom:document_text_2><{session_hex}:Email_1><{session_hex}:Custom:document_text_3><{session_hex}:Custom:phone_1>
 Report version: 2
 Sample PII checks: OK
 ```

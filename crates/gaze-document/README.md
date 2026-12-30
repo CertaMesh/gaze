@@ -110,7 +110,7 @@ Writes:
 
 ```
 agent/
-  clean.md        # OCR text with PII replaced by reversible tokens
+  clean.md        # all extracted text replaced by reversible tokens
   report.json     # BundleReport — OCR + PII counts + provenance
 owner/
   manifest.json   # gaze::Manifest — token positions and classes

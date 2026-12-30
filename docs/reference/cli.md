@@ -20,7 +20,7 @@ Every verb below is defined by the clap `Subcommand` enum in
 | [`gaze audit export`](../../crates/gaze-cli/README.md#audit-export) | Export filtered redaction-log metadata rows as JSONL for downstream processing. | always |
 | `gaze audit purge` | Manually delete redaction-log metadata rows older than an ISO 8601 UTC timestamp. See [guide](#gaze-audit-purge). | always |
 | [`gaze audit safety-net query`](../../crates/gaze-cli/README.md#audit-safety-net-query) | Print filtered `safety_net_log` rows as TSV. See [guide](#gaze-audit-safety-net-query). | always |
-| `gaze document clean` | Split a PNG/JPG/PDF into agent and owner files. PDFs include an owner-only session. See [guide](#gaze-document-clean) and [crate README](../../crates/gaze-document/README.md). | `document` |
+| `gaze document clean` | Split a PNG/JPG/PDF into agent and owner files. The owner files include a session that restores the text. See [guide](#gaze-document-clean) and [crate README](../../crates/gaze-document/README.md). | `document` |
 | `gaze mcp install` | Install `gaze mcp serve` into a supported MCP client config. See [guide](#gaze-mcp-install--doctor--serve) and [crate README](../../crates/gaze-cli/README.md#mcp-installation). | `mcp` |
 | `gaze mcp doctor` | Diagnose MCP runtime dependencies, client config, and AGENTS.md guidance. See [guide](#gaze-mcp-install--doctor--serve) and [crate README](../../crates/gaze-cli/README.md#mcp-installation). | `mcp` |
 | `gaze mcp serve` | Run the stdio MCP server exposing agent-tier document tools. See [guide](#gaze-mcp-install--doctor--serve) and [crate README](../../crates/gaze-cli/README.md#mcp-installation). | `mcp` |
