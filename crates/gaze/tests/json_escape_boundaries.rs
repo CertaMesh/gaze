@@ -41,8 +41,9 @@ impl Recognizer for Substring {
 }
 
 #[test]
-fn partial_escape_capture_keeps_literal_path() {
-    assert_plain_capture(r#"{"path":"\\new"}"#, r"\new");
+fn a_value_matched_decoded_is_replaced_with_its_whole_escape() {
+    // Replacing only `\new` would leave the first backslash to escape the token.
+    assert_capture(r#"{"path":"\\new"}"#, r"\new", SourceSpelling::JsonEscaped);
 }
 
 #[test]
@@ -60,6 +61,10 @@ fn partial_unicode_and_surrogate_captures_keep_source_bytes() {
 }
 
 fn assert_plain_capture(input: &str, raw: &'static str) {
+    assert_capture(input, raw, SourceSpelling::Plain);
+}
+
+fn assert_capture(input: &str, raw: &'static str, spelling: SourceSpelling) {
     let pipeline = Pipeline::builder()
         .recognizer(Substring(raw))
         .rule(DefaultRule::new(Action::Tokenize))
@@ -73,7 +78,7 @@ fn assert_plain_capture(input: &str, raw: &'static str) {
         panic!("text")
     };
     let token = token_shape::find_tokens(&clean).next().unwrap();
-    assert_eq!(session.source_spelling(token), Some(SourceSpelling::Plain));
+    assert_eq!(session.source_spelling(token), Some(spelling));
     assert_eq!(session.restore_strict_text(&clean).unwrap(), input);
     assert_eq!(
         session

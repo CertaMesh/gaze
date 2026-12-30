@@ -213,15 +213,26 @@ fn encoded_html_text_preserves_its_source_span_after_document_prefixes() {
 }
 
 #[test]
+fn an_identifier_beside_escaped_whitespace_is_read_decoded() {
+    assert_exact_token(
+        r#"{"note":"header\nSSN: "#,
+        "959-73-4567",
+        r#"; co\u200boperate"}"#,
+    );
+    assert_exact_token(
+        r#"{"note":"SSN: "#,
+        r"959\u002073\u00204567",
+        r#"; co\u200boperate"}"#,
+    );
+}
+
+#[test]
 fn encoded_lookalikes_do_not_become_identifier_boundaries() {
     for input in [
         r#"{"message":"SSN: 959-7\\u200b3-4567"}"#,
         r#"{"message":"SSN: 959-7\u20zz3-4567"}"#,
         r#"{"note":"header\\nSSN: 959-7\u200b3-4567"}"#,
         r#"{"note":"header\qSSN: 959-7\u200b3-4567"}"#,
-        // A real invisible elsewhere must not license this whitespace-only identifier.
-        r#"{"note":"SSN: 959\u002073\u00204567; co\u200boperate"}"#,
-        r#"{"note":"header\nSSN: 959-73-4567; co\u200boperate"}"#,
         r#"{"SSN: 959-7\u200b3-4567":"public key example"}"#,
         r"SSN: 959-7\u200b3-4567",
         r"SSN: 959-7&#8203;3-4567",

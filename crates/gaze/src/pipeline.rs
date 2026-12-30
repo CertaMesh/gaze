@@ -1,4 +1,5 @@
 mod encoded;
+mod field_view;
 mod lineage;
 mod occurrence;
 mod outcomes;
@@ -669,6 +670,15 @@ impl Pipeline {
         self.outcomes
     }
 
+    /// The located fields of one whole text document.
+    fn document_fields(
+        &self,
+        text: &str,
+    ) -> Result<Vec<(std::ops::Range<usize>, gaze_types::FieldProvenance)>> {
+        let is_label = |path: &[&str]| self.registry.binds_field_path(path);
+        Ok(document_field_spans(text, &self.caller_fields, &is_label)?)
+    }
+
     /// Replace the caller-declared fields located in each cleaned text document.
     pub fn with_caller_fields(mut self, fields: CallerFields) -> Self {
         self.caller_fields = fields;
@@ -830,7 +840,7 @@ impl Pipeline {
             RawDocument::Text(text) => {
                 // The same field context every text clean passes: a whole-JSON document's
                 // labelled fields bind here too.
-                let fields = document_field_spans(&text, &self.caller_fields)?;
+                let fields = self.document_fields(&text)?;
                 Ok(CleanDocument::Text(
                     self.redact_text_with_manifest_uncached(
                         target,
@@ -956,7 +966,7 @@ impl Pipeline {
             }
             RawDocument::Text(text) => {
                 let mut report = LeakReport::default();
-                let fields = document_field_spans(&text, &self.caller_fields)?;
+                let fields = self.document_fields(&text)?;
                 let clean = self.clean_text_target(
                     target,
                     &text,
@@ -1075,7 +1085,7 @@ impl Pipeline {
         let decision = policy.decision();
         let mut target = ProtectionTarget::Live(session);
         let mut protection_trace = ProtectionTraceCollector::new(text);
-        let fields = document_field_spans(text, &self.caller_fields)?;
+        let fields = self.document_fields(text)?;
         let mut clean = self.redact_text_with_manifest_uncached(
             &mut target,
             text,
@@ -1395,6 +1405,7 @@ impl Pipeline {
                 &mut vetoed,
             )?;
         }
+        self.add_field_views(&normalized, field, field_name, &ctx, &mut pool, &mut vetoed)?;
         // Refusals wait for the repeat sweep, so the one error names every refused field.
         let (pool, mut refusals) =
             self.enforce_outcomes(target, pool, field_name, document_kind)?;

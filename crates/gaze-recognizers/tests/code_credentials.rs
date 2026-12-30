@@ -497,7 +497,12 @@ fn json_separators_after_complete_hashes_preserve_source_spans() {
                 r"\n", r"\t", r"\r", r#"\""#, r"\\", r"\u000a", r"\u002f", r"\uABCD", r"\b", r"\f",
             ] {
                 let raw = format!(r#"{{"stdout":"{value}{separator}"}}"#);
-                assert_escaped_hash(&raw, &value);
+                // A decoded slash belongs to a digest without a fixed width, as a plain one does.
+                if separator == r"\u002f" && value.starts_with("$argon2id") {
+                    assert_escaped_hash(&raw, &format!("{value}{separator}"));
+                } else {
+                    assert_escaped_hash(&raw, &value);
+                }
             }
             for tail in [r"\", r"\q", r"\u", r"\u000", r"\u00xz", "_tail"] {
                 assert!(found("password.hash", &format!("{value}{tail}")).is_empty());

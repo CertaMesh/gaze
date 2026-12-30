@@ -476,3 +476,661 @@ async fn numeric_admission_matches_the_configured_policy_across_providers() {
         upstream_task.abort();
     }
 }
+
+/// A position on one provider route that carries a caller's JSON object as structured data.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Slot {
+    ChatMetadata,
+    ResponsesMetadata,
+    AnthropicInput,
+    GeminiArgs,
+    GeminiResponse,
+}
+
+impl Slot {
+    const ALL: [Self; 5] = [
+        Self::ChatMetadata,
+        Self::ResponsesMetadata,
+        Self::AnthropicInput,
+        Self::GeminiArgs,
+        Self::GeminiResponse,
+    ];
+
+    fn path(self, stream: bool) -> &'static str {
+        match self {
+            Self::ChatMetadata => "/v1/chat/completions",
+            Self::ResponsesMetadata => "/v1/responses",
+            Self::AnthropicInput => "/v1/messages",
+            Self::GeminiArgs | Self::GeminiResponse if stream => {
+                "/v1beta/models/gemini-test:streamGenerateContent?alt=sse"
+            }
+            Self::GeminiArgs | Self::GeminiResponse => "/v1beta/models/gemini-test:generateContent",
+        }
+    }
+
+    fn pointer(self) -> &'static str {
+        match self {
+            Self::ChatMetadata | Self::ResponsesMetadata => "/metadata",
+            Self::AnthropicInput => "/messages/1/content/0/input",
+            Self::GeminiArgs => "/contents/1/parts/0/functionCall/args",
+            Self::GeminiResponse => "/contents/1/parts/0/functionResponse/response",
+        }
+    }
+
+    /// `payload` stays source text, so a number keeps the spelling under test.
+    fn body(self, payload: &str, stream: bool) -> String {
+        let flag = if stream { r#","stream":true"# } else { "" };
+        match self {
+            Self::ChatMetadata => format!(
+                r#"{{"model":"gpt-test"{flag},"messages":[{{"role":"user","content":"hello"}}],"metadata":{payload}}}"#
+            ),
+            Self::ResponsesMetadata => {
+                format!(r#"{{"model":"gpt-test"{flag},"input":"hello","metadata":{payload}}}"#)
+            }
+            // The space matters: this route refuses a prompt of 64 or more bytes whose joined text
+            // looks like one encoded blob.
+            Self::AnthropicInput => format!(
+                r#"{{"model":"claude-test","max_tokens":16{flag},"messages":[{{"role":"user","content":"hello there"}},{{"role":"assistant","content":[{{"type":"tool_use","id":"toolu_synthetic","name":"lookup","input":{payload}}}]}}]}}"#
+            ),
+            Self::GeminiArgs => format!(
+                r#"{{"contents":[{{"role":"user","parts":[{{"text":"hello"}}]}},{{"role":"model","parts":[{{"functionCall":{{"name":"lookup","args":{payload}}}}}]}}]}}"#
+            ),
+            Self::GeminiResponse => format!(
+                r#"{{"contents":[{{"role":"user","parts":[{{"text":"hello"}}]}},{{"role":"user","parts":[{{"functionResponse":{{"name":"lookup","response":{payload}}}}}]}}]}}"#
+            ),
+        }
+    }
+
+    /// The assistant text of a non-streaming provider response.
+    fn answer(self, response: &Value) -> &str {
+        let pointer = match self {
+            Self::ChatMetadata => "/choices/0/message/content",
+            Self::ResponsesMetadata => "/output/0/content/0/text",
+            Self::AnthropicInput => "/content/0/text",
+            Self::GeminiArgs | Self::GeminiResponse => "/candidates/0/content/parts/0/text",
+        };
+        response.pointer(pointer).and_then(Value::as_str).unwrap()
+    }
+}
+
+/// Answer each route with the payload it received, so the client's view proves the restore.
+fn echo(request: Value) -> Value {
+    let slot = if request.pointer(Slot::GeminiArgs.pointer()).is_some() {
+        Slot::GeminiArgs
+    } else if request.get("contents").is_some() {
+        Slot::GeminiResponse
+    } else if request.get("max_tokens").is_some() {
+        Slot::AnthropicInput
+    } else if request.get("messages").is_some() {
+        Slot::ChatMetadata
+    } else {
+        Slot::ResponsesMetadata
+    };
+    let text = request
+        .pointer(slot.pointer())
+        .map_or_else(|| "ok".to_owned(), Value::to_string);
+    match slot {
+        Slot::ChatMetadata => json!({"choices":[{"message":{"role":"assistant","content":text}}]}),
+        Slot::ResponsesMetadata => {
+            json!({"output":[{"type":"message","content":[{"type":"output_text","text":text}]}]})
+        }
+        Slot::AnthropicInput => {
+            json!({"id":"msg_test","type":"message","role":"assistant","model":"claude-test","content":[{"type":"text","text":text}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":1}})
+        }
+        Slot::GeminiArgs | Slot::GeminiResponse => {
+            json!({"candidates":[{"content":{"role":"model","parts":[{"text":text}]}}]})
+        }
+    }
+}
+
+/// One proxy with every provider adapter in front of a recording loopback upstream.
+struct Rig {
+    bind: std::net::SocketAddr,
+    client: Client,
+    forwarded: Arc<tokio::sync::Mutex<Vec<Value>>>,
+    tasks: [tokio::task::JoinHandle<()>; 2],
+    /// Joins requests on the legacy routes into one conversation. Unset, each is its own.
+    session: Option<&'static str>,
+}
+
+impl Rig {
+    async fn new(core: gaze_assembly::CorePipeline) -> Self {
+        let (upstream, forwarded, upstream_task) = support::spawn_json_upstream(echo).await;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let bind = listener.local_addr().unwrap();
+        let adapters = [Provider::Anthropic, Provider::OpenAi, Provider::Gemini]
+            .map(|provider| provider.adapter(upstream.clone()))
+            .to_vec();
+        let config =
+            ProxyConfig::new(bind, adapters).with_locale_chain(core.locale_chain().clone());
+        let proxy_task = support::spawn_proxy(
+            config,
+            || Arc::new(core.into_pipeline()),
+            listener,
+            support::Readiness::Poll {
+                interval: Duration::from_millis(10),
+            },
+        )
+        .await;
+        Self {
+            bind,
+            client: Client::builder()
+                .timeout(Duration::from_secs(60))
+                .build()
+                .unwrap(),
+            forwarded,
+            tasks: [proxy_task, upstream_task],
+            session: None,
+        }
+    }
+
+    async fn send(
+        &self,
+        slot: Slot,
+        payload: &str,
+        stream: bool,
+    ) -> (reqwest::StatusCode, String, Option<Value>) {
+        self.post(slot, slot.body(payload, stream), stream).await
+    }
+
+    /// Send `body` on `slot`'s route. Returns the client's status and body, and the body
+    /// upstream received.
+    async fn post(
+        &self,
+        slot: Slot,
+        body: String,
+        stream: bool,
+    ) -> (reqwest::StatusCode, String, Option<Value>) {
+        let mut request = self
+            .client
+            .post(format!("http://{}{}", self.bind, slot.path(stream)))
+            .header("content-type", "application/json")
+            .body(body);
+        if slot == Slot::AnthropicInput {
+            request = request
+                .header("anthropic-version", "2023-06-01")
+                .header("x-api-key", "synthetic-key");
+        } else if let Some(session) = self.session {
+            request = request.header("x-gaze-session-id", session);
+        }
+        let response = request.send().await.unwrap();
+        let status = response.status();
+        let body = response.text().await.unwrap();
+        let mut forwarded = self.forwarded.lock().await;
+        assert!(forwarded.len() <= 1, "{slot:?}: at most one dispatch");
+        (status, body, forwarded.pop())
+    }
+
+    /// The request must refuse before dispatch, typed, without naming the sensitive text.
+    async fn refuses(&self, slot: Slot, payload: &str, reason: &str, raw: &str) {
+        for stream in [false, true] {
+            let context = format!("{slot:?} stream={stream} {payload}");
+            let (status, body, sent) = self.send(slot, payload, stream).await;
+            assert!(sent.is_none(), "{context}: dispatched");
+            assert!(!status.is_success(), "{context}: {status}");
+            assert!(body.contains(reason), "{context}: {body}");
+            assert!(!body.contains(raw), "{context}: refusal names the value");
+        }
+    }
+
+    /// The request must reach upstream unchanged.
+    async fn passes(&self, slot: Slot, payload: &str) {
+        let expected: Value = serde_json::from_str(payload).unwrap();
+        for stream in [false, true] {
+            let context = format!("{slot:?} stream={stream} {payload}");
+            let (_, body, sent) = self.send(slot, payload, stream).await;
+            let sent = sent.unwrap_or_else(|| panic!("{context}: refused {body}"));
+            assert_eq!(sent.pointer(slot.pointer()), Some(&expected), "{context}");
+        }
+    }
+
+    /// The payload upstream received, after proving that the client's view restores exactly.
+    async fn protects(&self, slot: Slot, payload: &str, raw: &str) -> Value {
+        let expected: Value = serde_json::from_str(payload).unwrap();
+        let (_, body, sent) = self.send(slot, payload, true).await;
+        let sent = sent.unwrap_or_else(|| panic!("{slot:?} stream {payload}: refused {body}"));
+        assert!(!sent.to_string().contains(raw), "{slot:?} stream {payload}");
+
+        let (status, body, sent) = self.send(slot, payload, false).await;
+        assert!(status.is_success(), "{slot:?} {payload}: {status} {body}");
+        let sent = sent.unwrap();
+        assert!(!sent.to_string().contains(raw), "{slot:?} {payload}");
+        let body: Value = serde_json::from_str(&body).unwrap();
+        let restored: Value = serde_json::from_str(slot.answer(&body)).unwrap();
+        assert_eq!(restored, expected, "{slot:?} {payload}: restore");
+        sent.pointer(slot.pointer()).unwrap().clone()
+    }
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        for task in &self.tasks {
+            task.abort();
+        }
+    }
+}
+
+#[tokio::test]
+async fn object_keys_that_a_rule_detects_never_reach_a_provider() {
+    let rig = Rig::new(CorePipelineConfig::new().build().unwrap()).await;
+    for (payload, raw) in [
+        (
+            r#"{"alice@example.invalid":{"status":"active"}}"#,
+            "alice@example.invalid",
+        ),
+        (
+            r#"{"rows":[{"alice@example.invalid":"vip"}]}"#,
+            "alice@example.invalid",
+        ),
+        (r#"{"4111111111111111":"active"}"#, "4111111111111111"),
+    ] {
+        for slot in Slot::ALL {
+            if slot == Slot::AnthropicInput {
+                // This route rewrites keys, so the same key is tokenized and restored.
+                rig.protects(slot, payload, raw).await;
+            } else {
+                rig.refuses(slot, payload, "no_safe_rendering", raw).await;
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn ordinary_object_keys_and_empty_or_deep_structures_pass_unchanged() {
+    let rig = Rig::new(CorePipelineConfig::new().build().unwrap()).await;
+    let deep = format!("{}1{}", r#"{"level":["#.repeat(20), "]}".repeat(20));
+    for payload in [
+        r#"{}"#,
+        r#"{"status":"active","phone":null,"email":"","name":[],"items":{}}"#,
+        r#"{"0":{"1":"first"},"42":"second","2026-12-28":"open"}"#,
+        r#"{"maxItems":3,"batch_id":"O-731284","is_customer":true}"#,
+        deep.as_str(),
+    ] {
+        for slot in Slot::ALL {
+            rig.passes(slot, payload).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_key_holding_an_issued_token_is_not_refused_but_raw_text_beside_it_is() {
+    let mut rig = Rig::new(CorePipelineConfig::new().build().unwrap()).await;
+    rig.session = Some("synthetic-issued-token");
+    for slot in [Slot::ChatMetadata, Slot::GeminiArgs] {
+        let sent = rig
+            .protects(slot, r#"{"owner":"alice@example.invalid"}"#, "alice@")
+            .await;
+        let token = sent["owner"].as_str().unwrap();
+        rig.passes(slot, &format!(r#"{{"{token}":"vip"}}"#)).await;
+        rig.refuses(
+            slot,
+            &format!(r#"{{"{token} bob@example.invalid":"vip"}}"#),
+            "no_safe_rendering",
+            "bob@",
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn signed_exponent_and_nested_spellings_of_a_labelled_number_refuse() {
+    let rig = Rig::new(CorePipelineConfig::new().build().unwrap()).await;
+    for (payload, raw) in [
+        (r#"{"phone":-12025550142}"#, "12025550142"),
+        (r#"{"phone":12025550142.0}"#, "12025550142"),
+        (r#"{"phone":1.2025550142e10}"#, "2025550142"),
+        (r#"{"phone":0.12025550142E+11}"#, "2025550142"),
+        (r#"{"phone":{"value":12025550142}}"#, "12025550142"),
+        (r#"{"phone":[{"number":-12025550142}]}"#, "12025550142"),
+        (r#"{"customer_id":{"const":731284}}"#, "731284"),
+    ] {
+        for slot in Slot::ALL {
+            rig.refuses(slot, payload, "json_number_no_text_only_path", raw)
+                .await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn unlabelled_numbers_pass_in_every_spelling_and_position() {
+    let rig = Rig::new(CorePipelineConfig::new().build().unwrap()).await;
+    for payload in [
+        r#"{"offset":-731284,"price":1.5e3,"ratio":0.25,"zero":-0.0,"big":1e30,"tiny":1e-9}"#,
+        r#"{"stats":{"value":42,"id":7,"number":-7.0}}"#,
+        r#"{"quantity":-12025550142,"batch":{"value":12025550142}}"#,
+        r#"{"phone":{"max_length":15,"count":2},"age":{"minimum":18,"maximum":99}}"#,
+    ] {
+        for slot in Slot::ALL {
+            rig.passes(slot, payload).await;
+        }
+    }
+}
+
+/// One tool declaration per provider route, holding the same JSON Schema.
+fn tool_requests(schema: &str) -> [(Slot, String); 4] {
+    [
+        (
+            Slot::ChatMetadata,
+            format!(
+                r#"{{"model":"gpt-test","messages":[{{"role":"user","content":"hello"}}],"tools":[{{"type":"function","function":{{"name":"lookup","parameters":{schema}}}}}]}}"#
+            ),
+        ),
+        (
+            Slot::ResponsesMetadata,
+            format!(
+                r#"{{"model":"gpt-test","input":"hello","tools":[{{"type":"function","name":"lookup","parameters":{schema}}}]}}"#
+            ),
+        ),
+        (
+            Slot::AnthropicInput,
+            format!(
+                r#"{{"model":"claude-test","max_tokens":16,"messages":[{{"role":"user","content":"hello"}}],"tools":[{{"name":"lookup","input_schema":{schema}}}]}}"#
+            ),
+        ),
+        (
+            Slot::GeminiArgs,
+            format!(
+                r#"{{"contents":[{{"role":"user","parts":[{{"text":"hello"}}]}}],"tools":[{{"functionDeclarations":[{{"name":"lookup","parameters":{schema}}}]}}]}}"#
+            ),
+        ),
+    ]
+}
+
+#[tokio::test]
+async fn numeric_schema_literals_are_read_with_their_property_name() {
+    let rig = Rig::new(CorePipelineConfig::new().build().unwrap()).await;
+    for literal in [
+        r#""const":12025550142"#,
+        r#""enum":[12025550142]"#,
+        r#""const":-12025550142"#,
+    ] {
+        let schema = format!(
+            r#"{{"type":"object","properties":{{"phone":{{"type":"integer",{literal}}}}}}}"#
+        );
+        for (slot, body) in tool_requests(&schema) {
+            let (status, reply, sent) = rig.post(slot, body, false).await;
+            assert!(sent.is_none(), "{slot:?} {literal}: dispatched");
+            assert!(!status.is_success(), "{slot:?} {literal}: {status}");
+            assert!(
+                reply.contains("json_number_no_text_only_path"),
+                "{slot:?} {literal}: {reply}"
+            );
+            assert!(!reply.contains("2025550142"), "{slot:?} {literal}");
+        }
+    }
+    let ordinary = r#"{"type":"object","properties":{"age":{"type":"integer","minimum":18,"maximum":99},"limit":{"type":"integer","enum":[10,20]},"version":{"const":2}}}"#;
+    for (slot, body) in tool_requests(ordinary) {
+        let expected: Value = serde_json::from_str(&body).unwrap();
+        let (status, reply, sent) = rig.post(slot, body, false).await;
+        assert!(status.is_success(), "{slot:?}: {status} {reply}");
+        assert_eq!(sent, Some(expected), "{slot:?}");
+    }
+}
+
+#[tokio::test]
+async fn documents_carried_in_strings_bind_their_own_fields_on_every_route() {
+    let rig = Rig::new(CorePipelineConfig::new().build().unwrap()).await;
+    let carried = r#"{"body":"{\"customer_id\":\"C-731284\",\"count\":3}"}"#;
+    let nested = json!({ "outer": carried }).to_string();
+    for slot in Slot::ALL {
+        for payload in [carried, nested.as_str()] {
+            rig.protects(slot, payload, "731284").await;
+        }
+        for payload in [
+            r#"{"body":"{ \"status\" : \"active\", \"count\": 3 }"}"#,
+            r#"{"body":"[]","other":"{}","note":"[draft] {name}","open":"{"}"#,
+        ] {
+            rig.passes(slot, payload).await;
+        }
+        rig.refuses(
+            slot,
+            r#"{"body":"{\"customer_id\":731284}"}"#,
+            "json_number_no_text_only_path",
+            "731284",
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn a_string_its_field_name_identifies_is_protected_and_restored_on_every_route() {
+    let rig = Rig::new(CorePipelineConfig::new().build().unwrap()).await;
+    for slot in Slot::ALL {
+        for (payload, pointer) in [
+            (r#"{"phone":"12025550142"}"#, "/phone"),
+            (r#"{"phone":{"value":"12025550142"}}"#, "/phone/value"),
+            (
+                r#"{"rows":[{"mobile":["12025550142"]}]}"#,
+                "/rows/0/mobile/0",
+            ),
+        ] {
+            let sent = rig.protects(slot, payload, "12025550142").await;
+            // The whole value becomes one token and the document keeps its keys.
+            let token = sent.pointer(pointer).and_then(Value::as_str).unwrap();
+            assert!(token.starts_with('<') && token.ends_with('>'), "{token}");
+            assert_eq!(token.matches('<').count(), 1, "{token}");
+            let expected = payload.replace("12025550142", token);
+            assert_eq!(sent, serde_json::from_str::<Value>(&expected).unwrap());
+        }
+        // Copies beside prose and under an unrelated key share the token, in either order.
+        let payload =
+            r#"{"a_note":"call 12025550142 today","phone":"12025550142","z_ref":"12025550142"}"#;
+        let sent = rig.protects(slot, payload, "12025550142").await;
+        assert_eq!(sent["phone"], sent["z_ref"]);
+        assert_eq!(
+            sent["a_note"],
+            format!("call {} today", sent["phone"].as_str().unwrap())
+        );
+    }
+}
+
+/// Tool arguments and results as each OpenAI API carries them: JSON inside a string. The
+/// Responses adapter surfaces neither, so there only the outbound scan reads their fields.
+#[tokio::test]
+async fn openai_tool_documents_never_forward_a_labelled_value() {
+    let rig = Rig::new(
+        CorePipelineConfig::new()
+            .with_bundled_rulepack("secrets")
+            .build()
+            .unwrap(),
+    )
+    .await;
+    let bodies = |document: &str| {
+        let text = json!(document);
+        [
+            (
+                Slot::ResponsesMetadata,
+                json!({"model":"gpt-test","input":[{"type":"function_call","call_id":"call_1","name":"lookup","arguments":text}]}),
+            ),
+            (
+                Slot::ResponsesMetadata,
+                json!({"model":"gpt-test","input":[{"type":"function_call_output","call_id":"call_1","output":text}]}),
+            ),
+            (
+                Slot::ChatMetadata,
+                json!({"model":"gpt-test","messages":[{"role":"assistant","tool_calls":[{"id":"call_1","type":"function","function":{"name":"lookup","arguments":text}}]}]}),
+            ),
+            (
+                Slot::ChatMetadata,
+                json!({"model":"gpt-test","messages":[{"role":"tool","tool_call_id":"call_1","content":text}]}),
+            ),
+        ]
+    };
+    for (document, raw) in [
+        (r#"{"phone":12025550142}"#, "2025550142"),
+        (r#"{"phone":-12025550142}"#, "2025550142"),
+        (r#"{"phone":1.2025550142e10}"#, "2025550142"),
+        (r#"{"phone":{"value":12025550142}}"#, "2025550142"),
+        (r#"{"phone":"12025550142"}"#, "2025550142"),
+        (r#"{"phone":{"value":"12025550142"}}"#, "2025550142"),
+        (r#"{"customer_id":"C-731284"}"#, "731284"),
+        (r#"{"customer_id":731284}"#, "731284"),
+        (r#"{"body":"{\"customer_id\":\"C-731284\"}"}"#, "731284"),
+        (r#"{"body":"{\"customer_id\":731284}"}"#, "731284"),
+        (r#"{"phone":{"home":"12025550142"}}"#, "2025550142"),
+        (r#"{"phone":"\u0031\u0032025550142"}"#, "025550142"),
+        (
+            r#"{"note":"alice\u0040example.invalid"}"#,
+            "example.invalid",
+        ),
+        (
+            r#"{"body":"{\"password\":\"correct-horse-battery\"}"}"#,
+            "correct-horse",
+        ),
+    ] {
+        for (slot, body) in bodies(document) {
+            let (_, reply, sent) = rig.post(slot, body.to_string(), false).await;
+            if let Some(sent) = sent {
+                assert!(!sent.to_string().contains(raw), "{slot:?} {document}");
+            }
+            assert!(
+                !reply.contains(raw) || slot == Slot::ChatMetadata,
+                "{reply}"
+            );
+        }
+    }
+    // Fields past the nesting limit would go unread, so the request refuses with a reason. This
+    // spelling stays small at any depth, where backslashes would double with every level.
+    let deep = (0..34).fold(json!({"a": "b"}).to_string(), |inner, _| {
+        let inner = inner.replace('\\', r"\u005c").replace('"', r"\u0022");
+        format!(r#"{{"body":"{inner}"}}"#)
+    });
+    for (slot, body) in bodies(&deep) {
+        let (_, reply, sent) = rig.post(slot, body.to_string(), false).await;
+        assert!(sent.is_none() && reply.contains("Provenance"), "{reply}");
+    }
+    for document in [
+        r#"{"quantity":12025550142,"count":-3,"batch_id":"O-731284"}"#,
+        r#"{"phone":{"max_length":15},"age":{"minimum":18},"rows":[1,2.5,null,true]}"#,
+    ] {
+        for (slot, body) in bodies(document) {
+            let (_, reply, sent) = rig.post(slot, body.to_string(), false).await;
+            assert_eq!(sent, Some(body), "{slot:?} {document}: {reply}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn labelled_national_ids_in_strings_follow_the_active_locales() {
+    let locales = [
+        gaze::LocaleTag::parse("de-DE").unwrap(),
+        gaze::LocaleTag::parse("nl-NL").unwrap(),
+    ];
+    let rig = Rig::new(
+        CorePipelineConfig::new()
+            .with_bundled_rulepack("core-extended")
+            .with_locale(&locales)
+            .build()
+            .unwrap(),
+    )
+    .await;
+    for slot in Slot::ALL {
+        // Synthetic, checksum-valid test numbers.
+        for (payload, raw) in [
+            (r#"{"bsn":"111222333"}"#, "111222333"),
+            (r#"{"steuer_id":"86095742719"}"#, "86095742719"),
+        ] {
+            rig.protects(slot, payload, raw).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn strings_without_an_identifying_field_name_stay_byte_identical() {
+    let rig = Rig::new(CorePipelineConfig::new().build().unwrap()).await;
+    for payload in [
+        r#"{"quantity":"12025550142","count":"12","batch_id":"O-731284"}"#,
+        r#"{"phone":"unknown","phone_type":"home 2","mobile":"","tel":" "}"#,
+        r#"{"phone":{"label":"line 1","verified":"2026-12-28"}}"#,
+        r#"{"text":"Shipped 3 of 12 parcels.","version":"1.2.3","sha":"9f86d081"}"#,
+    ] {
+        for slot in Slot::ALL {
+            rig.passes(slot, payload).await;
+        }
+    }
+    // A key that is itself protected does not drag its value along.
+    let sent = rig
+        .protects(
+            Slot::AnthropicInput,
+            r#"{"alice@example.invalid":"level 42"}"#,
+            "alice@",
+        )
+        .await;
+    assert!(sent.as_object().unwrap().values().eq([&json!("level 42")]));
+}
+
+#[tokio::test]
+async fn a_replayed_token_under_a_label_is_not_tokenized_again() {
+    let mut rig = Rig::new(
+        CorePipelineConfig::new()
+            .with_bundled_rulepack("secrets")
+            .build()
+            .unwrap(),
+    )
+    .await;
+    rig.session = Some("synthetic-labelled-replay");
+    for slot in [Slot::ChatMetadata, Slot::GeminiResponse] {
+        let sent = rig
+            .protects(slot, r#"{"phone":"12025550142"}"#, "12025550142")
+            .await;
+        rig.passes(slot, &sent.to_string()).await;
+    }
+    // Responses surfaces no tool text, so only the outbound scan reads these.
+    for (payload, raw) in [
+        (r#"{"phone":"12025550142"}"#, "12025550142"),
+        (r#"{"owner":"alice@example.invalid"}"#, "alice@"),
+    ] {
+        let sent = rig
+            .protects(Slot::ChatMetadata, payload, raw)
+            .await
+            .to_string();
+        let document = json!({ "body": sent }).to_string();
+        let body = json!({"model":"gpt-test","input":[
+            {"type":"function_call","call_id":"call_1","name":"lookup","arguments":document},
+            {"type":"function_call_output","call_id":"call_1","output":document}]});
+        let (_, reply, sent) = rig
+            .post(Slot::ResponsesMetadata, body.to_string(), false)
+            .await;
+        assert_eq!(sent, Some(body), "{reply}");
+    }
+}
+
+#[tokio::test]
+async fn labelled_strings_a_route_cannot_rewrite_refuse() {
+    let rig = Rig::new(CorePipelineConfig::new().build().unwrap()).await;
+    // The Chat adapter surfaces no text in an unknown member.
+    let body = |value: &str, stream: bool| {
+        format!(
+            r#"{{"model":"gpt-test","stream":{stream},"messages":[{{"role":"user","content":"hello"}}],"extra":{{"phone":"{value}"}}}}"#
+        )
+    };
+    for stream in [false, true] {
+        let (_, reply, sent) = rig
+            .post(Slot::ChatMetadata, body("12025550142", stream), stream)
+            .await;
+        assert!(sent.is_none(), "dispatched");
+        assert!(reply.contains("no_safe_rendering"), "{reply}");
+        assert!(!reply.contains("12025550142"));
+        let (_, reply, sent) = rig
+            .post(Slot::ChatMetadata, body("line 2", stream), stream)
+            .await;
+        assert!(sent.is_some(), "{reply}");
+    }
+    // Schema literals are controls on the Anthropic route and text on the others.
+    for literal in [r#""const":"12025550142""#, r#""enum":["12025550142"]"#] {
+        let schema = format!(
+            r#"{{"type":"object","properties":{{"phone":{{"type":"string",{literal}}}}}}}"#
+        );
+        for (slot, body) in tool_requests(&schema) {
+            let (status, reply, sent) = rig.post(slot, body, false).await;
+            if slot == Slot::AnthropicInput {
+                assert!(sent.is_none(), "{literal}: dispatched");
+                assert!(reply.contains("ControlWouldMutate"), "{reply}");
+                assert!(!reply.contains("12025550142"));
+            } else {
+                assert!(status.is_success(), "{slot:?} {literal}: {reply}");
+                assert!(!sent.unwrap().to_string().contains("12025550142"));
+            }
+        }
+    }
+}

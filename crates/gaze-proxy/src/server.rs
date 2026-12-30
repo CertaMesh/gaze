@@ -1398,18 +1398,19 @@ impl<'pipeline, 'context, 'transaction, 'session>
 
 impl RequestPseudonymizer for PipelineRequestPseudonymizer<'_, '_, '_, '_> {
     fn discover_rule_sources(&mut self, input: &str) -> Result<(), CodecErrorCode> {
-        self.validate_token_shapes(input)?;
-        let expanded = self
-            .transaction
-            .restore_strict_text_bounded(input, DEFAULT_MAX_REQUEST_BYTES)
-            .map_err(|_| CodecErrorCode::ProtectionFailedClosed)?;
-        let result = self.pipeline.discover_staged_rule_sources(
-            self.transaction,
-            &expanded,
-            self.locale_chain,
-            self.dictionaries,
-        );
-        self.refused(result)
+        self.discover(input, None).map(|_| ())
+    }
+
+    fn discover_field_rule_sources(
+        &mut self,
+        input: &str,
+        field: &gaze_types::FieldProvenance,
+    ) -> Result<(), CodecErrorCode> {
+        // A value that only its label identifies is a source too, so an earlier or later copy
+        // of it in this request is protected in the same pass.
+        // Prose rules stay silent on a leaf marked as a field, so read it without one first.
+        self.discover(input, None)?;
+        self.discover(input, Some(field)).map(|_| ())
     }
 
     fn deterministic_control_would_mutate(&mut self, input: &str) -> Result<bool, CodecErrorCode> {
@@ -1465,6 +1466,35 @@ impl RequestPseudonymizer for PipelineRequestPseudonymizer<'_, '_, '_, '_> {
 }
 
 impl PipelineRequestPseudonymizer<'_, '_, '_, '_> {
+    /// Stage every rule source in one leaf and return its rule-protected text.
+    fn discover(
+        &mut self,
+        input: &str,
+        field: Option<&gaze_types::FieldProvenance>,
+    ) -> Result<String, CodecErrorCode> {
+        self.validate_token_shapes(input)?;
+        let expanded = self
+            .transaction
+            .restore_strict_text_bounded(input, DEFAULT_MAX_REQUEST_BYTES)
+            .map_err(|_| CodecErrorCode::ProtectionFailedClosed)?;
+        let path = field.map(|field| field.path.clone()).unwrap_or_default();
+        let embedded = self
+            .pipeline
+            .json_text_field_spans(&expanded, &path)
+            .map_err(BoundaryRefusal::from);
+        let embedded = self.refused(embedded)?;
+        let mut context = gaze::ProtectionContext::strict(self.locale_chain, self.dictionaries);
+        context = match field {
+            _ if !embedded.is_empty() => context.with_field_spans(&embedded),
+            Some(field) => context.with_field(field),
+            None => context,
+        };
+        let result =
+            self.pipeline
+                .resolve_staged_rules_in_context(self.transaction, &expanded, context);
+        self.refused(result)
+    }
+
     fn protect_leaf(
         &mut self,
         input: &str,
@@ -1474,10 +1504,14 @@ impl PipelineRequestPseudonymizer<'_, '_, '_, '_> {
         // A leaf whose whole text strictly parses as one JSON object or array (a tool call's
         // `arguments`, a JSON tool result) carries its own fields: bind them exactly as a
         // whole-document clean does. Prose that merely contains JSON gets no field context.
-        let embedded = self.pipeline.json_text_field_spans(
-            input,
-            &field.map(|field| field.path.clone()).unwrap_or_default(),
-        );
+        let embedded = self
+            .pipeline
+            .json_text_field_spans(
+                input,
+                &field.map(|field| field.path.clone()).unwrap_or_default(),
+            )
+            .map_err(BoundaryRefusal::from);
+        let embedded = self.refused(embedded)?;
         for (range, number) in &embedded {
             if number.json_type == gaze_types::JsonScalarType::Number {
                 let result = admit_numeric_member(
@@ -3384,14 +3418,16 @@ fn redact_surfaces<'session>(
     pseudonymizer.numeric_probe_remaining = numeric_probe_limit;
     // Discovery expands owned tokens but runs no learned detectors or nets.
     for surface in &surfaces {
-        pseudonymizer
-            .discover_rule_sources(surface.text)
-            .map_err(|_| ProxyError::Refused {
-                refusal: pseudonymizer
-                    .refusal
-                    .take()
-                    .unwrap_or_else(|| gaze::ProtectionError::Provenance.into()),
-            })?;
+        let discovered = match &surface.field {
+            Some(field) => pseudonymizer.discover_field_rule_sources(surface.text, field),
+            None => pseudonymizer.discover_rule_sources(surface.text),
+        };
+        discovered.map_err(|_| ProxyError::Refused {
+            refusal: pseudonymizer
+                .refusal
+                .take()
+                .unwrap_or_else(|| gaze::ProtectionError::Provenance.into()),
+        })?;
     }
     for surface in &surfaces {
         let protected = match &surface.field {
@@ -3467,6 +3503,8 @@ fn residual_scan_request(
         }
         Ok(())
     })?;
+    // Before any value probe: those refusals name a path, and a path spells its keys.
+    scan.admit_keys(body)?;
     scan.visit_request(body, route, &mut |path, text, kind| match kind {
         ResidualKind::Model => residual_scan_model_control(
             scan.pipeline,
@@ -3475,7 +3513,25 @@ fn residual_scan_request(
             scan.locale_chain,
             scan.dictionaries,
         ),
-        ResidualKind::Text => scan.probe(path, text),
+        ResidualKind::Text(field) => {
+            scan.probe(path, text)?;
+            scan.admit_field_text(field, text)?;
+            // A document in a string no adapter surfaces, such as Responses `arguments`,
+            // carries its own fields. They refuse as they would outside the string.
+            let carried = scan
+                .pipeline
+                .json_text_field_spans(text, field)
+                .map_err(|error| ProxyError::Refused {
+                    refusal: error.into(),
+                })?;
+            for (range, leaf) in &carried {
+                if leaf.json_type == gaze_types::JsonScalarType::Number {
+                    let value = &text[range.clone()];
+                    scan.admit_labelled_number(&leaf.path, value, &mut remaining_bytes)?;
+                }
+            }
+            Ok(())
+        }
         ResidualKind::Number(field) => {
             scan.admit_labelled_number(field, text, &mut remaining_bytes)?;
             scan.probe(path, text)
@@ -3530,6 +3586,47 @@ fn rule_hit_is_covered(text: &str, covered: &[bool], span: std::ops::Range<usize
     })
 }
 
+fn no_safe_rendering(path: &gaze_types::FieldPath) -> BoundaryRefusal {
+    gaze::ProtectionError::Untransformable {
+        reason: gaze_types::UntransformableReason::NoSafeRendering,
+        field_path: path.clone(),
+        others: Vec::new(),
+    }
+    .into()
+}
+
+/// Longest plain spelling worth probing, matching the labelled-identifier value bound.
+const MAX_PLAIN_INTEGER_DIGITS: i64 = 40;
+
+/// The digits of a JSON number that holds an integer but spells it with a sign, a zero fraction
+/// or an exponent. Rules match plain digits, so `-12025550142` and `1.2025550142e10` need this
+/// view. `None` when the spelling is already plain, is zero, is not an integer or is too long.
+fn plain_integer(spelling: &str) -> Option<String> {
+    let unsigned = spelling.strip_prefix('-').unwrap_or(spelling);
+    let (mantissa, exponent) = match unsigned.split_once(['e', 'E']) {
+        Some((mantissa, exponent)) => (mantissa, exponent.parse::<i64>().ok()?),
+        None => (unsigned, 0),
+    };
+    let (integer, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let digits = format!("{integer}{fraction}");
+    let significant = digits.trim_start_matches('0');
+    let leading_zeros = digits.len() - significant.len();
+    let length = i64::try_from(integer.len())
+        .ok()?
+        .checked_sub(i64::try_from(leading_zeros).ok()?)?
+        .checked_add(exponent)?;
+    if significant.is_empty() || !(1..=MAX_PLAIN_INTEGER_DIGITS).contains(&length) {
+        return None;
+    }
+    let length = usize::try_from(length).ok()?;
+    let kept = significant.len().min(length);
+    if significant[kept..].bytes().any(|digit| digit != b'0') {
+        return None;
+    }
+    let plain = format!("{:0<length$}", &significant[..kept]);
+    (plain != spelling).then_some(plain)
+}
+
 /// Probe the member as text as well as binding its parsed path. Text rules can require the
 /// member name beside the digits; the number itself cannot contain a reversible text token.
 fn admit_numeric_member(
@@ -3542,25 +3639,35 @@ fn admit_numeric_member(
     remaining: &mut usize,
 ) -> Result<(), BoundaryRefusal> {
     let segments = path.segments();
-    let name = segments
-        .iter()
-        .rev()
-        .find(|key| key.len() > 20 || !key.bytes().all(|b| b.is_ascii_digit()));
-    // Up to six JSON-escaped bytes per source byte, two quotes and a colon. Charge both
-    // inputs before serializing a name or invoking either probe, even on repeated labels.
-    let cost = name.map_or(spelling.len(), |key| {
+    let (name, ancestor) = gaze::member_names(&segments);
+    let plain = plain_integer(spelling);
+    let spellings: Vec<&str> = std::iter::once(spelling).chain(plain.as_deref()).collect();
+    // Up to six JSON-escaped bytes per source byte, two quotes and a colon, and braces around
+    // an ancestor view. Charge every input before serializing a name or invoking a probe, even
+    // on repeated labels.
+    let view_cost = |key: &str, syntax: usize, text: &str| {
         key.len()
             .saturating_mul(6)
-            .saturating_add(3)
-            .saturating_add(spelling.len().saturating_mul(2))
+            .saturating_add(syntax)
+            .saturating_add(text.len())
+    };
+    let cost = spellings.iter().copied().fold(0usize, |cost, text| {
+        cost.saturating_add(text.len())
+            .saturating_add(name.map_or(0, |key| view_cost(key, 3, text)))
+            .saturating_add(ancestor.map_or(0, |key| view_cost(key, 5, text)))
     });
     *remaining = remaining
         .checked_sub(cost)
         .ok_or(gaze::ProtectionError::UnsupportedCoverage)?;
-    let member = name.map(|key| format!("{}:{spelling}", Value::from(*key)));
-    for text in std::iter::once(spelling).chain(member.as_deref()) {
+    // The ancestor view is a complete document, so rules that bind a parsed field see it too.
+    let views = spellings.iter().copied().flat_map(|text| {
+        std::iter::once(text.to_owned())
+            .chain(name.map(|key| format!("{}:{text}", Value::from(key))))
+            .chain(ancestor.map(|key| format!("{{{}:{text}}}", Value::from(key))))
+    });
+    for text in views {
         if !pipeline
-            .control_would_mutate(transaction, text, locales, dictionaries)
+            .control_would_mutate(transaction, &text, locales, dictionaries)
             .map_err(|error| match error {
                 gaze::Error::Protection(error) => BoundaryRefusal::from(error),
                 _ => BoundaryRefusal::from(gaze::ProtectionError::Primary),
@@ -3580,7 +3687,7 @@ fn admit_numeric_member(
 
 enum ResidualKind<'a> {
     Model,
-    Text,
+    Text(&'a gaze_types::FieldPath),
     Number(&'a gaze_types::FieldPath),
 }
 
@@ -3660,6 +3767,62 @@ impl RequestResidualScan<'_, '_> {
             .all(|hit| rule_hit_is_covered(&expanded, &covered, hit.span)))
     }
 
+    /// The legacy routes rewrite values only, so a key that a rule detects cannot be protected
+    /// and refuses. Learned detectors and nets stay out: an ordinary field name must not refuse
+    /// a request. Tokens this session issued are Gaze's own output; only the bytes around them
+    /// are probed. Each distinct key is charged and probed once, however often it repeats.
+    fn admit_keys(&self, body: &Value) -> Result<(), ProxyError> {
+        let limit_bytes = self.expansion_limit_bytes;
+        let mut remaining_bytes = limit_bytes;
+        let owned = self.transaction.tokens();
+        let mut seen: HashSet<&str> = HashSet::new();
+        let mut pending = vec![body];
+        while let Some(value) = pending.pop() {
+            let members = match value {
+                Value::Array(items) => {
+                    pending.extend(items);
+                    continue;
+                }
+                Value::Object(members) => members,
+                _ => continue,
+            };
+            for (key, child) in members {
+                pending.push(child);
+                if !seen.insert(key.as_str()) {
+                    continue;
+                }
+                remaining_bytes = remaining_bytes
+                    .checked_sub(key.len())
+                    .ok_or(ProxyError::ResidualExpansionLimitExceeded { limit_bytes })?;
+                let mut gaps = Vec::new();
+                let mut cursor = 0;
+                for range in owned_token_ranges(key, &owned) {
+                    gaps.push(cursor..range.start);
+                    cursor = range.end;
+                }
+                gaps.push(cursor..key.len());
+                for gap in gaps.into_iter().filter(|gap| !gap.is_empty()) {
+                    if self
+                        .pipeline
+                        .deterministic_control_would_mutate(
+                            self.transaction,
+                            &key[gap],
+                            self.locale_chain,
+                            self.dictionaries,
+                        )
+                        .map_err(|source| ProxyError::Pipeline { source })?
+                    {
+                        // The key is itself the sensitive text, so no location is reported.
+                        return Err(ProxyError::Refused {
+                            refusal: no_safe_rendering(&gaze_types::FieldPath::default()),
+                        });
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// A JSON number is a whole scalar leaf: scan it with its field path so a labelled
     /// identifier refuses with the typed `Untransformable` reason before forwarding. Any other
     /// detection is left to [`Self::probe`], which refuses a number that would change.
@@ -3706,6 +3869,31 @@ impl RequestResidualScan<'_, '_> {
         }
     }
 
+    /// An unsurfaced string cannot be rewritten, so a value its field name identifies refuses.
+    fn admit_field_text(&self, path: &gaze_types::FieldPath, text: &str) -> Result<(), ProxyError> {
+        let field = gaze_types::FieldProvenance::new(
+            path.clone(),
+            gaze_types::JsonScalarType::String,
+            gaze_types::FieldEvidence::ValidatedParse,
+        );
+        let changes = self
+            .pipeline
+            .field_text_would_mutate(
+                self.transaction,
+                text,
+                &field,
+                self.locale_chain,
+                self.dictionaries,
+            )
+            .map_err(|refusal| ProxyError::Refused { refusal })?;
+        if changes {
+            return Err(ProxyError::Refused {
+                refusal: no_safe_rendering(path),
+            });
+        }
+        Ok(())
+    }
+
     fn probe(
         &self,
         field_path: &crate::adapter::CoveragePath,
@@ -3725,7 +3913,12 @@ impl RequestResidualScan<'_, '_> {
                     self.locale_chain,
                     self.dictionaries,
                 )
-                .map_err(|source| ProxyError::Pipeline { source })?
+                .map_err(|source| match source {
+                    gaze::Error::Protection(error) => ProxyError::Refused {
+                        refusal: error.into(),
+                    },
+                    source => ProxyError::Pipeline { source },
+                })?
             {
                 return Ok(());
             }
@@ -3801,7 +3994,7 @@ impl RequestResidualScan<'_, '_> {
         match value {
             Value::String(text) => {
                 if !(unambiguous && self.surfaced.contains(path)) {
-                    visit(path, text, ResidualKind::Text)?;
+                    visit(path, text, ResidualKind::Text(field))?;
                 }
             }
             Value::Number(number) => {

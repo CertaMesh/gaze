@@ -48,7 +48,46 @@ overruns. Unlike the codec, `gaze clean` accepts non-ASCII keys. A document
 that does not parse strictly gets no parse context and keeps legacy detection.
 It is never marked `NonSensitive`. Spans are projected onto the normalized
 detection input; a range that would split a normalized character is dropped.
-`field_labelled` recognizers read this context; no other recognizer does.
+`field_labelled` recognizers bind this context.
+
+A string value that is itself one strict JSON object or array is a document too:
+Responses `arguments`, a tool message's JSON `content`, or a JSON body stored
+in a string. Its scalars become spans in place of the string, with ranges mapped
+through every level of escaping. Documents may nest 32 levels deep. A string
+that carries one more level, or that passes the parser's or the shared
+100,000-occurrence limit, refuses with `Provenance`, because its fields would go
+unread. A string that does not parse strictly stays ordinary text, except
+non-empty Chat Completions `tool_calls[].function.arguments` and
+`function_call.arguments`, which must parse.
+
+### String values and their field names
+
+Escapes and nesting change how a value looks to a text rule. For each located
+string value, Gaze therefore also reads the decoded value beside its field name,
+as a plain JSON document would show it. Only rules run on this reading. A hit
+inside the value competes with every other candidate, and its token replaces the
+value's own source bytes, so restore stays byte-exact. The name never changes.
+A token stands for the source spelling: a date sent as `01\/02\/1980` is restored
+with its backslashes, also where a model reuses the token in its reply.
+
+Numbers written as plain digits are read beside their field name too. A token
+would change a number's type, so a hit that the ordinary reading does not already
+protect refuses with `json_number_no_text_only_path`.
+
+The field name is the nearest object key; array indices are skipped. When that
+key only qualifies its parent, the nearest ancestor that names something is read
+too, as in `{"phone": {"value": …}}`. `field_labelled` recognizers then bind that
+ancestor, so `{"customer_id": {"primary": …}}` is a customer ID. The qualifiers are `id`, `value`, `values`,
+`number`, `num`, `no`, `nr`, `const`, `enum`, `items`, `anyOf`, `oneOf`, `allOf`,
+`home`, `work`, `office`, `business`, `private`, `personal`, `primary`,
+`secondary`, `main`, `other`, `preferred` and `current`.
+
+Reading every level of escaping can multiply a value, and an array repeats its
+name beside every element. Text refuses with `Provenance` when its decoded values
+pass four times its own size plus 1 MiB, or the names beside them sixteen times
+plus 1 MiB. That includes compact arrays of numbers under a long name. Text that
+opens more than 128 nested objects or arrays refuses the same way, because its
+fields would go unread.
 
 Reasons contain closed variants rather than input values. Field paths store
 unescaped JSON-pointer segments without scalar values. Object keys can contain
@@ -96,7 +135,8 @@ stay distinct in the audit row and the final protection trace.
 
 A field-bound value enters the session with rule evidence, so the repeat-value
 sweep copies it elsewhere in the document and in later turns. A copy may not
-become a token inside a JSON number or object key: a repeat that is or
+become a token inside a JSON number or object key, in the document itself or in
+one a string carries: a repeat that is or
 overlaps such a literal (`731284`, `-731284`, `731284.5`, a key
 `C-731284:EUR`) refuses, typed (`json_number_no_text_only_path` for a number,
 `no_safe_rendering` for a key), before any token is minted. Splitting the
@@ -116,7 +156,8 @@ JSON-text carrier: an OpenAI `tool_calls[].function.arguments` or Responses
 get validated-parse context, the carrier's path followed by their own, which
 is the same evidence a whole-document clean uses. Labelled strings inside
 protect and the inner document stays valid; labelled numbers refuse with
-`json_number_no_text_only_path`. `Pipeline::json_text_field_spans` locates them and
+`json_number_no_text_only_path`. Documents nested inside a carrier bind the same
+way, up to the same limits. `Pipeline::json_text_field_spans` locates them and
 `ProtectionContext::with_field_spans` attaches them. A carrier whose own key is
 a label, such as `customer_id` holding JSON text, is one labelled value: it
 keeps that binding as a whole, as a whole-document clean does. When owned tokens split

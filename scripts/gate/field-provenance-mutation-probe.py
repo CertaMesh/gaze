@@ -10,18 +10,19 @@ from pathlib import Path
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
+# name, source, package, test, original, mutation, number of sites; every site is mutated.
 PROBES = [
     ("legacy", "crates/gaze-proxy/src/server.rs", "gaze-proxy",
      "field_provenance_legacy_adapters_reaches_detect_context",
      "Some(field) => pseudonymizer.protect_field(surface.text, field)",
-     "Some(_field) => pseudonymizer.protect(surface.text)"),
+     "Some(_field) => pseudonymizer.protect(surface.text)", 1),
     ("codec", "crates/gaze-proxy/src/codecs/anthropic.rs", "gaze-proxy",
      "field_provenance_anthropic_codec_reaches_detect_context",
      "value.value = ctx.protect_field(&value.value, &field)?;",
-     "value.value = ctx.protect(&value.value)?;"),
+     "value.value = ctx.protect(&value.value)?;", 1),
     ("mcp", "crates/gaze-mcp-core/src/dispatch.rs", "gaze-mcp-core",
      "field_provenance_mcp_reaches_detect_context",
-     "context.with_field(&field)", "context"),
+     "context.with_field(&field)", "context", 2),
 ]
 
 
@@ -42,12 +43,12 @@ def main():
     env["CARGO_BUILD_JOBS"] = "2"
     env["GAZE_DISABLE_OS_KEYSTORE"] = "1"
     reports = []
-    for name, source, package, test, original, mutation in PROBES:
+    for name, source, package, test, original, mutation, sites in PROBES:
         path = ROOT / source
         saved = path.read_bytes()
         text = saved.decode()
-        if text.count(original) != 1:
-            raise RuntimeError(f"{name}: mutation anchor must be unique")
+        if text.count(original) != sites:
+            raise RuntimeError(f"{name}: expected {sites} mutation site(s)")
         code, output = run_test(package, test, env)
         if code or "1 passed" not in output:
             raise RuntimeError(f"{name}: baseline test did not pass")

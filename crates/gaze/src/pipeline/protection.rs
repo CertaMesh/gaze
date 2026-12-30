@@ -174,19 +174,59 @@ impl Pipeline {
         locale_chain: &[crate::LocaleTag],
         dictionaries: &DictionaryBundle,
     ) -> std::result::Result<(), BoundaryRefusal> {
+        self.resolve_staged_rules_in_context(
+            transaction,
+            input,
+            ProtectionContext::strict(locale_chain, dictionaries),
+        )
+        .map(|_| ())
+    }
+
+    /// Protect a text leaf with rule recognizers alone, without learned detectors or nets.
+    ///
+    /// The returned text is one rule pass, not a proof that the leaf is safe to send: callers
+    /// must still run full protection. An error may leave mappings staged, so abandon the
+    /// transaction on error.
+    pub fn resolve_staged_rules_in_context(
+        &self,
+        transaction: &mut SessionTransaction<'_>,
+        input: &str,
+        context: ProtectionContext<'_>,
+    ) -> std::result::Result<String, BoundaryRefusal> {
         let mut pipeline = self.clone();
         pipeline.registry = Arc::new(self.registry.deterministic_only());
         if pipeline.registry.is_empty() {
-            return Ok(());
+            return Ok(input.to_owned());
         }
         pipeline.safety_nets.clear();
         #[cfg(feature = "bundled-recognizers")]
         {
             pipeline.safety_net_registry = None;
         }
-        pipeline
-            .resolve_boundary_text_transaction(transaction, input, locale_chain, dictionaries)
-            .map(|_| ())
+        pipeline.resolve_boundary_text_transaction_in_context(transaction, input, context)
+    }
+
+    /// Whether rules would protect any part of a complete string leaf that cannot be rewritten,
+    /// read with its field name and with the fields of a document it carries. Owned tokens stay
+    /// as they are. Every mutation stays in a discarded copy of `transaction`.
+    pub fn field_text_would_mutate(
+        &self,
+        transaction: &SessionTransaction<'_>,
+        input: &str,
+        field: &gaze_types::FieldProvenance,
+        locale_chain: &[crate::LocaleTag],
+        dictionaries: &DictionaryBundle,
+    ) -> std::result::Result<bool, BoundaryRefusal> {
+        let carried = self.json_text_field_spans(input, &field.path)?;
+        let context = ProtectionContext::strict(locale_chain, dictionaries);
+        let context = if carried.is_empty() {
+            context.with_field(field)
+        } else {
+            context.with_field_spans(&carried)
+        };
+        let mut probe = transaction.fork_for_probe();
+        self.resolve_staged_rules_in_context(&mut probe, input, context)
+            .map(|output| output != input)
     }
 
     /// Find policy-protected repeats of staged Rule values in raw text coordinates.
@@ -523,19 +563,25 @@ impl Pipeline {
     /// Scalar leaves of a JSON document carried as text inside one field, such as an OpenAI
     /// tool call's `arguments`, in that text's byte coordinates, for
     /// [`ProtectionContext::with_field_spans`]. Each leaf's path is the carrier's path followed
-    /// by its own. Empty unless the text strictly parses as one JSON object or array, and empty
-    /// when the carrier's own path binds a structured field label: such a leaf is one labelled
-    /// value, as a whole-document clean treats it, so attach it whole with
-    /// [`ProtectionContext::with_field`].
+    /// by its own. A string value that is itself such a document yields its own leaves, at any
+    /// depth up to a fixed limit; past that limit, or past the shared size limits, the text
+    /// refuses with [`ProtectionError::Provenance`]. Empty unless the text strictly parses as one
+    /// JSON object or array, and empty when the carrier's own path binds a structured field
+    /// label: such a leaf is one labelled value, as a whole-document clean treats it, so attach
+    /// it whole with [`ProtectionContext::with_field`].
     pub fn json_text_field_spans(
         &self,
         text: &str,
         carrier: &gaze_types::FieldPath,
-    ) -> Vec<(std::ops::Range<usize>, gaze_types::FieldProvenance)> {
+    ) -> std::result::Result<
+        Vec<(std::ops::Range<usize>, gaze_types::FieldProvenance)>,
+        ProtectionError,
+    > {
         if self.registry.binds_field_path(&carrier.segments()) {
-            return Vec::new();
+            return Ok(Vec::new());
         }
-        crate::field_context::json_text_field_spans(text, carrier)
+        let is_label = |path: &[&str]| self.registry.binds_field_path(path);
+        crate::field_context::json_text_field_spans(text, carrier, &is_label)
     }
 
     /// Protects a complete string leaf in caller-owned staging state; never commits.

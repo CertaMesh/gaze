@@ -278,17 +278,36 @@ async fn mcp_owned_tokens_and_json_text_arguments_bind_with_stock_core() {
         "owned token keeps its authority: {leaf}"
     );
 
-    // Fresh sessions: no earlier bound value may protect these through the repeat sweep.
+    // The same inside a JSON-text argument. Expanded, this token's quote would break that JSON.
+    let quoted = session
+        .tokenize(&gaze::PiiClass::custom("password").unwrap(), "ab\"c1234xyz")
+        .unwrap();
+    for (token, rest) in [(&owned, "C-731286"), (&quoted, "C-731288")] {
+        let text = format!(r#"{{"customer_id":"{token} {rest}"}}"#);
+        let sent = dispatch_capture(&pipeline, &chain, &session, json!({ "payload": text }))
+            .await
+            .unwrap_or_else(|error| panic!("owned token in JSON text: {error:?}"));
+        let payload = sent["payload"].as_str().unwrap();
+        assert!(!payload.contains("7312"), "{payload}");
+        assert!(payload.contains(token), "{payload}");
+        serde_json::from_str::<Value>(payload).expect("payload stays JSON");
+    }
+
+    // Fresh sessions: no earlier bound value may protect these through the repeat sweep, which
+    // also skips values as short as `E-7`: only their own label protects them.
     let sent = dispatch_capture(
         &pipeline,
         &chain,
         &Session::new(Scope::Ephemeral).unwrap(),
-        json!({"payload": r#"{"customer_id":"C-731299","note":"ok"}"#}),
+        json!({"payload": r#"{"customer_id":"C-731299","employee_id":"E-7","note":"ok"}"#}),
     )
     .await
     .unwrap_or_else(|error| panic!("JSON-text argument: {error:?}"));
     let payload = sent["payload"].as_str().unwrap();
-    assert!(!payload.contains("731299"), "{payload}");
+    assert!(
+        !payload.contains("731299") && !payload.contains("E-7"),
+        "{payload}"
+    );
     let inner: Value = serde_json::from_str(payload).expect("payload stays JSON");
     assert_eq!(inner["note"], "ok");
     // A labelled argument whose value is JSON text is one labelled value: its own label
@@ -333,4 +352,44 @@ async fn mcp_owned_tokens_and_json_text_arguments_bind_with_stock_core() {
     .await
     .unwrap();
     assert!(sent["payload"].as_str().unwrap().contains("C-731284"));
+}
+
+/// A value that only its field name identifies is protected with its copies, in either order,
+/// and restores exactly. The same digits under a neutral name stay as they are.
+#[tokio::test]
+async fn mcp_strings_their_field_name_identifies_are_protected() {
+    let (pipeline, chain) = stock_pipeline();
+    for args in [
+        json!({"phone": "12025550142"}),
+        json!({"phone": {"value": "12025550142"}}),
+        json!({"rows": [{"mobile": ["12025550142"]}]}),
+        json!({"payload": r#"{"phone":{"value":"12025550142"}}"#}),
+        json!({"a_note": "call 12025550142 today", "phone": "12025550142", "z_ref": "12025550142"}),
+    ] {
+        let session = Session::new(Scope::Conversation("synthetic-mcp-label".into())).unwrap();
+        let sent = dispatch_capture(&pipeline, &chain, &session, args.clone())
+            .await
+            .unwrap_or_else(|error| panic!("{args}: {error:?}"));
+        let wire = sent.to_string();
+        assert!(!wire.contains("2025550142"), "{wire}");
+        assert_eq!(
+            session.restore_strict_text(&wire).unwrap(),
+            args.to_string()
+        );
+        // A replayed token under its label keeps its spelling.
+        let replayed = dispatch_capture(&pipeline, &chain, &session, sent.clone())
+            .await
+            .unwrap_or_else(|error| panic!("{sent}: {error:?}"));
+        assert_eq!(replayed, sent);
+    }
+    let neutral = json!({"quantity": "12025550142", "batch_id": "O-731284", "phone": "unknown"});
+    let sent = dispatch_capture(
+        &pipeline,
+        &chain,
+        &Session::new(Scope::Ephemeral).unwrap(),
+        neutral.clone(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(sent, neutral);
 }

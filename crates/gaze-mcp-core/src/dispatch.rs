@@ -751,31 +751,32 @@ fn protect_json(
     // literal must never acquire ownership from an earlier discovery leaf.
     let mut expanded = Vec::new();
     let mut remaining = rule_coverage::MAX_OPERATION_EXPANDED_BYTES;
-    visit_text(value, &mut |text| {
+    let root = gaze_types::FieldPath::default();
+    visit_text(value, &root, &mut |path, text| {
         let view = rule_coverage::expand_owned_bounded(transaction, text, remaining)?;
         remaining -= view.len();
         if !view.is_empty() {
-            expanded.push(view);
+            expanded.push((string_field(path), view));
         }
         Ok(())
     })?;
-    for view in expanded {
-        pipeline
-            .discover_staged_rule_sources(
-                transaction,
-                &view,
-                context.locale_chain(),
-                context.dictionaries(),
-            )
-            .map_err(|refusal| refusal.error)?;
+    // A value that only its field name identifies is a source too, so its copies in earlier or
+    // later leaves are protected in the same operation.
+    for (field, view) in expanded {
+        let embedded = pipeline.json_text_field_spans(&view, &field.path)?;
+        let leaf = if embedded.is_empty() {
+            context.with_field(&field)
+        } else {
+            context.with_field_spans(&embedded)
+        };
+        // Prose rules stay silent on a leaf marked as a field, so read it without one first.
+        for context in [context, leaf] {
+            pipeline
+                .resolve_staged_rules_in_context(transaction, &view, context)
+                .map_err(|refusal| refusal.error)?;
+        }
     }
-    let output = protect_json_leaves(
-        pipeline,
-        transaction,
-        context,
-        value,
-        &gaze_types::FieldPath::default(),
-    )?;
+    let output = protect_json_leaves(pipeline, transaction, context, value, &root)?;
     verify_json_rule_coverage(pipeline, transaction, &output)?;
     for token in transaction
         .tokens()
@@ -789,18 +790,29 @@ fn protect_json(
     Ok(output)
 }
 
+fn string_field(path: &gaze_types::FieldPath) -> gaze_types::FieldProvenance {
+    gaze_types::FieldProvenance::new(
+        path.clone(),
+        gaze_types::JsonScalarType::String,
+        gaze_types::FieldEvidence::ValidatedParse,
+    )
+}
+
 fn visit_text(
     value: &serde_json::Value,
-    visit: &mut impl FnMut(&str) -> Result<(), DispatchError>,
+    path: &gaze_types::FieldPath,
+    visit: &mut impl FnMut(&gaze_types::FieldPath, &str) -> Result<(), DispatchError>,
 ) -> Result<(), DispatchError> {
     match value {
-        serde_json::Value::String(text) => visit(text),
+        serde_json::Value::String(text) => visit(path, text),
         serde_json::Value::Array(values) => {
-            values.iter().try_for_each(|value| visit_text(value, visit))
+            values.iter().enumerate().try_for_each(|(index, value)| {
+                visit_text(value, &path.child(index.to_string()), visit)
+            })
         }
         serde_json::Value::Object(values) => values
-            .values()
-            .try_for_each(|value| visit_text(value, visit)),
+            .iter()
+            .try_for_each(|(key, value)| visit_text(value, &path.child(key.clone()), visit)),
         _ => Ok(()),
     }
 }
@@ -810,7 +822,7 @@ fn verify_json_rule_coverage(
     transaction: &gaze::SessionTransaction<'_>,
     value: &serde_json::Value,
 ) -> Result<(), DispatchError> {
-    visit_text(value, &mut |text| {
+    visit_text(value, &gaze_types::FieldPath::default(), &mut |_, text| {
         rule_coverage::verify_rule_coverage(pipeline, transaction, text)
     })
 }
@@ -841,14 +853,10 @@ fn protect_json_leaves(
                 text,
                 rule_coverage::MAX_OPERATION_EXPANDED_BYTES,
             )?;
-            let field = gaze_types::FieldProvenance::new(
-                path.clone(),
-                gaze_types::JsonScalarType::String,
-                gaze_types::FieldEvidence::ValidatedParse,
-            );
+            let field = string_field(path);
             // A string whose whole text strictly parses as one JSON object or array carries
             // its own fields; bind them as a whole-document clean does.
-            let embedded = pipeline.json_text_field_spans(text, path);
+            let embedded = pipeline.json_text_field_spans(text, path)?;
             let leaf = if embedded.is_empty() {
                 context.with_field(&field)
             } else {

@@ -388,6 +388,15 @@ pub trait RequestPseudonymizer {
         self.protect(input).map(|_| ())
     }
 
+    /// Collects request sources from a decoded scalar with its validated structural location.
+    fn discover_field_rule_sources(
+        &mut self,
+        input: &str,
+        _field: &gaze_types::FieldProvenance,
+    ) -> Result<(), CodecErrorCode> {
+        self.discover_rule_sources(input)
+    }
+
     /// Probes a bounded routing identifier without learned detectors or shared cache state.
     /// Implementations without a separate deterministic pipeline retain the full isolated
     /// probe, which may refuse more identifiers but never weakens protection.
@@ -567,8 +576,13 @@ impl<'a> RequestTransformContext<'a> {
         input: &str,
         field: &gaze_types::FieldProvenance,
     ) -> Result<String, CodecErrorCode> {
-        if self.verifying_rules || self.discovering_rules {
+        if self.verifying_rules {
             return self.protect(input);
+        }
+        if self.discovering_rules {
+            self.pseudonymizer
+                .discover_field_rule_sources(input, field)?;
+            return Ok(input.to_owned());
         }
         self.pseudonymizer.protect_field(input, field)
     }

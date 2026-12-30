@@ -1,0 +1,1 @@
+- On the OpenAI and Gemini proxy routes, a request whose JSON object key matches a deterministic rule, such as an email address or a payment card number, now refuses with `no_safe_rendering` before dispatch. These routes rewrite values, not keys. Ordinary field names and tokens issued by Gaze still pass, and the Anthropic route still tokenizes and restores keys.

@@ -13,9 +13,13 @@ use serde_json::Value;
 const LOCALES: &str = r#"["de-DE", "en-US", "en-GB", "global"]"#;
 
 fn pipeline(outcomes: &str, context: &str) -> (Pipeline, LocaleChain) {
+    pipeline_with(&["core", "locale-de", "locale-en"], outcomes, context)
+}
+
+fn pipeline_with(packs: &[&str], outcomes: &str, context: &str) -> (Pipeline, LocaleChain) {
     let text = format!(
         "schema_version = \"0.1.0\"\n\n[session]\nscope = \"persistent\"\nttl_secs = 86400\n\n\
-         [policy.rulepacks]\nbundled = [\"core\", \"locale-de\", \"locale-en\"]\n\n\
+         [policy.rulepacks]\nbundled = {packs:?}\n\n\
          [locale]\nactive = {LOCALES}\n\n{outcomes}\n[[rule]]\nkind = \"default\"\naction = \"tokenize\"\n"
     );
     let path = std::env::temp_dir().join(format!(
@@ -26,12 +30,15 @@ fn pipeline(outcomes: &str, context: &str) -> (Pipeline, LocaleChain) {
     std::fs::write(&path, text).expect("write policy");
     let policy = Policy::load(&path).expect("policy");
     let _ = std::fs::remove_file(&path);
-    let packs = ["core", "locale-de", "locale-en"].map(|name| {
-        Rulepack::load(RulepackSource::Embedded(
-            gaze_recognizers::embedded(name).expect("embedded rulepack"),
-        ))
-        .expect("rulepack")
-    });
+    let packs: Vec<_> = packs
+        .iter()
+        .map(|name| {
+            Rulepack::load(RulepackSource::Embedded(
+                gaze_recognizers::embedded(name).expect("embedded rulepack"),
+            ))
+            .expect("rulepack")
+        })
+        .collect();
     let context = Context::from_json_str(context).expect("context");
     let active = LocaleChain::merge_policy_and_cli(policy.locale.as_deref(), None);
     let pipeline = build_pipeline(&policy, &context, &packs, &active, None).expect("pipeline");
@@ -416,6 +423,344 @@ fn tool_argument_refusals_preserve_inner_types() {
     ));
     let public = r#"{"function":{"arguments":"description"}}"#;
     assert_eq!(protected(&pipeline, &active, public), public);
+}
+
+#[test]
+fn documents_carried_in_any_string_bind_their_own_fields() {
+    let (pipeline, active) = stock();
+    let body = r#"{"body":"{\"customer_id\":\"C-731284\"}"}"#;
+    for input in [
+        r#"{"input":[{"type":"function_call","name":"f","arguments":"{\"customer_id\":\"C-731284\"}"}]}"#.to_owned(),
+        r#"{"messages":[{"role":"tool","content":"{\"customer_id\":\"C-731284\"}"}]}"#.to_owned(),
+        body.to_owned(),
+        serde_json::json!({"tool_calls": [{"function": {"arguments": body}}]}).to_string(),
+        serde_json::json!([{"payload": body}]).to_string(),
+        // Escaped source spelling around the value keeps its bytes.
+        r#"{"body":"{\"note\":\"\\u00fc \\ud83d\\ude00\",\"customer_id\":\"C-731284\"}"}"#.to_owned(),
+    ] {
+        let cleaned = protected(&pipeline, &active, &input);
+        let (before, after) = input.split_once("C-731284").unwrap();
+        let token = cleaned
+            .strip_prefix(before)
+            .and_then(|rest| rest.strip_suffix(after))
+            .unwrap_or_else(|| panic!("only the value may change: {cleaned}"));
+        assert!(token.starts_with('<') && token.ends_with('>'), "{token}");
+        assert!(!token.contains(['"', '\\']), "{token}");
+    }
+}
+
+/// `input` with every occurrence of `raw` gone and the rest of the document unchanged.
+fn protects_each(pipeline: &Pipeline, active: &LocaleChain, input: &str, raw: &str) {
+    let cleaned = protected(pipeline, active, input);
+    assert!(!cleaned.contains(raw), "{input}: {cleaned}");
+    let mut rest = cleaned.as_str();
+    for (at, part) in input.split(raw).enumerate() {
+        if at > 0 {
+            let end = rest.find('>').expect("a token replaces the value") + 1;
+            assert!(rest.starts_with('<'), "{input}: {cleaned}");
+            rest = &rest[end..];
+        }
+        rest = rest
+            .strip_prefix(part)
+            .unwrap_or_else(|| panic!("only the value may change: {input}: {cleaned}"));
+    }
+    assert!(rest.is_empty(), "{input}: {cleaned}");
+}
+
+#[test]
+fn a_string_value_is_read_decoded_and_with_its_field_name() {
+    let (pipeline, active) = pipeline_with(
+        &["core", "locale-de", "locale-en", "secrets"],
+        "",
+        r#"{"dictionaries":{},"class_map":{},"fields":{}}"#,
+    );
+    for (document, raw) in [
+        // Escaped spellings of values that need no label.
+        (
+            r#"{"x":"alice\u0040example.invalid"}"#,
+            r"alice\u0040example.invalid",
+        ),
+        (
+            r#"{"x":"4111\u002d1111\u002d1111\u002d1111"}"#,
+            r"4111\u002d1111\u002d1111\u002d1111",
+        ),
+        (
+            r#"{"x":"mail alice\u0040example.invalid\nnow"}"#,
+            r"alice\u0040example.invalid",
+        ),
+        // Escaped spellings of values that only their label identifies.
+        (
+            r#"{"phone":"\u0031\u0032025550142"}"#,
+            r"\u0031\u0032025550142",
+        ),
+        (r#"{"dob":"01\/02\/1980"}"#, r"01\/02\/1980"),
+        (r#"{"phone":"12025550142"}"#, "12025550142"),
+        (r#"{"phone":["12025550142"]}"#, "12025550142"),
+        (r#"{"phone":{"home":"12025550142"}}"#, "12025550142"),
+        (
+            r#"{"contact":{"mobile":{"work":["12025550142"]}}}"#,
+            "12025550142",
+        ),
+        (
+            r#"{"password":"correct-horse-battery"}"#,
+            "correct-horse-battery",
+        ),
+        (r#"{"password":"ab\"c1234"}"#, r#"ab\"c1234"#),
+        // An escaped invisible character inside a value, as Python's json.dumps writes it.
+        (
+            r#"{"x":"mail alice@exam\u200bple.invalid now"}"#,
+            r"alice@exam\u200bple.invalid",
+        ),
+        (
+            r#"{"x":"card 4111\u200b111111111111 ok"}"#,
+            r"4111\u200b111111111111",
+        ),
+        // A fullwidth backslash escapes nothing.
+        (
+            r#"{"x":"\uff3c(^o^)\uff0f alice\u0040example.invalid"}"#,
+            r"alice\u0040example.invalid",
+        ),
+        (
+            r#"{"x":"＼(^o^)／ alice\u0040example.invalid"}"#,
+            r"alice\u0040example.invalid",
+        ),
+        // The letter of the escape before a value is not part of it.
+        (
+            r#"{"note":"Kontakt:\nalice@example.invalid"}"#,
+            "alice@example.invalid",
+        ),
+        // A backslash of the value itself starts no escape, whatever letters follow it.
+        (
+            r#"{"x":"CORP\\u123456@example.invalid"}"#,
+            "u123456@example.invalid",
+        ),
+        (
+            r#"{"x":"CORP\\bob@example.invalid"}"#,
+            "bob@example.invalid",
+        ),
+        (
+            r#"{"x":"C:\\tmp\\rosa@example.invalid"}"#,
+            "rosa@example.invalid",
+        ),
+        // Rules that read escapes themselves, also behind more than one level of them.
+        (
+            r#"{"x":"see https://example.invalid/cb?n=1\u0026token=abcdef123456 now"}"#,
+            r"https://example.invalid/cb?n=1\u0026token=abcdef123456",
+        ),
+        (
+            r#"{"x":"https:\/\/example.invalid\/reset\/alice1980"}"#,
+            r"https:\/\/example.invalid\/reset\/alice1980",
+        ),
+        (
+            r#"{"x":"$argon2id$v=19$m=8192,t=1,p=1$aaaa$bb\/b"}"#,
+            r"$argon2id$v=19$m=8192,t=1,p=1$aaaa$bb\/b",
+        ),
+        (
+            r#"{"x":"$argon2id$v=19$m=8192,t=1,p=1$aa\u002Baa$bbbb\u002Bbb\u002Fbb ok"}"#,
+            r"$argon2id$v=19$m=8192,t=1,p=1$aa\u002Baa$bbbb\u002Bbb\u002Fbb",
+        ),
+        (
+            r#"{"x":"$argon2id$v=19$m=8192,t=1,p=1$aaaa$bbbb\u002Bbbbb"}"#,
+            r"$argon2id$v=19$m=8192,t=1,p=1$aaaa$bbbb\u002Bbbbb",
+        ),
+        (
+            r#"{"note":"key AKIAIOSF\u200bODNN7EXAMPLE ok"}"#,
+            r"AKIAIOSF\u200bODNN7EXAMPLE",
+        ),
+        (r#"{"customer_id":{"primary":"C-731284"}}"#, "C-731284"),
+        (r#"{"member_id":{"current":["C-731284"]}}"#, "C-731284"),
+    ] {
+        protects_each(&pipeline, &active, document, raw);
+        // Each carrying document escapes the one inside it once more.
+        let (mut carried, mut inner) = (document.to_owned(), raw.to_owned());
+        for _ in 0..3 {
+            carried = serde_json::json!({ "body": carried }).to_string();
+            let quoted = Value::from(inner).to_string();
+            inner = quoted[1..quoted.len() - 1].to_owned();
+            protects_each(&pipeline, &active, &carried, &inner);
+        }
+    }
+}
+
+#[test]
+fn a_short_labelled_value_is_protected_in_every_document_that_names_it() {
+    let (pipeline, active) = stock();
+    let input = serde_json::json!({
+        "age": "30",
+        "body": serde_json::json!({"age": "30", "seats": "30"}).to_string(),
+    })
+    .to_string();
+    let cleaned: Value =
+        serde_json::from_str(&protected(&pipeline, &active, &input)).expect("valid JSON");
+    let body: Value = serde_json::from_str(cleaned["body"].as_str().unwrap()).unwrap();
+    assert_ne!(cleaned["age"], "30");
+    assert_eq!(body["age"], cleaned["age"]);
+    // A short number means nothing without its label.
+    assert_eq!(body["seats"], "30");
+}
+
+#[test]
+fn ordinary_escaped_and_labelled_text_stays_byte_identical() {
+    let (pipeline, active) = stock();
+    for document in [
+        r#"{"path":"C:\\new\\temp","regex":"\\d{4}-\\d{2}","text":"a\tb\nc \"d\" \u00fc \ud83d\ude00"}"#,
+        r#"{"home":"start page","work":{"status":"open"},"default":"12","primary":"blue"}"#,
+        r#"{"age":{"type":"integer","default":30},"customer_id":{"default":1001}}"#,
+        r#"{"password":{"type":"string","default":"changeme"}}"#,
+        r#"{"message":"Catalog reference = ZZ89\u200b0000\u200b0000\u200b8980\u200b2767\u200b97"}"#,
+        r#"{"art":"＼(^o^)／","seats":30,"price":12025550142}"#,
+        r#"{"phone":{"max_length":"15","required":"yes"},"password":""}"#,
+        r#"{"file":"src\/server\/main.rs","date":"2026\/12\/28"}"#,
+    ] {
+        let mut carried = document.to_owned();
+        for _ in 0..3 {
+            assert_eq!(protected(&pipeline, &active, &carried), carried);
+            carried = serde_json::json!({ "body": carried }).to_string();
+        }
+    }
+}
+
+#[test]
+fn carried_documents_without_a_labelled_value_stay_byte_identical() {
+    let (pipeline, active) = stock();
+    let mut deep = r#"{"status":"active"}"#.to_owned();
+    for _ in 0..8 {
+        deep = serde_json::json!({ "body": deep }).to_string();
+    }
+    for input in [
+        r#"{"body":"{ \"status\" : \"active\", \"count\": 3, \"empty\": {} }"}"#,
+        r#"{"body":"[]","other":"{}","list":"[1, 2, 3]"}"#,
+        r#"{"note":"[draft] reply {name}","open":"{","quoted":"\"x\""}"#,
+        r#"{"messages":[{"role":"tool","content":"{\"batch_id\":\"O-731284\"}"}]}"#,
+        deep.as_str(),
+    ] {
+        assert_eq!(protected(&pipeline, &active, input), input);
+    }
+}
+
+#[test]
+fn carried_numbers_keys_and_depth_overruns_refuse() {
+    let (pipeline, active) = stock();
+    for (carried, at, expected) in [
+        (
+            r#"{"customer_id":731284}"#,
+            "customer_id",
+            UntransformableReason::JsonNumberNoTextOnlyPath,
+        ),
+        (
+            r#"{"member_id":"731284","total":731284}"#,
+            "total",
+            UntransformableReason::JsonNumberNoTextOnlyPath,
+        ),
+        (
+            r#"{"member_id":"731284","731284":true}"#,
+            "731284",
+            UntransformableReason::NoSafeRendering,
+        ),
+    ] {
+        let input = serde_json::json!({ "body": carried }).to_string();
+        let error = refusal(&pipeline, &active, &input);
+        assert!(
+            matches!(
+                &error,
+                ProtectionError::Untransformable { reason, field_path, .. }
+                    if *reason == expected && *field_path == path(&["body", at])
+            ),
+            "{input}: {error:?}"
+        );
+    }
+    // Numbers that only their label identifies, in the document itself and in a carried one.
+    for (document, at) in [
+        (r#"{"phone":{"home":12025550142}}"#, &["phone", "home"][..]),
+        (r#"{"age":{"value":30}}"#, &["age", "value"]),
+        (
+            r#"{"customer_id":{"primary":731284}}"#,
+            &["customer_id", "primary"],
+        ),
+        (r#"{"body":"{\"phone\":12025550142}"}"#, &["body", "phone"]),
+        (r#"{"body":"{\"age\":30}"}"#, &["body", "age"]),
+    ] {
+        let error = refusal(&pipeline, &active, document);
+        assert!(
+            matches!(
+                &error,
+                ProtectionError::Untransformable {
+                    reason: UntransformableReason::JsonNumberNoTextOnlyPath,
+                    field_path,
+                    ..
+                } if *field_path == path(at)
+            ),
+            "{document}: {error:?}"
+        );
+    }
+}
+
+#[test]
+fn documents_nested_as_deep_as_a_serializer_writes_are_read_and_deeper_ones_refuse() {
+    type Escape = fn(&str) -> String;
+    let (pipeline, active) = stock();
+    let serialized = |text: &str| {
+        let quoted = Value::from(text).to_string();
+        quoted[1..quoted.len() - 1].to_owned()
+    };
+    // This spelling grows by a constant per level, so a small input can nest without end.
+    let spelled = |text: &str| text.replace('\\', r"\u005c").replace('"', r"\u0022");
+    let wrap = |inner: &str| format!(r#"{{"body":"{inner}"}}"#);
+    for (key, value) in [
+        ("customer_id", "C-731284"),
+        ("x", r"alice\u0040example.invalid"),
+    ] {
+        for (escape, levels) in [(serialized as Escape, 12), (spelled as Escape, 32)] {
+            let mut document = format!(r#"{{"{key}":"{value}"}}"#);
+            let mut raw = value.to_owned();
+            for _ in 0..levels {
+                document = wrap(&escape(&document));
+                raw = escape(&raw);
+            }
+            protects_each(&pipeline, &active, &document, &raw);
+            if levels == 32 {
+                assert!(matches!(
+                    refusal(&pipeline, &active, &wrap(&escape(&document))),
+                    ProtectionError::Provenance
+                ));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_document_past_a_parse_limit_refuses_and_a_large_one_is_read() {
+    let (pipeline, active) = stock();
+    let document = |extra: &str| format!(r#"{{"x":"alice\u0040example.invalid","d":{extra}}}"#);
+    let nested = format!("{}{}", "[".repeat(140), "]".repeat(140));
+    assert!(matches!(
+        refusal(&pipeline, &active, &document(&nested)),
+        ProtectionError::Provenance
+    ));
+    for extra in [
+        format!("0.{}", "3".repeat(200)),
+        format!("[{}]", vec!["true"; 100_001].join(",")),
+    ] {
+        let input = document(&extra);
+        protects_each(&pipeline, &active, &input, r"alice\u0040example.invalid");
+    }
+    // Many short values under a long name are ordinary data.
+    let codes = vec![r#""DE""#; 20_000].join(",");
+    let input = format!(r#"{{"{}":[{codes}]}}"#, "allowed_country_code_".repeat(3));
+    assert_eq!(protected(&pipeline, &active, &input), input);
+}
+
+#[test]
+fn a_value_whose_decoded_readings_outgrow_the_input_refuses() {
+    let (pipeline, active) = stock();
+    let input = format!(
+        r#"{{"x":"{}"}}"#,
+        "\\".repeat(1 << 19) + &"a".repeat(1 << 20)
+    );
+    assert!(matches!(
+        refusal(&pipeline, &active, &input),
+        ProtectionError::Provenance
+    ));
 }
 
 #[test]
