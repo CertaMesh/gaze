@@ -150,16 +150,6 @@ MUTANTS = (
      "let field = if embedded.is_empty() { field } else { None };",
      "let field = if embedded.is_empty() { field } else { None };\n"
      "        let embedded: Vec<(std::ops::Range<usize>, gaze_types::FieldProvenance)> = Vec::new();",
-     PROXY_TEST, "openai_serialized_arguments_and_tool_results_are_protected"),
-    ("proxy_json_text_fragment_dropped", SERVER,
-     "gaze::FieldPiece::Fragment { field, offset } => {\n"
-     "                    Some(gaze_types::FieldContext::Fragment {\n"
-     "                        field,\n"
-     "                        offset: *offset,\n"
-     "                    })",
-     "gaze::FieldPiece::Fragment { field, offset } => {\n"
-     "                    let _ = (field, offset);\n"
-     "                    None",
      PROXY_LIB,
      "server::json_carrier_tests::owned_token_in_a_labelled_argument_never_exposes_the_rest"),
     ("mcp_json_text_unbound", DISPATCH,
@@ -180,8 +170,8 @@ MUTANTS = (
     ("fragment_splits_escape", RECOGNIZER,
      "if backslashes % 2 == 1 {",
      "if false && backslashes % 2 == 1 {",
-     PROXY_LIB,
-     "server::json_carrier_tests::owned_token_in_a_labelled_argument_never_exposes_the_rest"),
+     RECOGNIZER_LIB,
+     "field_label::tests::fragments_of_a_bound_leaf_cover_their_sensitive_bytes_only"),
     # A bound repeat overlapping a JSON number or key refuses; it is never dropped raw.
     ("partial_overlap_dropped", OUTCOMES,
      "                Some((_, path, reason)) => {",
@@ -189,8 +179,27 @@ MUTANTS = (
      "                Some((_, path, reason)) => {",
      ASSEMBLY_TEST, "repeats_into_numbers_and_keys_refuse_typed"),
 )
+# Two layers cover the rest of a leaf that an owned token splits: discovery stages the whole
+# labelled value, and the fragment keeps its field. Either suffices, so both are disabled.
+LAYERED_MUTANTS = (
+    ("proxy_json_text_fragment_dropped", SERVER, (
+        ("_ if !embedded.is_empty() => context.with_field_spans(&embedded),",
+         "_ if !embedded.is_empty() => context,"),
+        ("gaze::FieldPiece::Fragment { field, offset } => {\n"
+         "                    Some(gaze_types::FieldContext::Fragment {\n"
+         "                        field,\n"
+         "                        offset: *offset,\n"
+         "                    })",
+         "gaze::FieldPiece::Fragment { field, offset } => {\n"
+         "                    let _ = (field, offset);\n"
+         "                    None"),
+    ), PROXY_LIB,
+     "server::json_carrier_tests::owned_token_in_a_labelled_argument_never_exposes_the_rest",
+     {}, None),
+)
 ALL = tuple((name, path, ((before, after),), target, test, {}, None)
-            for name, path, before, after, target, test in MUTANTS) + PRODUCER_MUTANTS
+            for name, path, before, after, target, test in MUTANTS
+            ) + LAYERED_MUTANTS + PRODUCER_MUTANTS
 
 
 
