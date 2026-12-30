@@ -137,8 +137,8 @@ OpenAI detects `json_object` / `json_schema` in `response_format.type`
 
 ### Field names in structured requests
 
-A text rule can need a label beside the value: `12025550142` alone is any
-number, `"phone": 12025550142` is a phone number. On every route the proxy
+A text rule can need a label beside the value: a run of digits alone is any
+number, under the name `phone` it is a phone number. On every route the proxy
 therefore checks a scalar alone and then beside its field name.
 
 - The field name, and the qualifiers that also look one name further up, are the
