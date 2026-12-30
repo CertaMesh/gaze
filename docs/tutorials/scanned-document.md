@@ -3,7 +3,7 @@
 <!-- tutorial-gate: start=checkout -->
 
 We will turn a fictional invoice image into tokenized Markdown and keep the
-files that restore it in a separate owner directory. Allow fifteen minutes.
+session that restores it in a separate owner directory. Allow fifteen minutes.
 
 Start in a Gaze source checkout. You need Python 3, Tesseract on your path,
 and `gaze` built with the `document` feature. For installation, use
