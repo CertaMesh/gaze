@@ -38,15 +38,24 @@ fn owned_token_in_a_labelled_argument_never_exposes_the_rest() {
     let owned = session
         .tokenize(&gaze::PiiClass::Email, SYNTHETIC_EMAIL)
         .unwrap();
+    // Expanded, this value's quote breaks the arguments' JSON, so discovery cannot read their
+    // fields and the fragment alone protects the rest.
+    let quoted_raw = "ab\"c1234xyz";
+    let quoted = session
+        .tokenize(&gaze::PiiClass::custom("password").unwrap(), quoted_raw)
+        .unwrap();
     let adapter = crate::adapters::OpenAiAdapter::new(Url::parse("http://127.0.0.1:1").unwrap());
     // The ID after the token may start with a JSON escape (`\n`, `\u0043` for `C`); the
     // protected fragment must never split the escape and break the arguments' JSON. The repeat
     // sweep skips values as short as `E-7`, so only their own label protects them.
-    for (customer, employee) in [
-        (format!("{owned} C-731284"), "E-7"),
-        (format!("{owned} \\nC-731286"), "E-731287"),
-        (format!("{owned}\\u0043-731288"), "E-731289"),
+    for (owned, raw, rest, employee) in [
+        (&owned, SYNTHETIC_EMAIL, " C-731284", "E-7"),
+        (&owned, SYNTHETIC_EMAIL, r" \nC-731286", "E-731287"),
+        (&owned, SYNTHETIC_EMAIL, r"\u0043-731288", "E-731289"),
+        (&quoted, quoted_raw, " C-731290", "E-731291"),
+        (&quoted, quoted_raw, r" \nC-731292", "E-731293"),
     ] {
+        let customer = format!("{owned}{rest}");
         let arguments = format!(r#"{{"customer_id":"{customer}","employee_id":"{employee}"}}"#);
         let mut body = arguments_body(&arguments);
         let staged = redact_surfaces(
@@ -64,7 +73,7 @@ fn owned_token_in_a_labelled_argument_never_exposes_the_rest() {
             "{clean}"
         );
         assert!(
-            clean.contains(&owned),
+            clean.contains(owned),
             "owned token keeps its authority: {clean}"
         );
         let inner: Value = serde_json::from_str(&clean)
@@ -74,7 +83,7 @@ fn owned_token_in_a_labelled_argument_never_exposes_the_rest() {
         // Restore expands every token, the owned one included, back to the raw arguments.
         assert_eq!(
             session.restore_strict_text(&clean).unwrap(),
-            arguments.replace(&owned, SYNTHETIC_EMAIL)
+            arguments.replace(owned, raw)
         );
     }
 }
