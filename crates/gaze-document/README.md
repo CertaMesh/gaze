@@ -4,7 +4,7 @@
 [![docs.rs](https://docs.rs/gaze-document/badge.svg)](https://docs.rs/gaze-document)
 [![License](https://img.shields.io/crates/l/gaze-document.svg)](https://github.com/CertaMesh/gaze#license)
 
-Extracts PNG/JPG/PDF text, protects it with `gaze-pii`, and writes agent Markdown, a span manifest, and an OCR/PII report. PDF bundles also include an owner-only session for restoration. Powers `gaze document clean`. OCR calls the `tesseract` subprocess.
+Extracts PNG/JPG/PDF text, protects it with `gaze-pii`, and writes agent Markdown, a span manifest, and an OCR/PII report. Every bundle also includes an owner-only session for restoration. Powers `gaze document clean`. OCR calls the `tesseract` subprocess.
 
 ## Install
 
@@ -114,12 +114,12 @@ agent/
   report.json     # BundleReport — OCR + PII counts + provenance
 owner/
   manifest.json   # gaze::Manifest — token positions and classes
-  session.json    # PDF only: signed session with original values
+  session.json    # signed session with original values
 ```
 
 Stdout carries a one-line JSON summary so callers can pipe it.
 
-Keep `owner/` out of agent workspaces. For PDFs, use a fresh owner directory:
+Keep `owner/` out of agent workspaces. Use a fresh owner directory:
 cleaning refuses to replace an existing `session.json`. Only macOS and Linux
 support creating this file with owner-only permissions. To restore the exact
 normalized extracted text, send the Markdown body (all bytes after the first
@@ -130,14 +130,14 @@ the generated Markdown header too.
 ## Bundle on-disk shapes
 
 * `agent/clean.md`: Markdown with a short header (`# gaze-document safe
-  bundle`) plus the extracted text after token substitution. For PDFs, the
+  bundle`) plus the extracted text after token substitution. The
   body contains only tokens and ASCII whitespace. Recognized fields keep
   their types; `Custom:document_text` covers unclassified text, including
   headings and ordinary prose. This applies to CLI and MCP output with no opt-out.
   These tokens do not imply a positive PII finding.
 * `owner/manifest.json`: serialized `gaze::Manifest` (re-exported from
   `gaze-types`). It describes the token spans; it does not contain the
-  original values. `gaze restore` uses the PDF session file instead.
+  original values. `gaze restore` uses the session file instead.
 * `agent/report.json`: `BundleReport`. Schema versioned via
   `bundle_version: u32 = 2`; field set is `#[non_exhaustive]` so additive
   fields are SemVer-safe. Includes per-page extraction source
@@ -155,7 +155,7 @@ flowchart LR
     Extract --> Normalize[Repair email spacing]
     Normalize --> Protect[Gaze pipeline]
     Protect --> Agent[Agent: clean.md + report.json]
-    Protect --> Owner[Owner: manifest.json and PDF session.json]
+    Protect --> Owner[Owner: manifest.json and session.json]
 ```
 
 ### Normalization rules
@@ -164,7 +164,7 @@ flowchart LR
 
 ### Brittleness limit
 
-OCR can misread or omit source text. PDF token spans refer to normalized extracted text, not original page glyphs. The same PDF output contract applies whether a page uses OCR or selectable text. Standalone PNG and JPEG inputs still rely on recognizer coverage.
+OCR can misread or omit source text. Token spans refer to normalized extracted text, not original page glyphs. The same output contract applies to PNG, JPEG and PDF inputs, whether a page uses OCR or selectable text.
 
 `pages[].confidence` and `pages[].low_confidence` let callers route pages for review. The threshold defaults to `0.65`; change it with `Pipeline::with_low_confidence_threshold()`. Report new artifacts with synthetic OCR output and the expected repair.
 

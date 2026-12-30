@@ -270,10 +270,10 @@ filter to access legacy rows.
 ## `gaze document clean`
 
 OCR PNG/JPG/PDF with Tesseract, run Gaze, then split the SafeBundle:
-`clean.md`/`report.json` for the agent; `manifest.json` and, for PDFs, `session.json` for the owner.
+`clean.md`/`report.json` for the agent; `manifest.json` and `session.json` for the owner.
 Requires `document`, Tesseract on PATH and pdfium for PDF.
 
-For PDFs, Gaze always replaces all extracted text with tokens, including ordinary
+Gaze always replaces all extracted text with tokens, including ordinary
 prose and headings. You cannot turn this off. A notice goes to stderr so stdout
 remains a single JSON summary.
 
@@ -291,9 +291,9 @@ gaze document clean ./invoice.pdf --agent-out ./agent-bundle/ --owner-out ./owne
 |------|----------|-------------|
 | `--out <PATH>` | Either this or both explicit flags | Convenience shorthand that creates `<PATH>/agent` and `<PATH>/owner`. |
 | `--agent-out <PATH>` | With `--owner-out` | Agent-visible directory for `clean.md` and `report.json`. |
-| `--owner-out <PATH>` | With `--agent-out` | Owner-only directory for `manifest.json` and the PDF session. |
+| `--owner-out <PATH>` | With `--agent-out` | Owner-only directory for `manifest.json` and `session.json`. |
 
-Keep the entire owner directory outside agent workspaces. PDF cleaning requires
+Keep the entire owner directory outside agent workspaces. Cleaning requires
 macOS or Linux and refuses to overwrite `session.json`. This file contains the
 original values. See [Restore cleaned output](../how-to/document/ingest-documents.md#restore-cleaned-output).
 

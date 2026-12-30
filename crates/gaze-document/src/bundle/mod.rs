@@ -12,7 +12,7 @@
 //!
 //! owner_out/
 //!   manifest.json   # gaze::Manifest — token positions and classes
-//!   session.json    # PDF only: owner-only session for gaze restore
+//!   session.json    # owner-only session for gaze restore
 //! ```
 //!
 //! Only `session.json` carries the original values; the manifest describes
@@ -54,7 +54,7 @@ const DEFAULT_LOW_CONFIDENCE_THRESHOLD: f32 = 0.65;
 
 /// Bundle filename written into the agent output directory for tokenized Markdown.
 pub const CLEAN_MARKDOWN_FILE: &str = "clean.md";
-/// Owner-only token span manifest. PDF restoration uses `session.json`.
+/// Owner-only token span manifest. Restoration uses `session.json`.
 pub const MANIFEST_FILE: &str = "manifest.json";
 /// Bundle filename written into the agent output directory for the OCR + PII provenance report.
 pub const REPORT_FILE: &str = "report.json";
@@ -446,14 +446,9 @@ fn clean_with_options(
     // single space inside an email that would otherwise slip past strict
     // recognizers and survive into clean.md.
     let normalized_text = crate::ocr::normalize_ocr_artifacts(&extraction.ocr_result.text);
-    let scope = if kind == InputKind::Pdf {
-        Scope::Conversation("document".into())
-    } else {
-        Scope::Ephemeral
-    };
-    let session = Session::new(scope).map_err(|err| pipeline_err("session", err))?;
+    let session = Session::new(Scope::Conversation("document".into()))
+        .map_err(|err| pipeline_err("session", err))?;
     let (clean_text, manifest) = protect_extracted_text(
-        kind,
         normalized_text,
         &session,
         &[LocaleTag::Global],
@@ -476,9 +471,8 @@ fn clean_with_options(
         options.low_confidence_threshold,
     );
 
-    let snapshot = (kind == InputKind::Pdf)
-        .then(|| session.export())
-        .transpose()
+    let snapshot = session
+        .export()
         .map_err(|err| pipeline_err("session export", err))?;
     write_bundle(
         &absolute_agent_out,
@@ -486,7 +480,7 @@ fn clean_with_options(
         &clean_markdown,
         &manifest,
         &report,
-        snapshot.as_ref(),
+        &snapshot,
     )?;
 
     Ok(SafeBundle::new(
@@ -503,7 +497,6 @@ fn clean_with_options(
 
 #[cfg(feature = "ocr-tesseract")]
 pub(crate) fn protect_extracted_text(
-    kind: InputKind,
     text: String,
     session: &Session,
     locales: &[LocaleTag],
@@ -522,49 +515,42 @@ pub(crate) fn protect_extracted_text(
     let CleanDocument::Text(clean) = doc else {
         return Err(DocumentError::Pipeline("expected a text document".into()));
     };
-    let mut manifest = Manifest::from_spans(spans);
-    let clean = if kind == InputKind::Pdf {
-        // Only primary token spans have provenance. Text between them, including
-        // a high-confidence transcription, has no authority to cross this boundary.
-        let mut output = String::new();
-        let mut covered = Vec::new();
-        let mut end = 0;
-        let mut raw_end = 0;
-        let other = PiiClass::custom("document_text").expect("valid custom class");
-        let mut spans = manifest.spans.into_iter();
-        loop {
-            let next = spans.next();
-            let gap_end = next.as_ref().map_or(clean.len(), |s| s.clean_span.start);
-            let gap = &clean[end..gap_end];
-            if gap.bytes().all(|b| b.is_ascii_whitespace()) {
-                output.push_str(gap);
-            } else {
-                let pos = output.len();
-                output.push_str(
-                    &tx.tokenize(&other, gap)
-                        .map_err(|err| pipeline_err("document text", err))?,
-                );
-                covered.push(EmittedTokenSpan::new(
-                    pos..output.len(),
-                    raw_end..raw_end + gap.len(),
-                    other.clone(),
-                ));
-            }
-            let Some(mut span) = next else { break };
+    // Only primary token spans have provenance. Text between them, including
+    // a high-confidence transcription, has no authority to cross this boundary.
+    let mut output = String::new();
+    let mut covered = Vec::new();
+    let mut end = 0;
+    let mut raw_end = 0;
+    let other = PiiClass::custom("document_text").expect("valid custom class");
+    let mut spans = Manifest::from_spans(spans).spans.into_iter();
+    loop {
+        let next = spans.next();
+        let gap_end = next.as_ref().map_or(clean.len(), |s| s.clean_span.start);
+        let gap = &clean[end..gap_end];
+        if gap.bytes().all(|b| b.is_ascii_whitespace()) {
+            output.push_str(gap);
+        } else {
             let pos = output.len();
-            output.push_str(&clean[span.clean_span.clone()]);
-            end = span.clean_span.end;
-            raw_end = span.raw_span.end;
-            span.clean_span = pos..output.len();
-            covered.push(span);
+            output.push_str(
+                &tx.tokenize(&other, gap)
+                    .map_err(|err| pipeline_err("document text", err))?,
+            );
+            covered.push(EmittedTokenSpan::new(
+                pos..output.len(),
+                raw_end..raw_end + gap.len(),
+                other.clone(),
+            ));
         }
-        manifest = Manifest::from_spans(covered);
-        output
-    } else {
-        clean
-    };
+        let Some(mut span) = next else { break };
+        let pos = output.len();
+        output.push_str(&clean[span.clean_span.clone()]);
+        end = span.clean_span.end;
+        raw_end = span.raw_span.end;
+        span.clean_span = pos..output.len();
+        covered.push(span);
+    }
     tx.commit().map_err(|err| pipeline_err("session", err))?;
-    Ok((clean, manifest))
+    Ok((output, Manifest::from_spans(covered)))
 }
 
 #[cfg(feature = "ocr-tesseract")]
@@ -832,29 +818,24 @@ fn write_bundle(
     clean_markdown: &str,
     manifest: &Manifest,
     report: &BundleReport,
-    snapshot: Option<&gaze::SensitiveSnapshot>,
+    snapshot: &gaze::SensitiveSnapshot,
 ) -> Result<(), DocumentError> {
     let session_path = owner_out.join("session.json");
-    // Serialize cooperating PDF writers so a losing writer cannot replace the
+    // Serialize cooperating writers so a losing writer cannot replace the
     // winning bundle's tokens before exclusive session publication.
-    let _owner_lock = if snapshot.is_some() {
-        let directory = fs::File::open(owner_out)?;
-        directory.try_lock().map_err(std::io::Error::from)?;
-        match fs::symlink_metadata(&session_path) {
-            Ok(_) => {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::AlreadyExists,
-                    "session.json already exists; use a fresh owner directory",
-                )
-                .into())
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-            Err(err) => return Err(err.into()),
+    let owner_lock = fs::File::open(owner_out)?;
+    owner_lock.try_lock().map_err(std::io::Error::from)?;
+    match fs::symlink_metadata(&session_path) {
+        Ok(_) => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "session.json already exists; use a fresh owner directory",
+            )
+            .into())
         }
-        Some(directory)
-    } else {
-        None
-    };
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err.into()),
+    }
 
     // Replace every destination before the session can be reached through a
     // dangling link, even if a later bundle write fails.
@@ -865,13 +846,11 @@ fn write_bundle(
         &serde_json::to_vec_pretty(manifest)?,
     )?;
     replace_output(agent_out, REPORT_FILE, &serde_json::to_vec_pretty(report)?)?;
-    if let Some(snapshot) = snapshot {
-        snapshot
-            .write_owner_file(&session_path, false)
-            .map_err(|err| {
-                std::io::Error::new(err.kind(), format!("cannot publish session.json: {err}"))
-            })?;
-    }
+    snapshot
+        .write_owner_file(&session_path, false)
+        .map_err(|err| {
+            std::io::Error::new(err.kind(), format!("cannot publish session.json: {err}"))
+        })?;
     Ok(())
 }
 
@@ -965,10 +944,8 @@ pub(crate) fn format_clean_markdown(text: &str, kind: InputKind) -> String {
     out.push_str("# gaze-document safe bundle\n\n");
     out.push_str(&format!("Source kind: `{}`\n\n", kind_label(kind)));
     out.push_str("---\n\n");
+    // No trailing newline: the body must restore to the exact extracted text.
     out.push_str(text);
-    if kind != InputKind::Pdf && !text.ends_with('\n') {
-        out.push('\n');
-    }
     out
 }
 
@@ -1182,7 +1159,7 @@ mod tests {
     }
 
     #[test]
-    fn clean_with_mock_backend_preserves_table_cell_context() {
+    fn image_text_that_no_recognizer_matches_is_withheld() {
         let backend = MockBackend {
             spans: vec![
                 span("Field", 20, 10, 0.92),
@@ -1190,7 +1167,7 @@ mod tests {
                 span("Bill", 20, 40, 0.92),
                 span("Jane", 160, 40, 0.92),
                 span("Email", 20, 70, 0.92),
-                // fixture-cited(crates/gaze-document/src/bundle/mod.rs:bundle::tests::clean_with_mock_backend_preserves_table_cell_context)
+                // fixture-cited(crates/gaze-document/src/bundle/mod.rs:bundle::tests::image_text_that_no_recognizer_matches_is_withheld)
                 span("alice@example.invalid", 160, 70, 0.92),
             ],
         };
@@ -1204,18 +1181,20 @@ mod tests {
             .expect("clean succeeds");
 
         assert_eq!(bundle.report.pages[0].column_count, 1);
-        assert!(
-            bundle.clean_markdown.contains("Field\nValue\n\nBill\nJane"),
-            "{}",
-            bundle.clean_markdown
-        );
+        for unrecognized in ["Field", "Value", "Bill", "Jane"] {
+            assert!(
+                !bundle.clean_markdown.contains(unrecognized),
+                "{}",
+                bundle.clean_markdown
+            );
+        }
         assert!(
             bundle.clean_markdown.contains(":Email_"),
             "{}",
             bundle.clean_markdown
         );
         assert!(
-            // fixture-cited(crates/gaze-document/src/bundle/mod.rs:bundle::tests::clean_with_mock_backend_preserves_table_cell_context)
+            // fixture-cited(crates/gaze-document/src/bundle/mod.rs:bundle::tests::image_text_that_no_recognizer_matches_is_withheld)
             !bundle.clean_markdown.contains("alice@example.invalid"),
             "{}",
             bundle.clean_markdown
@@ -1271,11 +1250,11 @@ mod tests {
             .clean_markdown
             .strip_prefix("# gaze-document safe bundle\n\nSource kind: `png`\n\n---\n\n")
             .expect("header prefix present");
-        let bare = body.trim_end_matches('\n').chars().count();
+        let bare = body.chars().count();
         assert!(
             bundle.report.clean_char_count > bare,
             "clean_char_count ({}) must exceed the bare redacted body length ({}) \
-             because the header + appended trailing newline are part of the persisted artifact",
+             because the header is part of the persisted artifact",
             bundle.report.clean_char_count,
             bare,
         );
@@ -1451,10 +1430,9 @@ mod tests {
     }
 
     #[test]
-    fn format_clean_markdown_appends_trailing_newline() {
+    fn format_clean_markdown_keeps_the_body_exact() {
         let md = format_clean_markdown("hello", InputKind::Png);
-        assert!(md.ends_with('\n'));
         assert!(md.contains("Source kind: `png`"));
-        assert!(md.contains("hello"));
+        assert!(md.ends_with("---\n\nhello"), "{md}");
     }
 }

@@ -69,7 +69,7 @@ fn cli_document_clean_split_out_writes_files_to_correct_dirs() {
     assert!(agent.join("report.json").exists());
     assert!(!agent.join("manifest.json").exists());
     assert!(owner.join("manifest.json").exists());
-    assert_eq!(dir_entry_names(&owner), vec!["manifest.json".to_string()]);
+    assert_eq!(dir_entry_names(&owner), ["manifest.json", "session.json"]);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -104,7 +104,7 @@ fn cli_document_clean_out_shorthand_creates_subdirs() {
     assert!(out.join("owner").join("manifest.json").exists());
     assert_eq!(
         dir_entry_names(&out.join("owner")),
-        vec!["manifest.json".to_string()]
+        ["manifest.json", "session.json"]
     );
 }
 
@@ -126,29 +126,35 @@ fn dir_entry_names(path: &std::path::Path) -> Vec<String> {
 #[cfg(unix)]
 #[test]
 fn pdf_owner_can_restore_the_exact_body_after_clean_exits() {
-    check_pdf_bundle(None);
+    check_bundle("synthetic_doc.pdf", None);
+}
+
+#[cfg(unix)]
+#[test]
+fn image_owner_can_restore_the_exact_body_after_clean_exits() {
+    check_bundle("synthetic_image.png", None);
 }
 
 #[cfg(unix)]
 #[test]
 fn pdf_replaces_markdown_link() {
-    check_pdf_bundle(Some("agent/clean.md"));
+    check_bundle("synthetic_doc.pdf", Some("agent/clean.md"));
 }
 
 #[cfg(unix)]
 #[test]
 fn pdf_replaces_report_link() {
-    check_pdf_bundle(Some("agent/report.json"));
+    check_bundle("synthetic_doc.pdf", Some("agent/report.json"));
 }
 
 #[cfg(unix)]
 #[test]
 fn pdf_replaces_manifest_link() {
-    check_pdf_bundle(Some("owner/manifest.json"));
+    check_bundle("synthetic_doc.pdf", Some("owner/manifest.json"));
 }
 
 #[cfg(unix)]
-fn check_pdf_bundle(link: Option<&str>) {
+fn check_bundle(fixture: &str, link: Option<&str>) {
     use std::os::unix::fs::PermissionsExt;
     let tmp = tempdir().unwrap();
     let session = tmp.path().join("owner/session.json");
@@ -157,9 +163,9 @@ fn check_pdf_bundle(link: Option<&str>) {
         std::fs::create_dir(path.parent().unwrap()).unwrap();
         std::os::unix::fs::symlink(&session, path).unwrap();
     }
-    let pdf = fixture_path().with_file_name("synthetic_doc.pdf");
+    let input = fixture_path().with_file_name(fixture);
     if run_document_clean(&[
-        pdf.display().to_string(),
+        input.display().to_string(),
         "--out".into(),
         tmp.path().display().to_string(),
     ])

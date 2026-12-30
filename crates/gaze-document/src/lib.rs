@@ -2,9 +2,9 @@
 //!
 //! `gaze-document` turns a single image (PNG / JPG) or PDF into a
 //! [`SafeBundle`]: tokenized Markdown, a [`gaze::Manifest`] of token spans,
-//! and a structured OCR + PII [`BundleReport`]. PDF bodies contain only tokens
+//! and a structured OCR + PII [`BundleReport`]. Bodies contain only tokens
 //! and ASCII whitespace, even for ordinary prose. To restore the normalized
-//! extracted text, keep the PDF session (`owner/session.json`) private.
+//! extracted text, use the owner session (`owner/session.json`) and keep it private.
 //!
 //! # Quickstart
 //!
