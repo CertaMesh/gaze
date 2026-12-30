@@ -183,8 +183,8 @@ MUTANTS = (
 # labelled value, and the fragment keeps its field. Either suffices, so both are disabled.
 LAYERED_MUTANTS = (
     ("proxy_json_text_fragment_dropped", SERVER, (
-        ("self.discover(input, Some(field)).map(|_| ())",
-         "{ let _ = field; Ok(()) }"),
+        ("_ if !embedded.is_empty() => context.with_field_spans(&embedded),",
+         "_ if !embedded.is_empty() => context,"),
         ("gaze::FieldPiece::Fragment { field, offset } => {\n"
          "                    Some(gaze_types::FieldContext::Fragment {\n"
          "                        field,\n"
