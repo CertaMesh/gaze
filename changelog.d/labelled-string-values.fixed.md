@@ -4,3 +4,4 @@
 - A value right after a JSON escape, such as an email address on a new line of a string, no longer takes the letter of that escape into its token.
 - **Breaking:** `Pipeline::json_text_field_spans` returns a `Result`. It refuses with `ProtectionError::Provenance` when carried documents pass the nesting or size limit, instead of returning no fields.
 - Cleaning JSON documents with many values no longer slows down with the square of their number.
+- Proxy and MCP pipelines with a redaction logger can write more audit rows for one value, because each string is also read with its field name.

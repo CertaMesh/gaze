@@ -46,6 +46,12 @@ Source contract: [`RedactionEntry`](../../crates/gaze-types/src/lib.rs). Storage
 [`docs/explanation/detection/collision-family.md`](../explanation/detection/collision-family.md),
 [`docs/explanation/safety-net/safety-net-modes.md`](../explanation/safety-net/safety-net-modes.md).
 
+Rows record detection attempts, not protected values. The proxy and MCP read each
+string more than once, first to collect values and then to protect it. One value
+can therefore produce several rows, sometimes with different classes, and rows
+stay when the request is later refused. Count manifest entries to count protected
+values.
+
 ### 1.1 `redaction_log` columns
 
 Every row emitted to a [`RedactionLogger`](../../crates/gaze-types/src/lib.rs)
