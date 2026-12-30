@@ -140,7 +140,9 @@ pub(crate) fn json_text_field_spans(
 const MAX_CARRIED_OCCURRENCES: usize = 100_000;
 
 /// Documents may carry documents this many times over. A string that carries one more refuses.
-const MAX_CARRIED_LEVELS: usize = 8;
+/// Backslash escaping doubles with every level, so what a serializer writes never gets this deep.
+/// Escapes spelled `\u005c` grow by a constant instead, and only this limit bounds their work.
+const MAX_CARRIED_LEVELS: usize = 32;
 
 /// Everything located in one text and in the documents it carries, in `text`'s coordinates.
 #[derive(Default)]

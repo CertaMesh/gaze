@@ -693,14 +693,39 @@ fn carried_numbers_keys_and_depth_overruns_refuse() {
             "{document}: {error:?}"
         );
     }
-    let mut deep = r#"{"customer_id":"C-731284"}"#.to_owned();
-    for _ in 0..9 {
-        deep = serde_json::json!({ "body": deep }).to_string();
+}
+
+#[test]
+fn documents_nested_as_deep_as_a_serializer_writes_are_read_and_deeper_ones_refuse() {
+    type Escape = fn(&str) -> String;
+    let (pipeline, active) = stock();
+    let serialized = |text: &str| {
+        let quoted = Value::from(text).to_string();
+        quoted[1..quoted.len() - 1].to_owned()
+    };
+    // This spelling grows by a constant per level, so a small input can nest without end.
+    let spelled = |text: &str| text.replace('\\', r"\u005c").replace('"', r"\u0022");
+    let wrap = |inner: &str| format!(r#"{{"body":"{inner}"}}"#);
+    for (key, value) in [
+        ("customer_id", "C-731284"),
+        ("x", r"alice\u0040example.invalid"),
+    ] {
+        for (escape, levels) in [(serialized as Escape, 12), (spelled as Escape, 32)] {
+            let mut document = format!(r#"{{"{key}":"{value}"}}"#);
+            let mut raw = value.to_owned();
+            for _ in 0..levels {
+                document = wrap(&escape(&document));
+                raw = escape(&raw);
+            }
+            protects_each(&pipeline, &active, &document, &raw);
+            if levels == 32 {
+                assert!(matches!(
+                    refusal(&pipeline, &active, &wrap(&escape(&document))),
+                    ProtectionError::Provenance
+                ));
+            }
+        }
     }
-    assert!(matches!(
-        refusal(&pipeline, &active, &deep),
-        ProtectionError::Provenance
-    ));
 }
 
 #[test]

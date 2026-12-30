@@ -53,7 +53,7 @@ detection input; a range that would split a normalized character is dropped.
 A string value that is itself one strict JSON object or array is a document too:
 Responses `arguments`, a tool message's JSON `content`, or a JSON body stored
 in a string. Its scalars become spans in place of the string, with ranges mapped
-through every level of escaping. Documents may nest eight levels deep. A string
+through every level of escaping. Documents may nest 32 levels deep. A string
 that carries one more level, or that passes the parser's or the shared
 100,000-occurrence limit, refuses with `Provenance`, because its fields would go
 unread. A string that does not parse strictly stays ordinary text, except
