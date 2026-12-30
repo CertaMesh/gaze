@@ -278,6 +278,21 @@ async fn mcp_owned_tokens_and_json_text_arguments_bind_with_stock_core() {
         "owned token keeps its authority: {leaf}"
     );
 
+    // The same inside a JSON-text argument. Expanded, this token's quote would break that JSON.
+    let quoted = session
+        .tokenize(&gaze::PiiClass::custom("password").unwrap(), "ab\"c1234xyz")
+        .unwrap();
+    for (token, rest) in [(&owned, "C-731286"), (&quoted, "C-731288")] {
+        let text = format!(r#"{{"customer_id":"{token} {rest}"}}"#);
+        let sent = dispatch_capture(&pipeline, &chain, &session, json!({ "payload": text }))
+            .await
+            .unwrap_or_else(|error| panic!("owned token in JSON text: {error:?}"));
+        let payload = sent["payload"].as_str().unwrap();
+        assert!(!payload.contains("7312"), "{payload}");
+        assert!(payload.contains(token), "{payload}");
+        serde_json::from_str::<Value>(payload).expect("payload stays JSON");
+    }
+
     // Fresh sessions: no earlier bound value may protect these through the repeat sweep, which
     // also skips values as short as `E-7`: only their own label protects them.
     let sent = dispatch_capture(
