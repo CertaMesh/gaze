@@ -605,7 +605,7 @@ key. Keys compare after the shared detection normalization (fullwidth folded,
 default-ignorable code points such as U+200B removed), then without case, `_`,
 `-`, `.` and whitespace. A string whose whole text strictly parses as one JSON
 object or array, such as an OpenAI tool call's `arguments`, binds its own keys
-the same way, up to eight nested levels. `value_shape` is closed:
+the same way, up to 32 nested levels. `value_shape` is closed:
 `identifier` means at least one digit, at most 40 bytes and four alphanumeric
 groups. Such a string is `Protected` as a whole leaf; any other string under
 the label is possibly sensitive and follows [`[outcomes]`](#outcomes-optional);

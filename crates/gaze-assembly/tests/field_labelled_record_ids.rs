@@ -693,12 +693,29 @@ fn carried_numbers_keys_and_depth_overruns_refuse() {
             "{document}: {error:?}"
         );
     }
-    let mut deep = r#"{"customer_id":"C-731284"}"#.to_owned();
-    for _ in 0..9 {
-        deep = serde_json::json!({ "body": deep }).to_string();
+}
+
+#[test]
+fn documents_nested_as_deep_as_a_serializer_writes_are_read_and_deeper_ones_refuse() {
+    let (pipeline, active) = stock();
+    let record = r#"{"customer_id":"C-731284"}"#;
+    let mut serialized = record.to_owned();
+    for _ in 0..12 {
+        serialized = serde_json::json!({ "body": serialized }).to_string();
     }
+    protects_each(&pipeline, &active, &serialized, "C-731284");
+    // This spelling grows by a constant per level, so a small input can nest without end.
+    let wrap = |inner: &str| {
+        let inner = inner.replace('\\', r"\u005c").replace('"', r"\u0022");
+        format!(r#"{{"body":"{inner}"}}"#)
+    };
+    let mut spelled = record.to_owned();
+    for _ in 0..32 {
+        spelled = wrap(&spelled);
+    }
+    protects_each(&pipeline, &active, &spelled, "C-731284");
     assert!(matches!(
-        refusal(&pipeline, &active, &deep),
+        refusal(&pipeline, &active, &wrap(&spelled)),
         ProtectionError::Provenance
     ));
 }
