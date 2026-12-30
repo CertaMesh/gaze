@@ -208,6 +208,26 @@ tokenize are unaffected.
 
 Manifests and snapshots are unchanged; older manifests still restore.
 
+### Action required: expect refusals for JSON values Gaze cannot replace
+
+Gaze now reads JSON values together with their field names, also in documents
+stored inside string values such as tool arguments. It tokenizes detected
+strings in place. Where it cannot replace a detected value, it refuses the
+document or request:
+
+- `json_number_no_text_only_path`: a field name identifies a number, for example
+  a phone number sent as a JSON number. Send the value as a string.
+- `no_safe_rendering`: a JSON object key on the OpenAI or Gemini proxy routes
+  matches a rule, such as an email address used as a key. Move the value out of
+  the key.
+- OpenAI Responses requests refuse when tool arguments or tool output contain a
+  labelled value, because that route does not rewrite them.
+- `Provenance`: a document nests more than 32 strings deep, or more than 128
+  objects or arrays deep, or passes the size limits for carried documents.
+
+Test representative requests before you switch traffic. Manifests and snapshots
+are unchanged; older manifests still restore.
+
 ### Action required: declare the tools whose proxy arguments restore
 
 Proxy restore is now sink-scoped, like the MCP bridge. Before, the proxy restored
