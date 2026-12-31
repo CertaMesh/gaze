@@ -84,7 +84,7 @@ let bundle = gaze_document::clean(
 // Tokenized Markdown safe to hand to an LLM.
 let _ = &bundle.clean_markdown;
 
-// Restorable manifest — pair with a `gaze::Session` to round-trip.
+// Token positions and classes. Restoring needs the `gaze::Session` as well.
 let _ = &bundle.manifest;
 
 // Provenance: per-page extraction confidence + PII counts.

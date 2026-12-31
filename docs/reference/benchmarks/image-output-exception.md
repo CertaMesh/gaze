@@ -85,14 +85,14 @@ no scored case, so they are not measured:
 
 - `card_twin_transaction_json` has one image, which OCR misread.
 - `invisible_card_twin`, `invisible_tax_twin` and `card_twin_grouped_ref_csv`
-  cannot be drawn, for the reasons given in the
+  are not in the test set, for the reasons given in the
   [PDF exception](pdf-output-exception.md#measured-results).
 
 Every other check passed on both paths and under both contracts. These cover all
 2,235 images, including the misread ones:
 
-- Neither side refused an image, and every image restores exactly with a valid
-  manifest.
+- Neither side refused an image. With this change, every image restores exactly
+  with a valid manifest.
 - No extracted text is visible in the new image output, and nothing the base hid
   is now uncovered.
 - All 2,227 PDFs and all 44 text, JSON, session-file and daemon controls give the
@@ -101,7 +101,8 @@ Every other check passed on both paths and under both contracts. These cover all
 ## Text results are unchanged
 
 The regular benchmark, layers C, A, D and R, ran once on each side with the same
-policy, seed and Mac. All 50,887 observation records are identical. Under
+policy, seed and Mac. The benchmark program does not include the document code, so
+both builds are byte-identical, and so are all 50,887 observation records. Under
 scored-label contracts v2 and v1, every layer total is equal, including refusals,
 and so are all 15 credit guard families. The gate therefore reports no gain for
 text input, as expected when nothing changes.

@@ -62,7 +62,7 @@ and these server arguments:
 
 The installer also updates a marker-fenced AGENTS.md section: route sensitive
 reads through Gaze, treat tokens as placeholders, never invent originals, and
-retain `manifest_id` for restore. This guidance is not a security boundary;
+retain `manifest_id`, which identifies the call record. This guidance is not a security boundary;
 server-side `PiiEnvelope::dispatch` enforces it.
 
 Use `--dry-run` to inspect the install summary without writing:
@@ -156,9 +156,10 @@ with tokens, and returns the same response shape:
 {"path":"./invoice.pdf"}
 ```
 
-The response includes `{ clean_markdown, manifest_id, file_metadata }`. Preserve
-`manifest_id` for authorized restore flows; do not ask the model to infer the
-original values from tokens.
+The response includes `{ clean_markdown, manifest_id, file_metadata }`.
+`manifest_id` identifies the call record. It cannot restore values: `gaze mcp serve`
+keeps the mappings only until the connection ends. Do not ask the model to infer
+the original values from tokens.
 
 ## Next steps
 

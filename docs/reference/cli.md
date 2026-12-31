@@ -335,9 +335,13 @@ Cargo install omit MCP. Check with `gaze mcp --help`.
 `gaze_read_text` accepts already-extracted text. `gaze_read_file` accepts a
 PNG, JPG, or PDF path and replaces all extracted text with tokens, through the
 same `PiiEnvelope::dispatch` ordering as custom tools. Responses include
-`clean_markdown`, `manifest_id`, and `file_metadata`. The original text stays in
-the server's memory and is lost when the connection ends. Use
-[`gaze document clean`](#gaze-document-clean) if you need to restore it later.
+`clean_markdown`, `manifest_id`, and `file_metadata`.
+
+For `gaze_read_file`, the extracted text stays in the server's memory and is
+lost when the connection ends. Use [`gaze document clean`](#gaze-document-clean)
+if you need to restore it later. For `gaze_read_text`, the call record in the
+manifest directory contains the submitted text with only detected values
+replaced, so keep that directory private.
 
 See [`docs/explanation/mcp/mcp-runtime.md`](../explanation/mcp/mcp-runtime.md) for the
 runtime contract.
