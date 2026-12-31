@@ -72,3 +72,24 @@ assembly. See the [rulepack reference](../../reference/policy.md#rulepack-recogn
 - Dictionaries and locale gating: match against a tenant word list, or restrict a
   recognizer to specific locales. See the [policy reference](../../reference/policy.md) and
   the [locale chain](../../explanation/policy/locale-chain.md).
+
+## Protect titles and professions in support tickets
+
+If your support policy treats a title or profession as identifying context, copy
+[support-names.toml](support-names.toml) to your machine. In the policy generated
+by `gaze setup`, add `paths = ["/absolute/path/to/support-names.toml"]` under
+`[policy.rulepacks]` using the file's actual path. Keep `bundled` intact. If `paths`
+already exists, append the file to it. Keep tokenization enabled for `name` and
+`custom:profession`.
+
+`Anwalt Dr. Erika Beispiel ruft an. Der Anwalt wartet.` becomes
+`<Custom:profession_1> <Name_1> ruft an. Der Anwalt wartet.` (session prefixes
+omitted). The first token restores `Anwalt Dr.` and the second restores `Erika
+Beispiel`. Gaze can replace repeated copies of `Anwalt Dr.` in the same session
+without learning `Anwalt` as a separate value.
+
+The rule requires a listed profession, `Dr.`, `Prof.` or `Prof. Dr.`, and two
+capitalized name parts on one line. Edit `locale.professions` to change the list.
+The rule skips untitled names and single surnames. It can mistake headings for
+names or cover only part of a longer name. [Evaluate](../evaluate-annotated-data.md)
+both identifying and harmless examples before enabling the file.

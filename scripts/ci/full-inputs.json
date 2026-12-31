@@ -266,6 +266,7 @@
     "docs/how-to/mcp/set-up-mcp-bridge.md",
     "docs/how-to/policy/custom-recognizers.md",
     "docs/how-to/policy/policy-examples.md",
+    "docs/how-to/policy/support-names.toml",
     "docs/how-to/proxy/set-up-proxy.md",
     "docs/how-to/rust-library.md",
     "docs/reference/README.md",
