@@ -19,7 +19,7 @@ raw input or backtraces into caller logs.
 Install from crates.io:
 
 ```console
-$ cargo install gaze-cli --version 0.17.0
+$ cargo install gaze-cli --locked --version 1.0.0-beta.1
 ```
 
 Build from the workspace root:
@@ -326,11 +326,12 @@ is text/Markdown only; OCR/PDF/image ingestion stays with `gaze document`.
 ## MCP installation
 
 The `mcp` feature embeds the rmcp stdio server into the `gaze` binary and
-registers `gaze-document` tools. The release workflow enables it, but the
-v0.17.0 binaries and default Cargo install omit it. To build it from source:
+registers `gaze-document` tools. Release binaries from v1.0.0-beta.1 on include
+it; the v0.17.0 binaries and a default Cargo install omit it. To build it from
+source:
 
 ```console
-$ cargo install gaze-cli --version 0.17.0 --features mcp
+$ cargo install gaze-cli --locked --version 1.0.0-beta.1 --features mcp
 $ gaze mcp install --client=claude-code
 $ gaze mcp doctor
 ```

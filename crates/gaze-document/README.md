@@ -12,13 +12,13 @@ Extracts PNG/JPG/PDF text, protects it with `gaze-pii`, and writes agent Markdow
 
 ```toml
 [dependencies]
-gaze-document = "0.17.0"
+gaze-document = "1.0.0-beta.1"
 ```
 
 ### CLI
 
 ```bash
-cargo install gaze-cli --version 0.17.0 --features document
+cargo install gaze-cli --locked --version 1.0.0-beta.1 --features document
 ```
 
 The `document` feature is opt-in on `gaze-cli` so the default install stays

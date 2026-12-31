@@ -16,6 +16,10 @@ silent runtime mismatches. The
 [API stability and semver policy](docs/reference/api-stability.md) lists what
 stays stable from 1.0.
 
+The 1.0.0 prereleases, starting with 1.0.0-beta.1, preview that promise. A
+later 1.0.0 prerelease may still change a stable surface; each change is listed
+here. The promise binds from the final 1.0.0.
+
 Upgrades must preserve reliability, reversibility, agentic fit, trust and
 integration ease. Older minor-version manifests must restore on newer minors;
 there are no exceptions.
@@ -29,7 +33,14 @@ This is a critical defect. Never re-tokenize stored manifests to migrate.
 
 ---
 
-## v0.17.x → unreleased
+## v0.17.x → v1.0.0-beta.1
+
+Cargo selects a prerelease only when you name it, for example
+`gaze-pii = "=1.0.0-beta.1"` or
+`cargo install gaze-cli --locked --version 1.0.0-beta.1`. A requirement such
+as `gaze-pii = "0.17"` keeps resolving to v0.17. Pin the beta exactly with `=`
+and install with `--locked`: a plain `"1.0.0-beta.1"` also matches later
+betas, which may still change stable surfaces.
 
 ### Upgrade order
 
@@ -77,8 +88,27 @@ can surface as `Runtime` instead. To diagnose either generic error, set
   there at runtime. Extra `.safetensors` files also cause a refusal because OPF
   opens every weight shard in the directory.
 
-Gaze reads the full checkpoint before each OPF launch, including subsequent
-documents in a batch. Detection output with the pinned checkpoint does not change.
+The CLI reads the full checkpoint, including the 2.8 GB `model.safetensors`,
+before each OPF launch, including subsequent documents in a batch, so each OPF check
+starts more slowly than in v0.17. Detection output with the pinned checkpoint
+does not change.
+
+### Behavior change: more memory on busy servers
+
+The Nym safety net now scores a request's windows on two worker threads, and
+Nym runs from concurrent requests no longer wait for each other. On the F8
+laptop envelope this cuts p99 turn latency by 204 ms for 133 MB more resident
+memory. A server that handles several requests at once can use more
+memory than with v0.17. Measure your peak resident memory before you switch
+traffic. The CLI, daemon and proxy have no setting for the worker count;
+library callers can lower it with `NymConfig::with_window_workers`, or with
+`GAZE_NYM_WINDOW_WORKERS` through `NymConfig::from_env`.
+
+### Known limitation: re-cleaning misses its target
+
+Re-cleaning a whole conversation takes about 2.9 seconds at p95 on the F8
+laptop envelope, against a 2-second target. Faster re-cleaning is planned after
+v1.0.
 
 ### Action required: build with Rust 1.100 or later
 

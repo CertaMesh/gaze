@@ -21,7 +21,7 @@ occurrences, and pre-existing token literals containing raw values are denied. C
 
 ```toml
 [dependencies]
-gaze-token-bridge = "0.17.0"
+gaze-token-bridge = "1.0.0-beta.1"
 ```
 
 ## Local demo (try it)

@@ -18,6 +18,11 @@ const README_VERSION_CHECK_TESTS: &[BehavioralTest] = &[
         target: BehavioralTarget::Bin("xtask"),
         name: "readme_version_check::tests::readme_version_check_rejects_mismatched_fixture",
     },
+    BehavioralTest {
+        package: "xtask",
+        target: BehavioralTarget::Bin("xtask"),
+        name: "readme_version_check::tests::readme_version_check_covers_prereleases",
+    },
 ];
 
 pub fn run() -> Result<()> {
@@ -170,15 +175,13 @@ fn collect_colon_versions(
 }
 
 fn looks_like_workspace_version(value: &str) -> bool {
-    let Some(rest) = value.strip_prefix("0.") else {
-        return false;
-    };
-    let mut parts = rest.splitn(3, '.');
+    let mut parts = value.splitn(3, '.');
+    let digits = |part: &str| !part.is_empty() && part.chars().all(|ch| ch.is_ascii_digit());
     matches!(
-        (parts.next(), parts.next()),
-        (Some(minor), Some(patch))
-            if !minor.is_empty()
-                && minor.chars().all(|ch| ch.is_ascii_digit())
+        (parts.next(), parts.next(), parts.next()),
+        (Some(major), Some(minor), Some(patch))
+            if digits(major)
+                && digits(minor)
                 && patch.chars().next().is_some_and(|ch| ch.is_ascii_digit())
     )
 }
@@ -264,5 +267,21 @@ container image: gaze-document:0.8.0
         assert_eq!(mismatches.len(), 2);
         assert_eq!(mismatches[0].found, "0.7.2");
         assert_eq!(mismatches[1].found, "0.8.0");
+    }
+
+    #[test]
+    fn readme_version_check_covers_prereleases() {
+        let readme = r#"
+gaze-document = "0.17.0"
+gaze-document = "1.0.0-beta.1"
+gaze-document = "1.0.0-beta.2"
+container image: gaze-document:1.0.0
+"#;
+
+        let found: Vec<_> = validate_readme_versions("gaze-document", "1.0.0-beta.2", readme)
+            .into_iter()
+            .map(|mismatch| mismatch.found)
+            .collect();
+        assert_eq!(found, ["0.17.0", "1.0.0-beta.1", "1.0.0"]);
     }
 }

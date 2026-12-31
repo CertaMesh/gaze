@@ -372,6 +372,749 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `render_benchmark_doc.py --check` now verifies every one. Publish a new
   scorecard with `scripts/bench/bench_json.py compress`.
 
+## [1.0.0-beta.1] - 2027-01-05
+
+v1.0.0-beta.1 previews the 1.0 contract: output is restorable or refused,
+never one-way unless a policy chooses a one-way action such as `redact` or
+`generalize`, and proxy restore reaches only the tools you declare. The [API stability and semver policy](docs/reference/api-stability.md)
+states what stays stable; it binds from the final 1.0.0. Cargo installs this
+prerelease only when you name its version; install it with `--locked` so a later
+beta does not replace its dependencies. Read [UPGRADE.md](UPGRADE.md) before
+upgrading from v0.17.
+
+### Highlights
+
+- The safety-net default is `resolve` with a `refuse` fallback. A residual the
+  nets flag but Gaze cannot tokenize now refuses the document instead of
+  writing a one-way `[REDACTED:<class>]` marker.
+- Proxy restore is sink-scoped: tool-call arguments restore only for tools
+  listed in `[proxy].restore_tools`.
+- `gaze document clean` and the MCP `gaze_read_file` tool replace all text
+  extracted from PDFs and PNG and JPG images with reversible tokens, so agents
+  see almost no ordinary document text.
+- Release binaries include MCP, and a Linux arm64 binary joins the macOS arm64
+  and Linux x86-64 builds.
+- All crates require Rust 1.100 or later.
+
+### Known limitations
+
+- PDF and image output hides ordinary prose and headings along with personal
+  data, so an agent cannot read or summarize a document. There is no opt-out.
+- [1.0 known limitations](docs/reference/known-limitations-1.0.md) lists the
+  remaining cases that the final 1.0.0 is planned to fix.
+- Nym runs from concurrent requests no longer wait for each other. On the F8
+  laptop envelope two window workers cut p99 turn latency by 204 ms for 133 MB
+  more resident memory; a server handling several requests at once can use
+  more memory than with v0.17.
+- Each Privacy Filter (OPF) launch from the CLI first reads its 2.8 GB
+  `model.safetensors` to check the pinned digest, so OPF checks start more
+  slowly.
+- Re-cleaning a whole conversation takes about 2.9 seconds at p95 on the laptop
+  envelope, against a 2-second target. Faster re-cleaning is planned after
+  v1.0.
+- Anthropic requests that contain bare identifiers such as `toolu_1` can be
+  refused with HTTP 502 `InvalidToken` before dispatch (#994). Nothing reaches
+  the provider. Four supported-workflow cells are affected.
+- The Nym [training-data licence review](docs/explanation/safety-net/safety-nets.md#licence-review-open)
+  is still open.
+
+### Changed
+
+- The built-in rmcp HTTP transport refuses `Frontend::serve` with a single host,
+  which every caller would share, and returns
+  `RmcpFrontendError::SharedHttpHost`. Use `RmcpFrontend::serve_conversations`.
+- A labelled JSON number now refuses, typed, instead of leaking or becoming an
+  unquoted token: `Untransformable` with `json_number_no_text_only_path` (CLI
+  exit 8, no output). A repeat of a bound ID that is or overlaps a JSON number
+  or object key (`-731284`, `731284.5`, `"C-731284:EUR"`) refuses the same way
+  (`no_safe_rendering` for a key).
+- Anthropic `tool_use.input` numbers are admitted when nothing detects them and
+  forwarded with their original spelling; previously every number refused with
+  `UnsupportedRequestSurface`. Other detections in a number still refuse.
+- `[outcomes] possibly_sensitive` now takes effect: a labelled string that is
+  not identifier-shaped is protected by default, refused, or passed with an
+  audit row. Audit rows record the outcome, its reason and the field's depth and
+  evidence for field-bound winners, refusals and passes.
+- `ProtectionError::Untransformable` gains `others`, every further refused field
+  in document order, direct and repeat refusals alike. Exhaustive constructions
+  must add it (0.x breaking).
+- A refused possibly sensitive value keeps its `possibly_sensitive` outcome and
+  reason in the audit row. Every refusal row carries
+  `provenance_stage = "primary_pipeline.outcome_refusal"`.
+- `field_labelled` rulepack validation rejects generic labels in any normalized
+  spelling, such as fullwidth `ｉｄ` or `customer‐id` with a Unicode dash.
+- The library `pseudonymize` text path passes the same document field context
+  as every text clean.
+- Daemon v2 `clean_blocks` reuses the committed result of an unchanged block
+  when nothing learned since the last commit can reach it, so a warm turn no
+  longer re-cleans the whole conversation. Responses stay byte-identical to a
+  full clean; `cache_hit` can now be `true`. Reuse is off for `resync`, with
+  `--audit-db`, and for a request that adds or changes no block. Retained
+  results count against the v2 state budget.
+- Release binaries now include the `mcp` feature, so `gaze mcp install`,
+  `doctor`, `serve` and `bridge` work without a source build. The release
+  smoke test runs a stdio `gaze mcp serve` call. On macOS arm64 the binary
+  grows from 47.2 MB to 54.6 MB, with no new linked libraries.
+- `HostCallContext` gains a `conversation` field. Struct literals must set it
+  or use `..Default::default()`.
+- `gaze mcp serve` scopes its Session to the stdio connection and shares only
+  the resident pipeline and tool registry.
+- MCP tool results include the fixed `resultType: "complete"` discriminator
+  for protocol 2026-07-28 and newer. Direct serialization of rmcp results also
+  includes it; rmcp omits it for older negotiated protocol versions. Tool-error
+  content still exposes only the stable error class.
+- Caller record values too short for safe matching now refuse the entire call
+  in `gaze clean`, daemon v1 and v2, embedded MCP host context, and Rust library
+  assembly. Library enforcement is the default and returns the typed
+  `BuildError::Untransformable`. The closed
+  reason is `caller_value_too_short`; clean exits with code 8 and no output.
+  Previously these values were skipped. Owner-side `gaze eval` remains an
+  explicit observer and measures with a value-free warning.
+  `dictionary_bundle_from_context` and `DictionaryBundleExt::from_context` now
+  return `Result<DictionaryBundle, UntransformableReason>` and refuse rejected
+  caller values too. Callers must propagate the result before using a bundle.
+- Proxy adapters return `RequestSurfaces` and attach parsed scalar provenance to
+  string leaves. The Anthropic codec and MCP also pass field context to detection.
+  This adds metadata only. No production recognizer consumes the field context.
+- The strict span-preserving JSON parser moved from the Anthropic codec into
+  `gaze_types::json_tree`; the codec's behaviour is unchanged. Text cleans
+  (`gaze clean`, the daemon, `RawDocument::Text`) now pass field spans for a
+  document that strictly parses as a JSON object or array, plus the context
+  JSON `fields` map as caller-declared fields. Metadata only: output is unchanged.
+- `FieldPath` shares ancestor storage. `segments()` returns borrowed segment
+  references. Proxy `CoveragePath` materializes its legacy spelling on demand.
+  Numeric leaves remain under existing admission rules without an unused inventory.
+  See UPGRADE.md for custom-adapter migration steps.
+- [bundle-tokenization-drift] The `secrets` snapshot records rulepack version
+  0.3.0; existing fixture detections remain identical while private-key and
+  issuer-credential coverage expands.
+- [bundle-tokenization-drift] The `secrets` snapshot records rulepack version
+  0.2.0. Its existing fixture detections remain unchanged.
+- Audit readers and writers now share the same code tables for actions, conflict tiers, document kinds and fallback reasons. Existing spellings and conflict tier order stay the same.
+- Audit JSON now uses one ordered list to count and write fields. Existing field names, order, nulls and omissions stay the same.
+- Audit entries read the field depth directly without collecting the path's keys. The audit format stays the same.
+- Daemon v2 now reuses unaffected history with `--audit-db` when a block is
+  added or changed. Reused blocks still get fresh audit rows. The daemon
+  rescans history with the OpenAI Privacy Filter or `--safety-net-registry`,
+  or when results and audit metadata exceed the session cache budget.
+- Changelog entries now live in per-PR fragments under `changelog.d/`, so
+  parallel PRs no longer conflict on `CHANGELOG.md`. The release PR runs
+  `scripts/release/changelog.py assemble` to move them into the version
+  section, and tag jobs refuse to publish while a fragment is left.
+  `bundle-tokenization-drift --verify-ack` accepts its acknowledgement line in
+  a `changed` fragment.
+- `gaze clean` now applies flags directly to a copy of the loaded policy. Flag precedence and defaults stay the same.
+- The CLI now selects the error name, exit status and permitted diagnostic fields together. Existing error codes and JSON field order stay the same.
+- The crates.io publish workflow now waits for the release's fresh-install check to pass on every target before it publishes, so crates can no longer ship ahead of a failing packaged install.
+- **Breaking:** `ProtectionError` can no longer be cast to an integer. The
+  numeric values of existing `BoundedRestoreError`, `LabelledValueScanReason`
+  and `ProxyErrorCode` variants changed. Match named variants instead of
+  persisting Rust enum casts. Exhaustive matches need an arm for the new
+  `ProxyErrorCode::ProviderOriginPii` and `BuildError::Untransformable`.
+- Comparing structured field paths no longer builds two temporary lists of field names. Serialized paths retain their root-to-leaf order.
+- **Breaking:** every class the shipped rulepacks emit is now a first-class
+  `PiiClass` variant (`Phone`, `Iban`, `PostalCode`, `CreditCard` and 25 more),
+  and collision-family classes are `PiiClass::Ambiguous(family)`. `PiiClass`
+  is now `#[non_exhaustive]`: a `match` on it needs a wildcard arm, and minor
+  releases may add a variant for each newly shipped class. Parsing a shipped
+  name such as `custom:phone` yields its variant, and
+  `PiiClass::Custom("phone")` compares equal to `PiiClass::Phone`. Token
+  labels, audit and policy names, safety-net `raw_label` values, serde and
+  stored manifests keep their `custom:` spelling unchanged. The new
+  `shipped-class-coverage` xtask gate fails when a bundled recognizer emits a
+  class without its own variant.
+- **Breaking:** `Debug` output of `PiiClass` changed. `Custom("phone")` now
+  prints `Phone`, which affects `{:?}` assertions and error messages that use
+  `Debug`. Stored and wire spellings are unchanged; `legacy_debug_label()`
+  returns the old spelling.
+- Equal `PiiClass` values can differ on `as_custom_name()`:
+  `Custom("family:x") == Ambiguous("x")`, but construction normalizes, so
+  callers should use `as_family_name()` and `legacy_custom_name()` rather than
+  matching on variants.
+- **Breaking:** `SafetyNetRefusalReason`, `NymLabel`, `SafetyNetPolicyBackend`,
+  `RegistryBuildError` and `ManifestSweepError` are now `#[non_exhaustive]`, so
+  1.x releases can add variants. A `match` on them outside their crate needs a
+  wildcard arm that fails closed; UPGRADE lists the fallback for each. Detection
+  output, serde, wire and audit spellings are unchanged.
+- `gaze index ingest` reports a safety-net fallback refusal the way `gaze clean`
+  does: `{"error":"SafetyNetFallback","exit":3,"reason":"safety_net_fallback_<reason>"}`
+  instead of a `SafetyNetConfig` error with free-text detail. The exit code
+  stays 3.
+  `gaze_token_bridge::BridgeError` gains a `SafetyNetFallback` variant carrying
+  the closed reason.
+- **Breaking:** `gaze index ingest` reports its remaining refusals with the same
+  typed errors as `gaze clean` instead of free-text detail. An untransformable
+  value exits 8 with `{"error":"Untransformable",...}` (was `PolicyConfig`,
+  exit 2), and a failing safety net exits 3 with
+  `{"error":"SafetyNet","exit":3,"variant":"<variant>"}` (was `SafetyNetConfig`
+  with a `detail` string). `gaze_token_bridge::BridgeError` is now
+  `#[non_exhaustive]` and gains `Untransformable`, `SafetyNet` and
+  `SafetyNetSuspects { count }`, which replace the matching `Session` strings.
+  Detection output is unchanged.
+- The benchmark guide explains how to count fully protected documents separately from harmless controls using saved v0.17.0 results.
+- The Nym safety net now runs with four ONNX Runtime intra-op threads by
+  default instead of one, which cuts its share of a warm daemon turn by about
+  a third. Piece scores are bit-identical across thread counts; the proof is in
+  `docs/reference/benchmarks/gates/nym-intra-threads/`. Lower the count with
+  `--nym-intra-threads` on `gaze clean`, `daemon` and `eval`, or with
+  `GAZE_NYM_INTRA_THREADS` for `NymConfig::from_env` in the library.
+- `gaze_types::SafetyNetRefusalReason` gains `NymLicensePlateDigitRunV1`.
+  Exhaustive matches must add it (0.x breaking).
+- The Nym safety net now scores a request's uncached windows on two worker
+  threads that share one ONNX Runtime session, instead of one window at a time.
+  Nym runs from concurrent requests no longer wait for each other either, so a
+  server that handles several requests at once can use more memory than
+  before. On the F8 laptop envelope this cuts a warm daemon turn's p50 by about
+  60 ms and its p99 by 204 ms, for 133 MB more resident memory. Piece scores
+  are bit-identical at 1, 2 and 4 workers; the proof is in
+  `docs/reference/benchmarks/gates/nym-window-workers/`. Set the count with
+  `NymConfig::with_window_workers`, or with `GAZE_NYM_WINDOW_WORKERS` for
+  `NymConfig::from_env` in the library.
+- The F8 laptop steady-RSS budget rises from 1.2 GB to 1.35 GB by a dated
+  amendment in `docs/reference/benchmarks/f8-budgets.json`, to pay for the
+  second window worker. Every other budget is unchanged.
+- The F8 release gate is now `scripts/perf/f8_envelope.py gate base.json
+  candidate.json`, which judges a candidate receipt against its `main` base
+  receipt. For 1.0 the laptop re-clean p95 is report-only against its
+  unchanged 2,000 ms target, which every measured build misses; the gate
+  instead requires the candidate's re-clean p95 to be no worse than the base's.
+  Every other laptop budget still gates the candidate on its own.
+- The F8 gate now rejects a receipt with a zero or negative steady or peak RSS, or
+  a peak below steady, on either side of a pair, before judging any budget. The
+  laptop envelope's machine description names the foreign CPU quiet rule.
+- `gaze document clean` and the MCP `gaze_read_file` tool now withhold all PDF
+  text from agent-visible output. Headings and ordinary prose become reversible
+  tokens, like recognized values. PDF bundles add an owner-only `session.json`
+  that `gaze restore --session-file` uses to restore the extracted text.
+  Cleaning a PDF again needs a fresh owner directory, because Gaze refuses to
+  replace an existing `session.json`.
+- The quickstart keeps the restore session out of `clean.json` and shows how to restore an edited reply and reject an unknown token.
+- Breaking: proxy restore is sink-scoped, like the MCP bridge. The assistant
+  text the client shows its user restores; a tool call's arguments restore only
+  for tools declared with `[proxy] restore_tools` or
+  `ProxyConfig::with_restore_tools`. Undeclared tools' arguments, tool results,
+  documents, reasoning and Gemini thought summaries keep their tokens, so a
+  placeholder the model writes there cannot pull an original into an undeclared
+  tool or service. `PiiSurface` gains a `sink` field (`RestoreSink`), and
+  `ProviderAdapter` gains `sse_event_tool_calls`.
+- Gaze now formats substitution refusals from their existing reason codes, keeping diagnostic text and codes in sync.
+- Daemon v2 keeps one NER and Nym inference cache across the stabilization
+  passes of a request, so a later pass reuses the model output for a block
+  whose input is unchanged instead of running the models again. A warm turn
+  runs each model window once instead of twice. Responses are byte-identical.
+  `perf-timers` builds now also report per-request timings for v2 requests.
+- **Breaking:** the safety-net default is now `resolve` with the new `refuse`
+  fallback (`SafetyNetFallback::Refuse`, `--safety-net-fallback refuse`) in
+  `SafetyNetPolicy::default()`, `gaze clean`, `gaze daemon`, `gaze eval`, and
+  `gaze index ingest --on-residual`. `refuse` runs every reversible step the
+  `redact` fallback runs and rejects the document with
+  `Error::SafetyNetFallback` where `redact` wrote a one-way
+  `[REDACTED:<class>]` marker, and where a residual the nets flag could not be
+  tokenized (including a sub-word or a finding only the final re-scan sees)
+  would otherwise ship. One-way markers now require an explicit `redact`.
+  Other surfaces on the default: `CorpusIngestor::with_safety_net_resolution`
+  and the `gaze setup` doctor's Nym and DOB checks. The proxy's routing probe
+  keeps `redact`, so a residual there is still reported as unsurfaced PII
+  (HTTP 422). This is the 1.0 standard profile: output is restorable or
+  refused, never one-way, unless a caller chooses `redact`.
+- **Breaking:** any safety-net fallback refusal is now a typed error instead of
+  the generic `Pipeline` error: `gaze clean` and `gaze eval` print
+  `{"error":"SafetyNetFallback","exit":3,"reason":"safety_net_fallback_<reason>"}`,
+  and `gaze daemon` (JSONL v1 and v2) answers `"error":"SafetyNetFallback"` with
+  the same closed `reason`. Exit code 3 is unchanged.
+- The release fresh-install check no longer tolerates the Anthropic proxy refusing a message that holds both a name and an IBAN (#977, fixed in #982). That request must now be tokenized upstream and restored exactly on every release target.
+- **Breaking:** All Gaze crates now require Rust 1.100 or later, including the dashboard. Source consumers on older minor versions must upgrade; the repository and CI pin Rust 1.100.1. Prebuilt binaries do not require Rust.
+
+### Removed
+
+- The `gaze-model-setup` crate is folded into `gaze-cli`, its only consumer.
+  `gaze setup` installs and verifies the same pinned NER, Nym and GLiNER DOB
+  bundles through the CLI `setup` feature. The workspace now publishes 14
+  crates; `gaze-model-setup` receives no further releases.
+- **Breaking:** `gaze_recognizers::NerDetector` no longer implements
+  `gaze_types::Detector`, so the legacy NER path that panicked on a backend
+  failure and ignored the score threshold is gone. `NerDetector::load`,
+  `load_with_options`, `locale`, `backend_kind` and `recognizer_version_id`
+  are no longer public.
+  Register `NerRecognizer` instead; it owns the threshold and returns backend
+  failures as typed errors. NER detection output is unchanged.
+
+### Security
+
+- Person-linked record IDs in structured fields no longer leak. Bundled `core`
+  now ships `customer_id.field`, `employee_id.field` and `record_id.field`, the
+  first `field_labelled` rules: they bind a scalar by its JSON key or
+  caller-declared field (`customer_id`, `customerNumber`, `Kundennummer`,
+  `staffNumber`, `contactId`, `{"customer": {"id": …}}`), never by prose. An
+  identifier-shaped string is tokenized as a whole leaf in `gaze clean`, the
+  daemon, the library, the proxy (Anthropic, Gemini and OpenAI tool calls and
+  results) and MCP arguments. Keys bind in fullwidth and zero-width spellings
+  and Unicode-dash spellings and through arrays
+  (`{"customer_id": [{"value": …}]}`). A string whose whole text is a JSON
+  object or array, such as OpenAI `function.arguments` or a JSON tool result,
+  binds its own keys; under a labelled key it stays one labelled value. An owned token inside a labelled value no
+  longer exposes the rest of the identifier. Known limits (JSON inside prose,
+  strict-parse fallback, escaped versus decoded repeats) are listed in
+  `docs/explanation/detection/outcomes.md`.
+- Update bundled SQLite through `rusqlite` 0.41, `pulldown-cmark` to 0.13.6,
+  and `rmcp` to 3.9.0 to address RUSTSEC-2026-0459, RUSTSEC-2026-0433,
+  RUSTSEC-2026-0457, and RUSTSEC-2026-0462. Update `rustix` to 1.1.6
+  for RUSTSEC-2026-0486 in every lockfile that contains it.
+- The setup-default `secrets` bundle protects whole private-key PEM blocks and
+  bare GitHub, OpenAI, Anthropic, Slack, Stripe and Google credential shapes.
+  Truncated private-key bodies fail closed, including DSA and PGP armour,
+  nested JSON escapes, source concatenation, comments, HTML and shell framing.
+  Overlong credentials and hyphen suffixes stay protected; generic `sk-`
+  keeps a leading boundary. Bare suffixes require a digit and a contiguous
+  16-character issuer-alphabet run. Named base64url issuers include `_` and `-`;
+  generic `sk-` keeps its initial alphanumeric run to preserve code identifiers.
+  Numbered gutters, markdown bullets and HTML newline entities stay protected.
+  Public-key and certificate blocks remain unchanged. Both rules
+  preserve exact restoration and require no network access.
+
+- Private MCP class and dictionary labels use session-keyed HMAC identifiers,
+  so public hash guesses cannot recover their names. Trusted snapshot version 8
+  preserves the key for import and later turns. Keyless legacy opaque tokens
+  remain restorable, while MCP dispatch fails closed before invoking tools.
+
+- MCP hosts can supply private per-call record context through an explicit typed
+  dispatch input and embedded HTTP request extensions. The shared Context parser
+  validates original JSON. Private context protects responses, excludes guesses
+  already present in model arguments, and retains only actual response matches for
+  later turns. The rmcp adapter ignores model-supplied `_session_id` values.
+  Dispatch APIs require an explicit `HostContextSelection`; see UPGRADE.md.
+
+
+- Update the pulldown-cmark dev-dependency from 0.13.4 to 0.13.5 to fix RustSec
+  advisory RUSTSEC-2026-0414, exponential event growth with
+  `Options::ENABLE_WIKILINKS`. Gaze uses it only in a documentation test that
+  parses repository Markdown with default options, so wikilinks stay disabled.
+
+- Update Tokio from 1.52.3 to 1.54.1 to fix RustSec advisory
+  RUSTSEC-2026-0386, an I/O safety defect in the `AsyncFd` constructors.
+  Gaze does not use `AsyncFd`.
+
+- `gaze daemon` bounds each raw JSONL frame at 160 MiB before UTF-8 conversion
+  or JSON parsing. Oversized frames now receive one value-free `FrameTooLarge`
+  error, then input closes without draining the line. A separate 160 MiB
+  queue byte budget preserves write-all-then-read batches within that budget.
+  Only beyond the queue budget does the reader apply backpressure, without
+  dropping, reordering, or refusing frames. Reader and queue buffers retain at
+  most the frame cap plus queue budget, a fixed read buffer, and constant
+  bookkeeping.
+
+- Immutable proxy request leaves share one expansion budget across the request.
+  The proxy checks the combined size before expansion or Rule matching, so
+  splitting a carrier across leaves cannot bypass the resource cap. The default
+  remains 16 times the body cap, or 32 MiB. Embedding applications can override
+  `ProxyConfig::request_residual_expansion_limit_bytes`. An oversized total
+  returns the distinct HTTP 413 `ResidualExpansionLimitExceeded` without PII
+  coverage or benchmark gain credit (#876).
+
+- Gemini URL model identifiers are decoded and validated before forwarding.
+  Previously, that URI segment bypassed request scanning and could carry PII
+  to the provider. Strict model identifiers retain deterministic checks; values
+  outside the grammar receive the full pipeline. This applies only to the
+  routing model segment; other fields retain full validation (#815).
+- **Password hashes and code credentials.** The setup-default `secrets` bundle
+  protects whole bcrypt, Argon2, scrypt/yescrypt, crypt, phpass and Django
+  encodings, including broader crypt/Django salts and hashes in SQL dumps.
+  SQL-escaped quotes count toward the decoded salt limit, and JSON-escaped
+  slashes stay inside the complete restorable hash. Complete JSON separator
+  escapes establish both hash boundaries. Malformed escapes and identifier-glued
+  prefixes and tails remain rejected.
+  Complete quoted password and credential-token fields in PHP arrays and JSON
+  retain their keys and punctuation. Generic `token` keys remain outside the
+  code-field rule; ambiguous password metadata stays fail-closed. Whole Argon2
+  encodings no longer split at an inner postal-code candidate (#824).
+- Plain-text session files on macOS/Linux clear and verify their extended ACL
+  before any restore-key bytes are written, including overwrite replacements.
+  ACL failures and unsupported platforms (including Windows) refuse
+  `--session-out` with `SessionFile` (exit 4).
+- rustls-webpki 0.103.16 and webpki-roots 1.0.10 fix RUSTSEC-2026-0382 and
+  RUSTSEC-2026-0381: certificate paths through distrusted emSign intermediates
+  were accepted.
+- Updated the benchmark validator’s build-time TLS dependencies and the isolated Dylint toolchain’s JSON, URL and zlib dependencies. These updates do not change the shipped Gaze binary.
+- A caller-known record value is no longer left raw because it appears in its
+  declared spelling. Match kinds are now ordered: an exact occurrence satisfies
+  every looser enabled kind, so a single name declared as `Qorvex` is protected
+  as `Qorvex` wherever `qorvex` already was, and a same-case full name with
+  extra spaces is protected wherever its upper-case copy was. Common single
+  names still need corroboration in every letter case, and that set now also
+  includes English given names that are ordinary words (`Summer`, `Dawn`),
+  generated from SSA given names and SCOWL en_US words. Record dictionaries and
+  the MCP host-context guess check share the rule.
+- `gaze clean`, `gaze eval`, `gaze daemon` and `gaze index` refuse an OpenAI
+  Privacy Filter checkpoint that does not match the pinned bundle digest
+  before they start `opf`; `gaze clean` reports `ModelIntegrityMismatch`
+  (exit `3`). Previously only
+  `gaze setup --safety-net opf` checked it, and any checkpoint loaded at
+  runtime. `scripts/fetch/fetch-openai-privacy-filter.sh` now downloads the
+  checkpoint from a pinned Hugging Face revision.
+- Builds with `safety-net-openai` no longer run a fine-tuned or converted OPF
+  checkpoint from the command line, and the CLI has no option to accept another
+  digest. Library callers can pass their own checkpoint's digest to
+  `SubprocessOpenAiFilterConfig::with_expected_checkpoint_bundle_sha256`.
+- The proxy no longer restores a streamed tool call's arguments when the fields
+  that name the call disagree. Previously an OpenAI Responses argument delta was
+  bound to a tool only by `output_index`, so a delta whose `item_id` named an
+  undeclared call restored into it for a client that joins deltas by `item_id`.
+  Now the Responses `item_id` and item `id` and the Chat Completions tool call
+  `id` must name the same declared tool as the call's index, or the arguments
+  keep their tokens. `SseStreamKey` gains `with_call_id` for adapters whose
+  events name a call by an id.
+- Updated `serde_json` to 1.0.157 and `curve25519-dalek` to 5.1.0 via `ed25519-dalek` 3.0.0 to address four RustSec advisories (#973).
+
+### Added
+
+- `gaze_mcp_core::ConversationRegistry` keeps one host, with its own Session,
+  per host-authenticated `ConversationId`, with close, idle expiry (default
+  30 minutes) and a live-conversation limit (default 64) that refuses new ids
+  instead of evicting. `RmcpFrontend::into_conversation_handler` routes each
+  call by `HostCallContext::conversation` and refuses calls without one.
+  The factory receives the `ConversationId` and `Principal` it opens. A live
+  conversation answers only the principal that opened it; any other principal
+  gets `conversation-forbidden`. `ConversationLimits::new` refuses zero limits.
+  Two conversations never share mappings, and each refuses the other's tokens
+  on strict restore.
+- `RmcpFrontend::serve_conversations` serves the built-in stdio or HTTP
+  transport with one conversation per resolved principal id. It refuses HTTP
+  when the new `PrincipalResolver::distinguishes_callers` is false, as it is
+  for `FixedPrincipalResolver`.
+- `gaze mcp doctor` reports the declared protection profile (bundled `core`
+  rules, Resolve/Strict, no NER or Nym) and the session scope.
+- Release binaries are reproducible. `scripts/release/build-binary.sh` builds
+  them with remapped source, Cargo and toolchain paths, and refuses any `rustc`
+  other than the rustup toolchain in `rust-toolchain.toml`. The release workflow
+  rebuilds each binary from a second checkout path and fails on any byte
+  difference. Each binary ships with a `.buildinfo` file that records the
+  commit, compiler, linker and digest, so anyone can rebuild and compare it.
+- Each GitHub Release now includes `THIRD-PARTY-LICENSES.txt`. It lists every
+  Rust crate linked into the `gaze` binary with its licence text, followed by
+  the notices of C/C++ and ported code vendored inside crates (Oniguruma,
+  esaxx, sais-lite, crossbeam-channel, atomic-waker) and the licence and
+  third-party notices of the statically linked ONNX Runtime 1.24.2.
+  `scripts/release/third-party-licenses.sh` generates it with cargo-about. The
+  cargo-deny workflow regenerates it on dependency changes and fails if an
+  `ort-sys` bump outdates the vendored ONNX Runtime notices.
+
+- Policies accept an `[outcomes]` table with `possibly_sensitive = "protect"`
+  (default), `"refuse"` or `"pass_audited"`. No recognizer produces that
+  outcome yet, so output is unchanged. Untransformable refusals now have one
+  value-free shape: CLI exit code 8 with stderr
+  `{"error":"Untransformable","exit":8,"reason":...}`, daemon errors with
+  `reason`, proxy refusals with `refusal.reason`, and `gaze mcp serve` tool
+  errors with the text blocks `untransformable` and the reason. Field paths stay
+  out because keys can be PII. `gaze-mcp-bridge` still fails closed with its
+  generic `bridge redaction failure` and does not report the reason yet.
+  `gaze` re-exports `FieldPath` and `UntransformableReason`.
+
+- Audit entries and SQLite rows support protection outcomes, closed reasons,
+  field path depth, and field evidence. Existing databases gain nullable columns.
+  `gaze audit query` and `export` filter by `--outcome` and `--outcome-reason`.
+  Audit paths store only depth because JSON keys can contain PII. These fields
+  have no pipeline producer yet and do not change detection output.
+
+- `gaze daemon` protocol v2 adds the `text-blocks-v1` framing profile with
+  `open`, `clean_blocks`, `resync`, `restore`, and `close` operations. Block
+  inventory, manifest generations, and exact request retries fail closed with
+  `BlockMissing`, `HashMismatch`, `CacheConflict`, `RequestConflict`,
+  `CacheCapacity`, and `CacheConvergence` errors.
+
+- GitHub releases include `gaze-aarch64-linux-gnu` and its `.sha256` checksum
+  for native Linux arm64 use, including arm64 containers on Apple Silicon.
+  The binary requires glibc 2.39 or later.
+
+- `gaze clean --session-out <path>` writes the session to a new owner-only file
+  and prints only the clean text; `gaze restore --session-file <path>` restores
+  plain text from stdin. A shell round trip no longer needs JSON glue. Existing
+  files are refused unless `--overwrite-session-out` is passed. A missing or
+  non-session file fails with the new `SessionFile` error (exit 4). The JSON
+  stdin and stdout contracts are unchanged.
+- The [API stability and semver policy](docs/reference/api-stability.md)
+  states what stays stable from 1.0: the CLI, policy TOML, daemon JSONL,
+  token, manifest and snapshot formats, proxy behavior, and the `gaze-pii` and
+  `gaze-types` crates. It also covers deprecation, MSRV and snapshot
+  compatibility. CI now checks the public API of `gaze-pii` and `gaze-types`
+  with `cargo-semver-checks`; a breaking change must be declared with an added
+  `- **Breaking:**` changelog line.
+- A frozen F1 supported-workflow suite: 37 synthetic EN/DE cells across the CLI, daemon, proxy (OpenAI, Anthropic and Gemini text and tool carriers) and MCP, with owner-known context and multi-turn sessions. Its specification ID pins every fixture, and CI fails on any edit. v2 is the current suite; it corrects one v1 expectation (an email used as a JSON key in OpenAI tool-call arguments is protected and restored, not refused), and v1 stays frozen. `scripts/f1/run_f1_suite.py run` sends every cell through a release binary and checks what reached egress; a non-required workflow runs it on a hosted runner. A known-failure ledger tracks cells that fail today, and a ledgered refusal counts only with evidence that nothing was dispatched upstream. The release gate requires an empty ledger, except that release 1.0.0 alone may ship with the four cells refused under #994. See `docs/reference/f1-supported-workflows.md`.
+- `gaze::SensitiveSnapshot::write_owner_file` writes an owner-only session file
+  for `gaze restore --session-file`.
+- The daemon accepts an owner-negotiated `private-parts-v1` profile for reversible protection of declared byte ranges in one complete text-block inventory.
+- The `secrets` bundle (included by `gaze setup`) protects credentials named
+  in prose: `password.prose` for passwords and passphrases given after an EN/DE
+  password cue, `security_token.prose` for security codes, tokens and API keys
+  behind an explicit security cue, and `security_token.pem_base64` for
+  base64-encoded private keys such as Kubernetes `tls.key` values, wrapped,
+  indented or JSON-escaped. Credential metadata (names, hints, policies,
+  lengths), card verification digits, encoded public certificates, and code
+  and agent text beside a credential word (model names, versions, file names,
+  identifiers, paths, quoted UI strings) stay raw.
+- `driver_license.cue_anchored` also protects licence numbers with a second
+  letter group after the first, such as `B-XY123456` and `NZDL1234567`, behind
+  a driver cue; the generic `license number` cue keeps one letter group.
+- `scripts/release/release_all.py` runs every release benchmark on the exact
+  release candidate and gates it against the previous release. `plan --check`
+  refuses a dirty tree, a different `HEAD` or a changed pinned input. `run`
+  writes a receipt per step, bound to the plan's identity (candidate,
+  previous release and pinned inputs), and resumes only verified steps of the
+  same plan. `gate` exits 0 only when every gating row passes, never counts a
+  missing or failed benchmark as a pass, never reads another plan's
+  receipts, and requires every upstream output a verdict depends on to still
+  match what that verdict ran on. A run or a refused recheck replaces any
+  earlier decision files. The release docs now state that the candidate is
+  captured fresh, while past releases and competitors are admitted only by
+  verified full-key reuse.
+- Release builds are now installed on a fresh runner per target and checked end
+  to end before the GitHub release is published: setup and its doctor check, strict restore, the
+  stdio daemon, and the proxy in the foreground and as a daemon against a mock
+  provider whose received bytes must hold no fixture value. A killed proxy
+  daemon and missing models must fail closed. A `rehearse` dispatch input runs
+  the same builds and checks without publishing.
+- The CLI reference now lists `gaze eval`.
+
+### Changed
+
+- **Breaking:** `gaze-audit::AuditFilter` and `AuditLogRow` are now
+  `#[non_exhaustive]` and include protection outcome metadata. Construct filters
+  with `AuditFilter::default()` and assign the desired fields; obtain audit rows
+  through `SqliteLogger::query` rather than struct literals.
+
+- **Breaking:** `DetectContext.fields` changes from `&'a ()` to
+  `Option<FieldContext<'a>>`; attach field context with `with_fields`.
+  `ProtectionError` no longer implements `Copy`; use `.clone()` or match by
+  reference. `ProtectionError::as_str` now takes `&self`; replace function-pointer
+  calls over owned errors with a closure such as `|error| error.as_str()`.
+  New `ProtectionOutcome`, `FieldProvenance`, and `FieldContext` types declare
+  protection outcomes and structured-field evidence for future recognizers.
+  Detection behavior is unchanged.
+
+- Daemon frames with `version: 2` now route to protocol v2 instead of returning
+  `ProtocolVersion`.
+
+### Fixed
+
+- `gaze restore --restore-mode strict` and daemon v1 `restore` now refuse
+  malformed token spellings such as `<deadbeef:Email_>` with `UnknownToken`
+  (exit 3), as `Session::restore_strict_text` and daemon v2 already did.
+  Previously they returned the text unchanged with a success decision. Bare
+  class tags such as `<name>`, `<Email>` or `<custom:x>` count as malformed
+  spellings, so model output containing them now refuses in strict mode; the
+  restore audit row records `failed`. The
+  library's malformed-spelling grammar now derives its class names from
+  `BUILTIN_CLASS_NAMES`.
+
+- Workspace tests and their CLI children refuse native OS keystore access before
+  credential construction, including Cargo invoked outside the repository via
+  `--manifest-path`. `cargo run` requires `GAZE_INDEX_KEY` for index access.
+  This prevents macOS Keychain prompt floods when features
+  are unified. Index fixtures use explicit encryption keys; installed binaries
+  retain the existing opt-in keystore behavior and fail-closed key handling.
+
+- MCP owned-token operations retain full expansion and Rule coverage up to
+  16 times the existing 2 MiB sizing constant, currently 32 MiB. Leak-free arguments and
+  responses above the former 2 MiB expansion cap now succeed, including decoded
+  input above 2 MiB. Only expansion budget exhaustion returns the distinct `DispatchError::ResourceLimit` and
+  discards staged changes instead of reporting a token provenance failure. The rmcp
+  adapter returns the stable `resource_limit` error class. Whitespace-only interior
+  gaps between owned spans stay literal and create no PII mapping. Empty owned
+  values preserve their wire positions and identities beside or inside Rule hits.
+
+- Proxy routing model identifiers such as `claude-sonnet-4-5` no longer fail
+  because NER or a safety net classifies them as personal data. Strict ASCII
+  identifiers still run deterministic rules, dictionaries, and validators;
+  detected PII returns `422 ControlWouldMutate`. Other values retain the full
+  pipeline. The check covers Anthropic and OpenAI `model` fields and Gemini
+  model URLs, plus response `model` fields in JSON and SSE. Provider-origin
+  PII in response models fails closed with `ProviderOriginPii`; other response
+  fields retain their existing validation. `gaze proxy serve` warns when no
+  NER model is configured (#815).
+- Adjacent format-preserving tokens restore as a complete, unambiguous run,
+  including bounded transaction restores. Live sessions, committed proxy
+  snapshots, and staged validation share one lazy matcher per token map.
+  A new mapping invalidates the cache. Ambiguous runs now return the distinct
+  `AmbiguousTokenRun` error, whose display and debug output contain no tokens
+  or manifest values.
+- `gaze-proxy` no longer restores a value captured from a JSON document with its
+  JSON escapes. A name captured as `Robert \"Bob\" Smith` from a JSON text block
+  or JSON tool result now reaches Anthropic `tool_use.input` as
+  `Robert "Bob" Smith`. Each token keeps the spelling it was first minted with,
+  so a value first seen in plain text never gains a JSON reading later.
+  Plain-text destinations still restore the bytes the client sent.
+- The legacy OpenAI and Gemini proxy paths restore a pseudonym token that a
+  stream splits across SSE events. Each event was restored alone, so a token
+  streamed in pieces, the common case, reached the client unrestored. Each
+  choice's text, each tool call's arguments and each Gemini candidate's text
+  is now restored once across the buffered response. OpenAI Responses API
+  streaming events are now restored too; they were not surfaced at all. Adapters
+  key streams with the new `ProviderAdapter::sse_event_stream_surfaces`, whose
+  default keeps the previous per-event behavior. Missing or invalid required
+  indices disable joining for every compatible stream, preserving fragment
+  order and leaving ambiguous split tokens pseudonymized. Streams separated by
+  a known index or a different field kind still restore across events.
+- `gaze proxy start` and `restart` now return only after the daemon has bound
+  its port. Before, they reported success after a 250 ms liveness window, so an
+  immediate request could be refused, and a daemon that died later in startup
+  (for example while loading a model) still returned exit 0. The daemon writes a
+  `proxy.ready` marker after binding; start fails with `DaemonExitedEarly` if
+  the daemon exits first, or stops it and fails with `DaemonStartTimeout` after
+  120 seconds.
+- Anthropic proxy accepts the literal `?beta=true` query, individually allowlisted
+  comma-separated beta headers (policy or repeatable `--anthropic-beta`), and
+  inspected `count_tokens` requests. Adaptive thinking, output configuration and
+  documented context edits use closed schemas; plain HTTP(S) URLs are inspected
+  as text. Unsupported fields and disallowed queries on admitted routes return
+  Anthropic-shaped `400` errors. Unknown paths retain `404`. Unverified
+  `safeguards`, message-level system roles and opaque media remain refused (#814).
+- Address blocks protect missing suite and house numbers inside corroborated comma-separated addresses without consuming table or list separators.
+- The Anthropic proxy forwards and restores messages with a name and an IBAN when NER flags the `IBAN` label after tokenization. The final request must still pass the full privacy check.
+- `gaze audit export` refuses to overwrite its source database, including through another name for the same file.
+- `gaze audit purge` reports the rows matched by the deletion even when another writer commits during the purge.
+- Benchmark capture reuse works on glibc Linux hosts such as orbs. The input
+  inventory refused `ldd`'s answer for the dynamic loader and the unresolvable
+  Tcl/Tk dependencies of uv's never-imported `_tkinter`, which disabled the
+  observation cache on every Linux capture. A disabled cache now prints a
+  warning with its cause instead of falling back silently.
+- Protect listed given names and surnames after English and German chat introductions, recipient instructions and @-handles regardless of capitalization. Given names that double as ordinary words need an explicit self-introduction.
+- A failed first clean in a legacy daemon session no longer evicts another conversation at the session limit.
+- Legacy and version 1 daemon sessions get their full idle interval after a successful request, even when cleaning or audit writes take longer than the timeout.
+- Failed legacy and version 1 daemon cleans no longer add mappings to a conversation’s restore session.
+- Protect dotted German birth dates marked with `*` in personal details and parser-valid German telephone numbers with a parenthesized area code and spaced extension. The DOB judge remains opt-in.
+- The CLI, policy, daemon and API reference pages now match the shipped code:
+  every exit-code error name, the daemon's closed `error` set, the
+  `gaze mcp bridge` and `gaze index` commands, `--anthropic-beta`, all audit
+  filters, the `restore` flags, the `locale-*` rulepacks, and the redacted
+  `PolicySchemaUnsupported` field.
+- IPv4, SSN, IBAN, and phone rules now recognize identifiers split by JSON Unicode escapes or HTML text entities for invisible separators. Restoring the token returns the original source spelling, including the escapes.
+- `gaze mcp serve` refuses a duplicate call ID when another server has already recorded it in the same journal, preserving the original audit entry.
+- MCP dispatch resolves actionable safety-net findings reversibly and refuses unresolved findings before releasing the affected payload.
+- Nym no longer treats a bare `null` value as a username in a strictly parsed JSON object or array scanned as text with no manifest spans. Quoted values, keys and malformed JSON remain eligible for detection.
+- The Nym safety net no longer reports a standalone run of more than eight
+  digits, such as a nine-digit device serial, as a licence plate. The longest
+  all-digit plate scheme we know of, Israel's, has eight digits. The refused
+  span is reported as `nym_license_plate_digit_run_v1` telemetry with a
+  metadata-only audit row.
+- One MCP server or library process can read several PDFs. Before, every PDF after the first failed as if pdfium were not installed.
+- Protect whole compound record IDs in prose, including five-digit suffixes previously tokenized alone as postal codes. English and German customer, employee and case-number cues protect the identifier without consuming the cue or trailing sentence punctuation. A lowercase or capitalized word followed by an underscore and five digits stays literal without an ID cue or an independent detection.
+- The prose rule does not infer identifiers on tab-delimited rows: tabs may separate fields or groups of a single identifier. Existing detectors still run on these rows, but full coverage of a tab-grouped ID is not guaranteed. Leading indentation does not exclude prose.
+- `gaze setup` now prints a notice for the Davlan NER model it always installs:
+  the ONNX conversion and its base model, the revision, and a link to the
+  AFL-3.0 text both model cards declare. The GLiNER
+  notice now says that the pinned ONNX conversion declares no licence and that
+  Apache-2.0 is its base model's licence. Both link to the new
+  [third-party artifacts](docs/reference/third-party-artifacts.md) reference,
+  which lists every linked or downloaded artifact with its pin, source, declared
+  licence, offline provisioning and open rights questions.
+- `THIRD-PARTY-LICENSES.txt` now covers the crates linked through the `mcp`
+  feature, which release binaries have included since it shipped; the script
+  reads the feature set from the release build. It also points to the ONNX
+  Runtime 1.24.2 and Eigen sources, and carries the attribution and Apache-2.0
+  licence of gline-rs, whose code the GLiNER date-of-birth judge adapts.
+- Releases refuse to publish a `SHA256SUMS.ner` asset that differs from the NER
+  pin compiled into Gaze, and the release build refuses a cached ONNX Runtime
+  download on macOS runners as well as Linux.
+- Provider requests apply the configured protection policy to numeric fields before dispatch, including when the client requests a streaming response.
+- The Anthropic response codec no longer refuses a string array in a field that
+  keeps its tokens (an undeclared tool's `input`, `tool_result.content`, search
+  results and documents) when it holds format-preserving fakes. The array proof
+  now checks the restored reading each element's own check proves, so a
+  provider-origin value in the array still refuses.
+- The release runner can use one clean external scoring checkout for both
+  releases. Preflight rejects incompatible measurement inputs before capture.
+- `gaze restore` now reports `Io` (exit 4) when it cannot write JSON to stdout, matching text mode and `gaze clean`.
+- Whole-document text cleaning applies configured structured-field rules inside OpenAI Chat Completions tool arguments and preserves the original bytes for strict restore.
+- Clarified which binaries include MCP, how to upgrade snapshot readers before
+  writers, and when the Anthropic proxy can refuse a request before dispatch.
+
+### Changed
+
+- **Breaking:** context JSON requires a top-level object. Positional arrays of
+  zero through six fields are rejected with `PolicyConfig` by
+  `gaze clean --context-json` and daemon clean frames. Replace positional input
+  such as `[{}, {}, {}, {"full_name":"[customer name]"}]` with
+  `{"record":{"full_name":"[customer name]"}}`. Existing object input is unchanged.
+
+- **Snapshot contract.** `Session` records each token's source spelling and
+  adds `source_spelling` and `restore_strict_decoded_text_with_provenance`. A
+  manifest holding a JSON-escaped value exports as `session_blob` envelope v7,
+  which v0.17 and older refuse with `InvalidSnapshotVersion(7)`. Other
+  manifests still export as v6.
+
+### Benchmark
+
+- Benchmark captures can reuse exact content-addressed observation records and
+  report stage wall/CPU times separately. Reuse binds native dictionary paths,
+  Python and extension-library dependencies, and the full capture key. Gain
+  admission rejects incomplete execution evidence or scorecard/record hash
+  mismatches; unresolved inputs disable reuse.
+
+- Release scorecards are committed gzipped as `scorecard-*.json.gz` (about 70 MB
+  and 1.7 million lines of JSON become 3 MB). Recorded `scorecard_sha256` values
+  are unchanged: they hash the decompressed JSON, and
+  `render_benchmark_doc.py --check` now verifies every one. Publish a new
+  scorecard with `scripts/bench/bench_json.py compress`.
+- Benchmark certification accepts the mechanism kind `builtin-rules`: a change
+  that touches only embedded rule definitions and `gaze-recognizers` tests certifies its
+  mechanism on the gain pair itself, after an independent reviewer confirms the
+  scope. The certifier recomputes the base-to-candidate build diff and refuses
+  any other build change; every other gate guard still applies.
+- Update the benchmark environment to filelock 4.3.0 and register the new lockfile digest. Historical benchmark specifications remain unchanged.
+- The gain gate and the observation cache compare per-layer benchmark
+  sub-specifications instead of full specification IDs, so harness and
+  documentation changes outside the C/A/D/R capture closure no longer force a
+  recapture. The cache key binds executable bytes instead of Git revisions; a
+  hit from another commit is rebound to the executing specification and build.
+- Captures record the machine they ran on, and the gate refuses base and
+  candidate captured on different machines. Any single quiet machine, such as
+  one orb for both sides, can run a gain gate.
+- Add an opt-in static Mach-O dependency inventory for fresh macOS benchmark runs. Cache reuse still requires the existing runtime checks.
+- Generator v38 scores the complete source spelling of identifiers split by JSON Unicode escapes and HTML character references, including repeats. Format-matched benign values and grouped view counts measure false positives.
+- The F8 foreign CPU quiet check now fails a receipt whose record holds a missing,
+  non-finite or negative time or CPU value. A NaN made the coverage and window
+  comparisons false, so a malformed record could pass as quiet.
+- The record's workload end must fall after the preflight and no later than the
+  last sample; a negative or early end skipped the coverage check.
+- A negative preflight start fails the record; it could stretch the preflight
+  window and dilute foreign CPU below the threshold.
+- The F8 laptop envelope now judges a quiet host by measured foreign CPU instead
+  of load1. A 30 s preflight is checked on its own. Contiguous samples then cover
+  the whole run, cold starts included, and foreign CPU must average under 2.0
+  cores in every 30 s window, weighted by time. A coverage gap, a stalled or
+  failed sampler, or a failed process census fails the receipt. macOS load1 also
+  counts disk-waiting threads, so the old rule rejected the bench Mac with nothing
+  else running. The server envelope keeps its load1 rule. The foreign build and
+  benchmark check now also catches builds started by the harness's own shell.
+  Budgets are unchanged.
+- The live detection identity checker now compares refused documents even when one or both builds omit `timing.clean_ms`. Only the paired latency summary excludes those documents.
+- Known-record cells v9 vary the case of a declared word-name and its peer
+  independently. New no-gold controls measure false positives on ordinary
+  adjacent words. The original 122 v8 pairs remain byte-identical.
+- Known-record cells v8 measure layer K under a second, `core` profile: bundled
+  `core` rules with no NER or safety net, the declared MCP protection profile.
+  A new control declares coined single names as whole `contact` field values
+  in tool JSON and log lines. Each profile is gated separately.
+- Generator v33 measures complete record IDs in English and German prose, including employee and account keys without a field label. Matching public references, tool selectors and cues without values measure false positives. Detection behavior is unchanged.
+- Benchmark generator v31 adds EN/DE prose credential and base64 private-key
+  cells with benign counterweights; generator v30 rebuilds byte-for-byte.
+  Generator v36 adds further credential forms and agent-text counterweights;
+  generator v35 rebuilds byte-for-byte.
+- `scripts/bench/report_metrics.py` reports, beside leaked bytes and outside
+  the gain gate, exact-span precision, recall and F1, gold outcomes split into
+  fully hidden, partially exposed and completely missed (counted on letters and
+  digits, with the visible residue), type agreement on fully hidden spans, and
+  harmless-lookalike masking.
+- `scripts/bench/heldout_panels.py` scores two external held-out panels with
+  those metrics: PrivacyBench+ (the two held-out companies Tracer recommends)
+  and GraSCCo_PII v2, both CC BY 4.0, downloaded at run time and verified by
+  SHA-256. Each panel has a frozen label-scope map and a disputed-label ledger
+  that reports GraSCCo ward and room codes, and the standalone places and brand
+  uses PrivacyBench+ leaves unlabelled, beside the as-annotated scores.
+- The current benchmark specification is re-registered for the two new report
+  scripts. They stay outside the capture closure, so every per-layer
+  sub-specification and capture cache key is unchanged; only the full
+  specification ID moves.
+
 ## [0.17.0] - 2026-10-19
 
 v0.17.0 expands credential and personal-name protection, tightens fail-closed
@@ -4454,7 +5197,8 @@ parallel — the CLI protocol is the stable seam.
 - **Homebrew SHAs are placeholders** until the workflow publishes the
   darwin binaries; follow-up commit fills them.
 
-[Unreleased]: https://github.com/CertaMesh/gaze/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/CertaMesh/gaze/compare/v1.0.0-beta.1...HEAD
+[1.0.0-beta.1]: https://github.com/CertaMesh/gaze/compare/v0.17.0...v1.0.0-beta.1
 [0.17.0]: https://github.com/CertaMesh/gaze/compare/v0.16.0...v0.17.0
 [0.14.0]: https://github.com/CertaMesh/gaze/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/CertaMesh/gaze/compare/v0.12.0...v0.13.0

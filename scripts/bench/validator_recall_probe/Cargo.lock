@@ -400,7 +400,7 @@ checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
 
 [[package]]
 name = "gaze-assembly"
-version = "0.17.0"
+version = "1.0.0-beta.1"
 dependencies = [
  "gaze-pii",
  "gaze-recognizers",
@@ -413,7 +413,7 @@ dependencies = [
 
 [[package]]
 name = "gaze-pii"
-version = "0.17.0"
+version = "1.0.0-beta.1"
 dependencies = [
  "aho-corasick",
  "base64 0.22.1",
@@ -438,7 +438,7 @@ dependencies = [
 
 [[package]]
 name = "gaze-recognizers"
-version = "0.17.0"
+version = "1.0.0-beta.1"
 dependencies = [
  "aho-corasick",
  "gaze-types",
@@ -463,7 +463,7 @@ dependencies = [
 
 [[package]]
 name = "gaze-types"
-version = "0.17.0"
+version = "1.0.0-beta.1"
 dependencies = [
  "phonenumber",
  "serde",

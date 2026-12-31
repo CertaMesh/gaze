@@ -12,9 +12,9 @@ The crate is published as `gaze-pii`; the import path remains `use gaze::...` be
 
 ```toml
 [dependencies]
-gaze-pii = "0.17.0"
-gaze-assembly = "0.17.0"
-gaze-recognizers = "0.17.0"
+gaze-pii = "1.0.0-beta.1"
+gaze-assembly = "1.0.0-beta.1"
+gaze-recognizers = "1.0.0-beta.1"
 ```
 
 `gaze-assembly` provides `CorePipelineConfig`, bundled defaults so you don't hand-wire the `core` rulepack (emails, names, phones, IBANs, payment cards, national IDs and other structured identifiers, plus locale cues). Locations and organizations come from NER.

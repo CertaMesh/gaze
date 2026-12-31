@@ -1,6 +1,6 @@
 [package]
 name = "gaze-document"
-version = "0.17.0"
+version = "1.0.0-beta.1"
 edition = "2021"
 rust-version = "1.100"
 license = "Apache-2.0 OR MIT"
@@ -20,9 +20,9 @@ name = "gaze_document"
 path = "src/lib.rs"
 
 [dependencies]
-gaze = { path = "../gaze", version = "0.17.0", package = "gaze-pii" }
-gaze-mcp-core = { path = "../gaze-mcp-core", version = "0.17.0", optional = true }
-gaze-recognizers = { path = "../gaze-recognizers", version = "0.17.0" }
+gaze = { path = "../gaze", version = "1.0.0-beta.1", package = "gaze-pii" }
+gaze-mcp-core = { path = "../gaze-mcp-core", version = "1.0.0-beta.1", optional = true }
+gaze-recognizers = { path = "../gaze-recognizers", version = "1.0.0-beta.1" }
 gaze-types = { workspace = true }
 async-trait = { version = "0.1", optional = true }
 regex = "1"
@@ -44,7 +44,7 @@ render-image = []
 [dev-dependencies]
 gaze-assembly = { workspace = true }
 ab_glyph = "0.2"
-gaze-mcp-rmcp = { path = "../gaze-mcp-rmcp", version = "0.17.0" }
+gaze-mcp-rmcp = { path = "../gaze-mcp-rmcp", version = "1.0.0-beta.1" }
 image = { version = "0.25", default-features = false, features = ["png"] }
 imageproc = { version = "0.26", default-features = false, features = ["text"] }
 rmcp = { version = "3.9.0", features = ["client", "server", "macros", "transport-async-rw"] }
