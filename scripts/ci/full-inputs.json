@@ -435,6 +435,7 @@
     "docs/reference/benchmarks/history-generator-v30/v0.17.0/run-evidence.json",
     "docs/reference/benchmarks/history-plans/generator-v29.json",
     "docs/reference/benchmarks/history-plans/generator-v30.json",
+    "docs/reference/benchmarks/image-output-exception.md",
     "docs/reference/benchmarks/invisible-boundary-fixes/README.md",
     "docs/reference/benchmarks/invisible-boundary-fixes/card-code-matrix.json.gz",
     "docs/reference/benchmarks/invisible-boundary-fixes/card-code-reuse.json",

@@ -129,8 +129,9 @@ gaze mcp serve --max-file-size 26214400
 
 ## Tools the server exposes
 
-`gaze_read_text` accepts already-extracted text and returns safe Markdown plus
-manifest metadata. Use it when the caller already has the text payload.
+`gaze_read_text` accepts already-extracted text and returns Markdown with
+detected values replaced by tokens, plus manifest metadata. Text that no rule
+detects stays readable. Use it when the caller already has the text payload.
 
 Input shape:
 
@@ -148,8 +149,8 @@ Output shape:
 }
 ```
 
-`gaze_read_file` accepts a PNG, JPG, or PDF path, performs document ingestion,
-and returns the same safe response shape:
+`gaze_read_file` accepts a PNG, JPG, or PDF path, replaces all extracted text
+with tokens, and returns the same response shape:
 
 ```json
 {"path":"./invoice.pdf"}

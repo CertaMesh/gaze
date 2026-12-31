@@ -589,9 +589,10 @@ with the pages layer in place of layer C. Every corpus label is in both
 contracts, so v2 and v1 count the same bytes here. The records are short, so
 these totals say nothing about the share of ordinary prose in real documents.
 
-The change that hides all ordinary PDF text fails two checks of the gate. The
-[PDF output exception](../../docs/reference/benchmarks/pdf-output-exception.md)
-states the reason, the measured bytes and the limits.
+The changes that hide all ordinary text of PDFs and of images each fail two checks
+of the gate. The [PDF output exception](../../docs/reference/benchmarks/pdf-output-exception.md)
+and the [image output exception](../../docs/reference/benchmarks/image-output-exception.md)
+state the reason, the measured bytes and the limits.
 
 ## Required local models
 
