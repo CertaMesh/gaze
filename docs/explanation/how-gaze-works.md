@@ -123,7 +123,7 @@ See [Architecture](../../ARCHITECTURE.md) for crate boundaries.
 | Agent traffic | Tool-call JSON, provider SSE, evolving session mappings; [strict Anthropic contract](proxy/anthropic-messages-contract.md) |
 | Proxy lifecycle | `serve`, `start`, `stop`, `status`, `logs`, `restart`; opt-in `install-launchd` / `install-systemd-user`, [proxy README](../../crates/gaze-proxy/README.md) |
 | Dashboard | Default-off `gaze-cli/dashboard`; memory-only child, loopback pairing, explicit raw/restored capture acknowledgement. Expands the local trusted computing base; activation failure leaves proxy serving. [Trust boundary](dashboard/trust-boundary.md) |
-| Documents | PNG/JPG/PDF through Tesseract to partitioned `clean.md`, `report.json`, and owner-only `manifest.json`; [bundle contract](document/document-extension.md), [ingest guide](../how-to/document/ingest-documents.md) |
+| Documents | PNG/JPG/PDF through Tesseract to partitioned `clean.md`, `report.json`, and owner-only `manifest.json` and `session.json`; [bundle contract](document/document-extension.md), [ingest guide](../how-to/document/ingest-documents.md) |
 | Daemon | JSONL stdio, one hot pipeline, per-session isolation, LRU/idle eviction, graceful SIGTERM; [guide](../how-to/daemon/run-daemon.md) |
 
 Document report v2 includes OCR confidence, column segmentation, table-cell

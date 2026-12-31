@@ -20,7 +20,7 @@ Every verb below is defined by the clap `Subcommand` enum in
 | [`gaze audit export`](../../crates/gaze-cli/README.md#audit-export) | Export filtered redaction-log metadata rows as JSONL for downstream processing. | always |
 | `gaze audit purge` | Manually delete redaction-log metadata rows older than an ISO 8601 UTC timestamp. See [guide](#gaze-audit-purge). | always |
 | [`gaze audit safety-net query`](../../crates/gaze-cli/README.md#audit-safety-net-query) | Print filtered `safety_net_log` rows as TSV. See [guide](#gaze-audit-safety-net-query). | always |
-| `gaze document clean` | Split a PNG/JPG/PDF into agent and owner files. PDFs include an owner-only session. See [guide](#gaze-document-clean) and [crate README](../../crates/gaze-document/README.md). | `document` |
+| `gaze document clean` | Split a PNG/JPG/PDF into agent and owner files. The owner files include a session that restores the text. See [guide](#gaze-document-clean) and [crate README](../../crates/gaze-document/README.md). | `document` |
 | `gaze mcp install` | Install `gaze mcp serve` into a supported MCP client config. See [guide](#gaze-mcp-install--doctor--serve) and [crate README](../../crates/gaze-cli/README.md#mcp-installation). | `mcp` |
 | `gaze mcp doctor` | Diagnose MCP runtime dependencies, client config, and AGENTS.md guidance. See [guide](#gaze-mcp-install--doctor--serve) and [crate README](../../crates/gaze-cli/README.md#mcp-installation). | `mcp` |
 | `gaze mcp serve` | Run the stdio MCP server exposing agent-tier document tools. See [guide](#gaze-mcp-install--doctor--serve) and [crate README](../../crates/gaze-cli/README.md#mcp-installation). | `mcp` |
@@ -270,10 +270,10 @@ filter to access legacy rows.
 ## `gaze document clean`
 
 OCR PNG/JPG/PDF with Tesseract, run Gaze, then split the SafeBundle:
-`clean.md`/`report.json` for the agent; `manifest.json` and, for PDFs, `session.json` for the owner.
+`clean.md`/`report.json` for the agent; `manifest.json` and `session.json` for the owner.
 Requires `document`, Tesseract on PATH and pdfium for PDF.
 
-For PDFs, Gaze always replaces all extracted text with tokens, including ordinary
+Gaze always replaces all extracted text with tokens, including ordinary
 prose and headings. You cannot turn this off. A notice goes to stderr so stdout
 remains a single JSON summary.
 
@@ -291,9 +291,9 @@ gaze document clean ./invoice.pdf --agent-out ./agent-bundle/ --owner-out ./owne
 |------|----------|-------------|
 | `--out <PATH>` | Either this or both explicit flags | Convenience shorthand that creates `<PATH>/agent` and `<PATH>/owner`. |
 | `--agent-out <PATH>` | With `--owner-out` | Agent-visible directory for `clean.md` and `report.json`. |
-| `--owner-out <PATH>` | With `--agent-out` | Owner-only directory for `manifest.json` and the PDF session. |
+| `--owner-out <PATH>` | With `--agent-out` | Owner-only directory for `manifest.json` and `session.json`. |
 
-Keep the entire owner directory outside agent workspaces. PDF cleaning requires
+Keep the entire owner directory outside agent workspaces. Cleaning requires
 macOS or Linux and refuses to overwrite `session.json`. This file contains the
 original values. See [Restore cleaned output](../how-to/document/ingest-documents.md#restore-cleaned-output).
 
@@ -333,10 +333,16 @@ Cargo install omit MCP. Check with `gaze mcp --help`.
 | `serve --max-file-size <bytes>` | Maximum file size accepted by `gaze_read_file`. Default: `26214400` (25 MiB). |
 
 `gaze_read_text` accepts already-extracted text. `gaze_read_file` accepts a
-PNG, JPG, or PDF path and returns safe content through the same
-`PiiEnvelope::dispatch` ordering as custom tools. Responses include
-`clean_markdown`, `manifest_id`, and `file_metadata` so the agent can use the
-safe Markdown while the owner retains restore material.
+PNG, JPG, or PDF path and replaces all extracted text with tokens, through the
+same `PiiEnvelope::dispatch` ordering as custom tools. Responses include
+`clean_markdown`, `manifest_id`, and `file_metadata`.
+
+For `gaze_read_file`, the extracted text stays in the server's memory and is
+lost when the connection ends. Use [`gaze document clean`](#gaze-document-clean)
+if you need to restore it later. For `gaze_read_text`, the call record in the
+manifest directory contains the submitted text as it was before the document
+rules ran. It can hold values that the reply replaces, so keep that directory
+private.
 
 See [`docs/explanation/mcp/mcp-runtime.md`](../explanation/mcp/mcp-runtime.md) for the
 runtime contract.

@@ -62,7 +62,7 @@ and these server arguments:
 
 The installer also updates a marker-fenced AGENTS.md section: route sensitive
 reads through Gaze, treat tokens as placeholders, never invent originals, and
-retain `manifest_id` for restore. This guidance is not a security boundary;
+retain `manifest_id`, which identifies the call record. This guidance is not a security boundary;
 server-side `PiiEnvelope::dispatch` enforces it.
 
 Use `--dry-run` to inspect the install summary without writing:
@@ -129,8 +129,9 @@ gaze mcp serve --max-file-size 26214400
 
 ## Tools the server exposes
 
-`gaze_read_text` accepts already-extracted text and returns safe Markdown plus
-manifest metadata. Use it when the caller already has the text payload.
+`gaze_read_text` accepts already-extracted text and returns Markdown with
+detected values replaced by tokens, plus manifest metadata. Text that no rule
+detects stays readable. Use it when the caller already has the text payload.
 
 Input shape:
 
@@ -148,16 +149,17 @@ Output shape:
 }
 ```
 
-`gaze_read_file` accepts a PNG, JPG, or PDF path, performs document ingestion,
-and returns the same safe response shape:
+`gaze_read_file` accepts a PNG, JPG, or PDF path, replaces all extracted text
+with tokens, and returns the same response shape:
 
 ```json
 {"path":"./invoice.pdf"}
 ```
 
-The response includes `{ clean_markdown, manifest_id, file_metadata }`. Preserve
-`manifest_id` for authorized restore flows; do not ask the model to infer the
-original values from tokens.
+The response includes `{ clean_markdown, manifest_id, file_metadata }`.
+`manifest_id` identifies the call record. It cannot restore values: `gaze mcp serve`
+keeps the mappings only until the connection ends. Do not ask the model to infer
+the original values from tokens.
 
 ## Next steps
 

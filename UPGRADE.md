@@ -93,25 +93,6 @@ before each OPF launch, including subsequent documents in a batch, so each OPF c
 starts more slowly than in v0.17. Detection output with the pinned checkpoint
 does not change.
 
-### Behavior change: agents see almost no ordinary PDF text
-
-`gaze document clean` and the MCP `gaze_read_file` tool now replace all text
-extracted from a PDF with reversible tokens, including headings and ordinary
-prose, not only the values Gaze recognizes. This applies to scanned PDFs as
-well. The agent can no longer read or summarize a PDF's prose; it sees tokens
-and whitespace. There is no opt-out. `report.json` counts the extra
-`Custom:document_text` tokens, which do not indicate a PII finding.
-
-PDF bundles add an owner-only `owner/session.json`. Restore with
-`gaze restore --session-file safe-bundle/owner/session.json`. Gaze refuses to
-replace an existing `session.json`, so clean a PDF again into a fresh owner
-directory. See [ingest documents](docs/how-to/document/ingest-documents.md).
-
-PNG and JPEG images are not covered by this change. Their OCR text goes through
-ordinary detection, so a name that detection misses in a scanned image stays
-readable in `clean.md`. Review image output before you share it, or convert a
-single-page scan to PDF first.
-
 ### Behavior change: more memory on busy servers
 
 The Nym safety net now scores a request's windows on two worker threads, and
@@ -136,6 +117,29 @@ dashboard (previously 1.85; the other crates required 1.89). If you build
 from source on an older Rust minor version, upgrade your compiler and CI images
 before updating Gaze. The repository pins Rust 1.100.1; install that version
 with `rustup toolchain install 1.100.1`. Prebuilt binaries do not require Rust.
+
+### Action required: expect documents without readable text
+
+`gaze document clean`, `gaze_document::clean` and the MCP `gaze_read_file` tool
+now replace all text extracted from a PDF, PNG or JPG with tokens. Labels,
+headings and prose were readable before.
+
+- Do not parse labels in `clean.md` or `clean_markdown`. Gaze no longer adds a
+  final newline. Do not trim the Markdown if you need an exact restore.
+- `gaze document clean` and `gaze_document::clean` write a new
+  `owner/session.json`. Keep it private; it contains the original text. To
+  restore, run `gaze restore --session-file owner/session.json` on the Markdown.
+- Write each run to a fresh owner directory. Gaze refuses to replace an existing
+  `session.json`: the CLI exits `5` and the library returns `DocumentError::Io`.
+- Clean documents to disk on macOS or Linux. Other systems cannot create the
+  owner-only session file, so cleaning refuses there.
+- `gaze_read_file` writes no session file, so the three points above do not
+  apply to it. With `gaze mcp serve`, the original text stays in memory and is
+  lost when the connection ends. Use `gaze document clean` if you need to
+  restore the text later.
+- With `gaze_read_file`, values that only the MCP server's own rules recognized,
+  such as customer IDs and IBANs, now carry a `Custom:document_text` token
+  instead of their own class. They stay hidden.
 
 ### Action required: match the first-class `PiiClass` variants
 
@@ -241,6 +245,43 @@ tokenize are unaffected.
   does not already have a wildcard (the enum is `#[non_exhaustive]`).
 
 Manifests and snapshots are unchanged; older manifests still restore.
+
+### Action required: expect refusals for JSON values Gaze cannot replace
+
+Gaze now reads JSON values together with their field names, also in documents
+stored inside string values such as tool arguments. It tokenizes detected
+strings in place. Where it cannot replace a detected value, it refuses the
+document or request:
+
+- `json_number_no_text_only_path`: the proxy detects a JSON number, alone or
+  with its field name, for example a phone number sent as a number. `gaze clean`
+  refuses this way for labelled record IDs, for numbers in stored documents and
+  for numbers under a qualifier such as `{"phone": {"home": …}}`. Send the value
+  as a string where the route can rewrite it.
+- `no_safe_rendering`: on the OpenAI and Gemini proxy routes, an object key of
+  the request matches a rule, such as an email address used as a key, or a
+  detected string is in a position the route does not rewrite. Move the value
+  out of the key or that position.
+- `const` and `enum` literals in tool schemas are read with their property name.
+  A detected number refuses with `json_number_no_text_only_path`. On the Anthropic
+  route a detected string refuses with `ControlWouldMutate`, for example a word
+  list under a `password` property. Remove such literals from the schema.
+- OpenAI Responses requests refuse when tool arguments or tool output contain a
+  detected value, because that route does not rewrite them. The error is
+  `UnsurfacedPii` or `Refused`. Use Chat Completions if these strings must carry
+  such values.
+- `Provenance`: a document nests more than 32 strings deep or more than 128
+  objects or arrays deep, holds more than 100,000 keys and values in stored
+  documents, or passes the [size limits for reading values with their
+  names](docs/explanation/detection/outcomes.md#string-values-and-their-field-names).
+  `gaze clean` reports this as `{"error":"Pipeline","exit":3}`. Split the document
+  or nest it less deeply.
+
+The proxy reports the first two and `Provenance` inside `refusal`; see
+[field names in structured requests](docs/explanation/proxy/proxy-runtime.md#field-names-in-structured-requests).
+Test representative requests, including your tool definitions, before you switch
+traffic. This change does not alter manifests or snapshots; older manifests still
+restore.
 
 ### Action required: declare the tools whose proxy arguments restore
 

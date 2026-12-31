@@ -17,7 +17,7 @@ flowchart LR
     A[PNG / JPG / PDF] --> B[OCR]
     B --> C[Gaze protects text]
     C --> D[Agent: clean.md and report.json]
-    C --> E[Owner: manifest.json and PDF session.json]
+    C --> E[Owner: manifest.json and session.json]
 ```
 
 Only the owner output may contain reversible PII. Never upload it with the
@@ -26,20 +26,20 @@ follow-up; shipped Design A uses `manifest.json`.
 
 ## Bundle files
 
-The writer emits `clean.md`, `manifest.json`, and `report.json` for every input.
-PDF bundles also include `owner/session.json`. `layout.json` and
+The writer emits `clean.md`, `report.json`, `manifest.json` and the owner-only
+`session.json` for every input. `layout.json` and
 `preview-redacted.png` belong to the `DocumentExtension` envelope below, which
 hashes them; the shipped bundle does not write them.
 
 ### clean.md
 
 `clean.md` contains a generated header and a UTF-8 body. Token spans refer to
-the body. PDF bodies contain only tokens and ASCII whitespace, even for headings
+the body. Bodies contain only tokens and ASCII whitespace, even for headings
 and ordinary prose.
 
 ### manifest.json
 
-`manifest.json` records token spans and classes. The owner-only PDF session
+`manifest.json` records token spans and classes. The owner-only session
 in `session.json` holds the original values for `gaze restore`.
 Binding the bundle files to that session in one signed envelope
 (`Session::export_with_extension` -> `manifest.bin`) is deferred.

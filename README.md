@@ -189,7 +189,7 @@ gaze mcp doctor
 ```
 
 The MCP server exposes `gaze_read_file` and `gaze_read_text`, returning tokenized
-content plus a `manifest_id` for authorized restore flows. It uses bundled rules,
+content plus a `manifest_id` that identifies the call record. It uses bundled rules,
 without the NER or Nym models from `gaze setup`. Client config paths:
 [`crates/gaze-cli/README.md`](crates/gaze-cli/README.md#mcp-installation).
 

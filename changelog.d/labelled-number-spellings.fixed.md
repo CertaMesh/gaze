@@ -1,0 +1,1 @@
+- The proxy reads a labelled JSON number the same way in every spelling and position, including numeric `const` and `enum` literals in tool schemas. A detected number refuses with `json_number_no_text_only_path`.

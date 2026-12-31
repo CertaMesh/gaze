@@ -46,8 +46,8 @@ The workspace now has 14 published crates plus `xtask`; see the canonical
   (`safety-net-nym`); OPF and GLiNER DOB (`--dob-judge`) stay opt-in.
 - MCP uses a sealed `ToolCtx` and `PiiEnvelope::dispatch`; rmcp defaults to
   stdio, with opt-in HTTP and adopter-supplied `PrincipalResolver`.
-- Document ingestion uses Tesseract and produces `clean.md`, `manifest.json`
-  and `report.json` in a `SafeBundle`.
+- Document ingestion uses Tesseract and produces `clean.md`, `report.json`,
+  `manifest.json` and `session.json` in a `SafeBundle`.
 - The dashboard is a killable, memory-only child behind default-off
   `gaze-cli/dashboard`. Its only Gaze dependencies are `gaze-types` and
   `gaze-inspection`, never proxy/provider/private transports.

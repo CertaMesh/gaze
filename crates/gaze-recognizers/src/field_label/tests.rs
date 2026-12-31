@@ -330,6 +330,10 @@ fn fragments_of_a_bound_leaf_cover_their_sensitive_bytes_only() {
         found[0].outcome,
         Some(ProtectionOutcome::PossiblySensitive(_))
     ));
+    // In source spelling a span starts at an escape's backslash, never inside the escape. An
+    // escaped backslash is a character of its own.
+    assert_eq!(fragment(&bound, r" \nC-731284")[0].span, 1..11);
+    assert_eq!(fragment(&bound, r" \\C-731284")[0].span, 3..11);
     // Separators alone carry no identifier bytes.
     assert!(fragment(&bound, " / ").is_empty());
     assert!(fragment(&bound, "").is_empty());

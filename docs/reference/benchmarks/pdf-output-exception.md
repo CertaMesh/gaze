@@ -4,7 +4,7 @@ PDF output now contains only reversible tokens and whitespace. Two checks of the
 [benchmark gain gate](../../../AGENTS.md#benchmark-gain-gate), rule 3, fail for
 this change: net bytes and the credit guard. The project accepts these two
 failures for this change only, measured on the PDF test set described in the
-[benchmark guide](../../../scripts/bench/README.md#pdf-document-output). The
+[benchmark guide](../../../scripts/bench/README.md#pdf-and-image-document-output). The
 rules and thresholds stay the same for every other change. This is a separate
 decision, not a use of the gate's rule 8.
 
@@ -32,7 +32,8 @@ tokens, so they stay hidden and restorable but lose their own class.
 
 Base is `main` at `333a3977`. Both sides ran once on the same Mac, on 2,242
 synthetic cases: 2,227 PDFs and 15 images. The SHA-256 of the test set starts with
-`89b2898b70db4f39`. Scored-label contracts v2 and v1 give
+`89b2898b70db4f39`. The benchmark guide now describes a later, larger test set
+with more images. Scored-label contracts v2 and v1 give
 the same numbers here.
 
 | Path | Layer | Leaked bytes | False-positive bytes | Exact restores |
@@ -106,7 +107,7 @@ text input, as expected when nothing changes.
   inside email domains in document text, on both sides. The test set skips a
   record when this repair would change its source text and takes the next record
   of the same cell. The rule reads only the source text. It replaces 22 records,
-  and the [benchmark guide](../../../scripts/bench/README.md#pdf-document-output)
+  and the [benchmark guide](../../../scripts/bench/README.md#pdf-and-image-document-output)
   lists each replacement:
   - `agentic-test-A-prosecred-password_en-password_0-1`
   - `agentic-test-R-prosecred-password_en-password_repeat_0-1`

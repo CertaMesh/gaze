@@ -172,20 +172,21 @@ fn assert_clean_bundle(input: &Path, expect_pdf_fields: bool) {
         assert_eq!(report.pdf_page_count, Some(1));
         assert_eq!(report.pdf_page_index, Some(0));
         assert_eq!(report.pages[0].ocr_source, OcrSource::VectorPdf);
-        let (_, body) = clean_text.split_once("---\n\n").unwrap();
-        let mut end = 0;
-        for span in &manifest.spans {
-            assert!(body[end..span.clean_span.start]
-                .bytes()
-                .all(|b| b.is_ascii_whitespace()));
-            end = span.clean_span.end;
-        }
-        assert!(body[end..].bytes().all(|b| b.is_ascii_whitespace()));
     } else {
         assert!(matches!(report.input_kind.as_str(), "png" | "jpeg"));
         assert!(report.pdf_page_count.is_none());
         assert_eq!(report.pages[0].ocr_source, OcrSource::Ocr);
     }
+
+    let (_, body) = clean_text.split_once("---\n\n").unwrap();
+    let mut end = 0;
+    for span in &manifest.spans {
+        assert!(body[end..span.clean_span.start]
+            .bytes()
+            .all(|b| b.is_ascii_whitespace()));
+        end = span.clean_span.end;
+    }
+    assert!(body[end..].bytes().all(|b| b.is_ascii_whitespace()));
 
     // Sanity: the in-memory bundle matches the written report.
     assert_eq!(bundle.report.bundle_version, BUNDLE_VERSION);
@@ -286,7 +287,7 @@ fn agent_dir_contains_no_manifest_material() {
 }
 
 #[test]
-fn owner_dir_contains_only_manifest() {
+fn owner_dir_contains_only_manifest_and_session() {
     let input = testdata_dir().join("synthetic_image.png");
     assert!(input.exists(), "missing fixture: {}", input.display());
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -309,7 +310,7 @@ fn owner_dir_contains_only_manifest() {
 
     assert_eq!(
         dir_entry_names(&owner_dir),
-        vec!["manifest.json".to_string()]
+        vec!["manifest.json".to_string(), "session.json".to_string()]
     );
 }
 

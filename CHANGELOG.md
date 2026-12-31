@@ -389,18 +389,19 @@ upgrading from v0.17.
   writing a one-way `[REDACTED:<class>]` marker.
 - Proxy restore is sink-scoped: tool-call arguments restore only for tools
   listed in `[proxy].restore_tools`.
-- `gaze document clean` and the MCP `gaze_read_file` tool replace all PDF text
-  with reversible tokens, so agents see almost no ordinary PDF text.
+- `gaze document clean` and the MCP `gaze_read_file` tool replace all text
+  extracted from PDFs and PNG and JPG images with reversible tokens, so agents
+  see almost no ordinary document text.
 - Release binaries include MCP, and a Linux arm64 binary joins the macOS arm64
   and Linux x86-64 builds.
 - All crates require Rust 1.100 or later.
 
 ### Known limitations
 
-- PDF output hides ordinary prose and headings along with personal data, so an
-  agent cannot read or summarize a PDF. There is no opt-out.
-- PNG and JPEG images go through ordinary detection, not the PDF rule. A name
-  that detection misses in a scanned image stays readable in `clean.md`.
+- PDF and image output hides ordinary prose and headings along with personal
+  data, so an agent cannot read or summarize a document. There is no opt-out.
+- [1.0 known limitations](docs/reference/known-limitations-1.0.md) lists the
+  remaining cases that the final 1.0.0 is planned to fix.
 - Nym runs from concurrent requests no longer wait for each other. On the F8
   laptop envelope two window workers cut p99 turn latency by 204 ms for 133 MB
   more resident memory; a server handling several requests at once can use

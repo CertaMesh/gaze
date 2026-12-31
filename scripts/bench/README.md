@@ -513,16 +513,31 @@ uv run --project scripts/bench python scripts/bench/structured_slice.py \
 A record from an older generator or a different corpus is refused.
 `test_structured_input_cells.py` pins the counts on synthetic observations.
 
-## PDF document output
+## PDF and image document output
 
-`pdf_document_layer.py` measures what an agent sees after Gaze reads a PDF,
-through `gaze document clean` and through the MCP `gaze_read_file` dispatch. It
-renders one record of every agentic cell a standard PDF font can show, and adds
-letters, invoices, several pages, scanned pages and literal token spellings. The
-corpus is synthetic and pinned by hash. Images run as an identity control. Text,
+`pdf_document_layer.py` measures what an agent sees after Gaze reads a PDF or a
+PNG, through `gaze document clean` and through the MCP `gaze_read_file`
+dispatch. It renders one record of every agentic cell a standard PDF font can
+show, and adds letters, invoices, several pages, scanned pages and literal token
+spellings. Every one-page text PDF is also drawn as a 200 dpi picture with the
+PDF library, and 15 pictures reuse the lines of the committed test image. The
+corpus is synthetic and pinned by hash, and `gate` requires the same drawn
+pictures on both sides.
+
+`gate --surface pdf` or `--surface png` names the input type a change is about.
+The gate scores that type and requires identical results for the other one. Text,
 JSON, `--session-out` and daemon input is cleaned and restored on both sides,
-and those results must be identical. The candidate must also restore the base's
-session files, so capture the base first and pass it with `--base`.
+and those results must be identical too. The candidate must also restore the
+base's session files, so capture the base first and pass it with `--base`.
+
+Gaze reads a picture by OCR, which misreads some characters. The labels fit only
+the original text, so the byte score covers the pictures that OCR read exactly.
+`misread_cases` counts the others per layer. If OCR misreads every picture of a
+`ref_number` family, `gate` stops, because the credit guard cannot be checked.
+Misread pictures still take part in every case check: no visible text, no
+refusal, no lost coverage, an exact restore and a valid manifest. The byte score
+does not show how well Gaze recognizes misread values. JPEG files use the same
+code path as PNG and are not measured separately.
 
 Two limits apply to both sides. Each document gets a fresh MCP host, because
 older revisions fail on the second PDF in a process. The results therefore do not
@@ -565,7 +580,7 @@ uv run --project scripts/bench python $B build --runtime-root <checkout> --outpu
 uv run --project scripts/bench python $B capture --build target/pdf-<side> \
   --pdfium <libpdfium> --output target/pdf-<side>.json
 uv run --project scripts/bench python $B gate target/pdf-base.json target/pdf-candidate.json \
-  --output target/pdf-gate.json
+  --surface <pdf|png> --output target/pdf-gate.json
 ```
 
 Run `build` and `capture` once per side on the same machine, always with the
@@ -574,9 +589,10 @@ with the pages layer in place of layer C. Every corpus label is in both
 contracts, so v2 and v1 count the same bytes here. The records are short, so
 these totals say nothing about the share of ordinary prose in real documents.
 
-The change that hides all ordinary PDF text fails two checks of the gate. The
-[PDF output exception](../../docs/reference/benchmarks/pdf-output-exception.md)
-states the reason, the measured bytes and the limits.
+The changes that hide all ordinary text of PDFs and of images each fail two checks
+of the gate. The [PDF output exception](../../docs/reference/benchmarks/pdf-output-exception.md)
+and the [image output exception](../../docs/reference/benchmarks/image-output-exception.md)
+state the reason, the measured bytes and the limits.
 
 ## Required local models
 
@@ -970,7 +986,8 @@ The [v36 specification](../../docs/reference/benchmarks/specifications/81bfe8f3a
 The [v37 specification](../../docs/reference/benchmarks/specifications/d42c890b848d1e4a12072ecece18326617b9091d3e4e0c6f4d765c9b167b118e.json) adds the [German clinical cells](../../docs/reference/benchmarks/specifications/3eb677f82ed077611f6d13d26035623e8670a8b09f11636bcd31a76c7f6e7c48.json). Both sides use all families. The comparison applies only to the combined change.
 The [PDF output specification](../../docs/reference/benchmarks/specifications/9456bac8c272120a7df042ad1e1c33cde5b006d65e6b7c65e48d53f7dfaaf24d.json) only adds the `pdf_document_layer.py` digest. That script is outside the capture closure, so all four layer IDs are unchanged.
 The [separator specification](../../docs/reference/benchmarks/specifications/54c9ed7a553a06e1c88389a396df8a90d4c67a0f29a9e681bd3e5bdec3d20447.json) adds 4,074 escaped separator records per partition, with separate HTML templates for dev and test, to the PDF output specification. The [v37-pinned PDF specification](../../docs/reference/benchmarks/specifications/66835f6125e3dd0339c93354bb86eb448c027104bcd390ec923b3567cc68f6b6.json) pins the PDF corpus and its non-PDF controls to the generator v37 records, so the new cells leave the PDF layer unchanged; all four layer IDs are unchanged. See the [two v37 parents](../../docs/reference/benchmarks/README.md#escaped-identifier-separators-generator-v38).
-The [current specification](../../docs/reference/benchmarks/specifications/e69d2a576acf21f0a0a45ee7e4f4da03ce7260968eff05b70727a72392387772.json) adds the [compiler identity checks](../../docs/reference/benchmarks/specifications/9a60a71863c84a6353fa255e86b91445256c40978681e8cf4d2cdcf419039031.json) to that harness. The populations and scoring contracts stay the same.
+The [compiler identity specification](../../docs/reference/benchmarks/specifications/e69d2a576acf21f0a0a45ee7e4f4da03ce7260968eff05b70727a72392387772.json) adds the [compiler identity checks](../../docs/reference/benchmarks/specifications/9a60a71863c84a6353fa255e86b91445256c40978681e8cf4d2cdcf419039031.json) to that harness. The populations and scoring contracts stay the same.
+The [current specification](../../docs/reference/benchmarks/specifications/c9f8440f9fc36c1ee4b40bd2dee866f175e34d4b264b2fc811c24a6b00be5461.json) changes only the `pdf_document_layer.py` digest: the script now also scores image output. All four layer IDs are unchanged.
 Previous manifests retain their original identities.
 Preserve old manifests when the specification changes. Binary, policy, models, host,
 and measured Git revision remain subject provenance. Changing those subject
