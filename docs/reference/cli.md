@@ -340,8 +340,9 @@ same `PiiEnvelope::dispatch` ordering as custom tools. Responses include
 For `gaze_read_file`, the extracted text stays in the server's memory and is
 lost when the connection ends. Use [`gaze document clean`](#gaze-document-clean)
 if you need to restore it later. For `gaze_read_text`, the call record in the
-manifest directory contains the submitted text with only detected values
-replaced, so keep that directory private.
+manifest directory contains the submitted text as it was before the document
+rules ran. It can hold values that the reply replaces, so keep that directory
+private.
 
 See [`docs/explanation/mcp/mcp-runtime.md`](../explanation/mcp/mcp-runtime.md) for the
 runtime contract.

@@ -107,6 +107,9 @@ headings and prose were readable before.
   apply to it. With `gaze mcp serve`, the original text stays in memory and is
   lost when the connection ends. Use `gaze document clean` if you need to
   restore the text later.
+- With `gaze_read_file`, values that only the MCP server's own rules recognized,
+  such as customer IDs and IBANs, now carry a `Custom:document_text` token
+  instead of their own class. They stay hidden.
 
 ### Action required: match the first-class `PiiClass` variants
 
