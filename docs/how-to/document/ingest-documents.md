@@ -12,10 +12,10 @@ flowchart LR
     A[PNG / JPG / PDF] --> B[OCR or PDF text extraction]
     B --> C[Gaze redact]
     C --> D[Agent: clean.md + report.json]
-    C --> E[Owner: manifest.json and PDF session.json]
+    C --> E[Owner: manifest.json and session.json]
 ```
 
-For PDFs, both the CLI and MCP replace all extracted text with tokens, including
+Both the CLI and MCP replace all extracted text with tokens, including
 headings and ordinary prose. There is no opt-out. The agent cannot read or
 summarize the original prose. `report.json` counts replacements, including
 `Custom:document_text` tokens that do not indicate a PII finding.
@@ -24,8 +24,9 @@ summarize the original prose. `report.json` counts replacements, including
 
 - A `gaze` binary built with the `document` feature.
 - `tesseract` on PATH for OCR.
-- For PDFs, the pdfium runtime and macOS or Linux. Use a fresh owner directory:
-  Gaze refuses to overwrite an existing `session.json`.
+- macOS or Linux, and a fresh owner directory: Gaze refuses to overwrite an
+  existing `session.json`.
+- For PDFs, the pdfium runtime.
 
 Install from the repository:
 
@@ -64,7 +65,7 @@ safe-bundle/
     report.json
   owner/
     manifest.json
-    session.json   # PDF only
+    session.json
 ```
 
 ## Read the SafeBundle
@@ -89,7 +90,7 @@ inline cell boundaries.
 
 ## Restore cleaned output
 
-For PDFs, run this on the owner's machine:
+Run this on the owner's machine:
 
 ```sh
 gaze restore --session-file safe-bundle/owner/session.json < safe-bundle/agent/clean.md
@@ -97,9 +98,8 @@ gaze restore --session-file safe-bundle/owner/session.json < safe-bundle/agent/c
 
 This keeps the generated Markdown header. To restore just the normalized extracted
 text, pipe only the bytes after the first `---\n\n` separator, without trimming.
-Restoration cannot recreate the original PDF or recover text that extraction missed.
-`manifest.json` describes token spans and classes. It cannot restore values by itself,
-so PNG and JPG bundles, which have no `session.json`, cannot be restored.
+Restoration cannot recreate the original document or recover text that extraction missed.
+`manifest.json` describes token spans and classes. It cannot restore values by itself.
 
 ## Plug in another OCR backend with `OcrBackend`
 

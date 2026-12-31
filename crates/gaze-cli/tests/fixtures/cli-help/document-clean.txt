@@ -1,6 +1,6 @@
 Run OCR + Gaze redact on `<input>` and split agent-safe files from owner restore material.
 
-PDF output always replaces headings and ordinary prose with tokens too.
+The output always replaces headings and ordinary prose with tokens too.
 
 Usage: gaze document clean [OPTIONS] <--out <OUT>|--agent-out <AGENT_OUT>> <INPUT>
 
@@ -16,7 +16,7 @@ Options:
           Agent-visible output directory for `clean.md` and `report.json`
 
       --owner-out <OWNER_OUT>
-          Owner-only directory for `manifest.json` and, for PDFs, a new `session.json`
+          Owner-only directory for `manifest.json` and a new `session.json`
 
   -h, --help
           Print help (see a summary with '-h')

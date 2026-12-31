@@ -88,6 +88,29 @@ from source on an older Rust minor version, upgrade your compiler and CI images
 before updating Gaze. The repository pins Rust 1.100.1; install that version
 with `rustup toolchain install 1.100.1`. Prebuilt binaries do not require Rust.
 
+### Action required: expect documents without readable text
+
+`gaze document clean`, `gaze_document::clean` and the MCP `gaze_read_file` tool
+now replace all text extracted from a PDF, PNG or JPG with tokens. Labels,
+headings and prose were readable before.
+
+- Do not parse labels in `clean.md` or `clean_markdown`. Gaze no longer adds a
+  final newline. Do not trim the Markdown if you need an exact restore.
+- `gaze document clean` and `gaze_document::clean` write a new
+  `owner/session.json`. Keep it private; it contains the original text. To
+  restore, run `gaze restore --session-file owner/session.json` on the Markdown.
+- Write each run to a fresh owner directory. Gaze refuses to replace an existing
+  `session.json`: the CLI exits `5` and the library returns `DocumentError::Io`.
+- Clean documents to disk on macOS or Linux. Other systems cannot create the
+  owner-only session file, so cleaning refuses there.
+- `gaze_read_file` writes no session file, so the three points above do not
+  apply to it. With `gaze mcp serve`, the original text stays in memory and is
+  lost when the connection ends. Use `gaze document clean` if you need to
+  restore the text later.
+- With `gaze_read_file`, values that only the MCP server's own rules recognized,
+  such as customer IDs and IBANs, now carry a `Custom:document_text` token
+  instead of their own class. They stay hidden.
+
 ### Action required: match the first-class `PiiClass` variants
 
 Every class a shipped rulepack emits is now its own `PiiClass` variant, for

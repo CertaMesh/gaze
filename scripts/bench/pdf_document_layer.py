@@ -1,21 +1,24 @@
 #!/usr/bin/env python3
-"""Measure PDF output of the document adapter through the CLI and MCP paths.
+"""Measure PDF and image output of the document adapter through the CLI and MCP paths.
 
 The PDFs are synthetic and built here, without a model or network. Layers A, D
 and R reuse the committed agentic records: the first record of every cell whose
 text a standard PDF font can show line by line. The pages layer adds letters
 and invoices with ordinary prose, several pages, scanned pages and literal
 token spellings. Selection reads only the text shape, never detector output.
+Every one-page text PDF is also drawn as a PNG, which the adapter reads by OCR.
 
 `build` compiles both producers of one checkout, `capture` records one side,
-and `gate` scores two sides with the decision code of the rule gate. A capture
-also cleans and restores non-PDF input, whose results must not change.
+and `gate` scores one input type of two sides with the decision code of the rule
+gate. The other input type must not change. A capture also cleans and restores
+text, JSON and daemon input, whose results must not change either.
 """
 from __future__ import annotations
 
 import argparse
 from collections import Counter
-from dataclasses import dataclass
+import ctypes
+from dataclasses import dataclass, replace
 import hashlib
 import itertools
 import json
@@ -37,14 +40,18 @@ import gaze_bench_score as score
 ROOT = Path(__file__).resolve().parents[2]
 HOST = Path(__file__).with_name("native-document-mcp") / "main.rs"
 IMAGE = ROOT / "crates/gaze-document/testdata/synthetic_image.png"
-CORPUS_SHA256 = "89b2898b70db4f395aad9298c3db5e2c3adee8c5e87fe756bd7845f406070b8e"
+CORPUS_SHA256 = "6ebd9fc306286bd95f1a64100dc87c94252fda4b4c67f1033e52baa96a3f41e3"
 PATHS = ("cli", "mcp")
 RESIDUAL = "custom:document_text"
 # `agentic_layers.decide` takes exactly the gate's layer names. The pages layer
 # is this corpus's prose layer, so it takes the place of the prose layer C.
 PAGES = "C"
 LAYER_NAMES = {PAGES: "pages", "A": "A", "D": "D", "R": "R"}
+SURFACES = ("pdf", "png")
 MAX_LINE = 90
+# Pictures are drawn at a usual scan resolution, down to just below the last line.
+PIXELS_PER_POINT = 200 / 72
+PAGE_WIDTH, PAGE_HEIGHT, LINE_HEIGHT, MARGIN = 612, 792, 16, 52
 # A missing or broken backend is a broken capture, not a refusal by Gaze.
 BACKEND_ERROR = re.compile("pdfium|tesseract|backend|rasteriz", re.IGNORECASE)
 CONTROL_POLICY = """schema_version = "0.1.0"
@@ -79,7 +86,8 @@ class Case:
     document: score.Document
     # One entry per PDF page: selectable text, or a scan.
     pages: tuple[str | Scan, ...]
-    image: bool = False
+    # The file type the adapter reads: "pdf", or "png" for a picture of the only page.
+    surface: str = "pdf"
 
 
 def _markup(text):
@@ -207,10 +215,12 @@ def cases():
         text, gold = _join(pages)
         result.append(Case(_document(f"pdf-{name}", PAGES, text, gold),
                            tuple(page if isinstance(page, Scan) else _markup(page)[0] for page in pages)))
+    result += [replace(case, document=replace(case.document, uid=f"image-{case.document.uid}"), surface="png")
+               for case in result if len(case.pages) == 1 and isinstance(case.pages[0], str)]
     for size in range(1, len(SCAN) + 1):
         for lines in itertools.permutations(range(len(SCAN)), size):
             text, gold = _join((Scan(lines),))
-            result.append(Case(_document("image-" + "".join(map(str, lines)), "image", text, gold), (Scan(lines),), True))
+            result.append(Case(_document("image-" + "".join(map(str, lines)), PAGES, text, gold), (Scan(lines),), "png"))
     return result
 
 
@@ -253,9 +263,36 @@ def _scan_pixels(scan):
     return width, picked
 
 
-def png(scan):
-    width, rows = _scan_pixels(scan)
+class Rasterizer:
+    """Draws the first page of a PDF in gray, with the PDF library the capture pins by hash."""
 
+    def __init__(self, library):
+        self.lib = ctypes.CDLL(str(library))
+        for name in ("FPDF_LoadMemDocument64", "FPDF_LoadPage", "FPDFBitmap_Create", "FPDFBitmap_GetBuffer"):
+            getattr(self.lib, name).restype = ctypes.c_void_p
+        self.lib.FPDF_InitLibrary()
+
+    def __call__(self, data, lines):
+        lib, pointer = self.lib, ctypes.c_void_p
+        width, full = round(PAGE_WIDTH * PIXELS_PER_POINT), round(PAGE_HEIGHT * PIXELS_PER_POINT)
+        height = min(full, round((MARGIN + LINE_HEIGHT * lines) * PIXELS_PER_POINT))
+        document = pointer(lib.FPDF_LoadMemDocument64(data, ctypes.c_size_t(len(data)), None))
+        page = pointer(lib.FPDF_LoadPage(document, 0)) if document else None
+        bitmap = pointer(lib.FPDFBitmap_Create(width, height, 0))
+        if not page or not bitmap:
+            raise ValueError("the pdfium backend could not draw a page")
+        lib.FPDFBitmap_FillRect(bitmap, 0, 0, width, height, ctypes.c_ulong(0xFFFFFFFF))
+        # Rows below the bitmap are clipped. The flag asks for gray drawing.
+        lib.FPDF_RenderPageBitmap(bitmap, page, 0, 0, width, full, 0, 0x08)
+        stride = lib.FPDFBitmap_GetStride(bitmap)
+        pixels = ctypes.string_at(lib.FPDFBitmap_GetBuffer(bitmap), stride * height)
+        lib.FPDFBitmap_Destroy(bitmap)
+        lib.FPDF_ClosePage(page)
+        lib.FPDF_CloseDocument(document)
+        return width, [pixels[y * stride:y * stride + 4 * width:4] for y in range(height)]
+
+
+def png(width, rows):
     def chunk(kind, body):
         return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
 
@@ -299,16 +336,28 @@ def pdf(pages):
     return out + b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
 
 
-def render(case):
-    return png(case.pages[0]) if case.image else pdf(case.pages)
+def source(case):
+    """The file built here: a PDF, or the PNG of a scan. A picture of text is drawn from its PDF."""
+    page = case.pages[0]
+    return png(*_scan_pixels(page)) if case.surface == "png" and isinstance(page, Scan) else pdf(case.pages)
+
+
+def render(case, rasterize):
+    """The input file of one case."""
+    page = case.pages[0]
+    if case.surface == "png" and isinstance(page, str):
+        return png(*rasterize(source(case), len(page.split("\n"))))
+    return source(case)
 
 
 def corpus_sha256(corpus):
+    """Pins every case without the PDF library; a capture also pins the drawn pictures."""
     digest = hashlib.sha256()
     for case in corpus:
         document = case.document
-        labels = [document.uid, document.cell, document.text, [[s.start, s.end, s.label] for s in document.spans]]
-        digest.update(json.dumps([labels, sha256(render(case))], ensure_ascii=False).encode() + b"\n")
+        labels = [document.uid, document.cell, case.surface, document.text,
+                  [[s.start, s.end, s.label] for s in document.spans]]
+        digest.update(json.dumps([labels, sha256(source(case))], ensure_ascii=False).encode() + b"\n")
     return digest.hexdigest()
 
 
@@ -342,8 +391,8 @@ def covered_from_manifest(source, body, spans):
     return result if clean[end:] == raw[raw_end:] else None
 
 
-def covered_from_entries(source, body, entries):
-    """Raw spans from the owner session: literal text and restored tokens rebuild the source."""
+def rebuild(body, entries):
+    """The text the adapter read and its raw spans, from literal text and the owner's session entries."""
     owned = {entry["token"]: entry for entry in entries}
     result, rebuilt = [], ""
     pattern = "|".join(re.escape(token) for token in sorted(owned, key=len, reverse=True))
@@ -353,7 +402,7 @@ def covered_from_entries(source, body, entries):
             start = len(rebuilt.encode())
             result.append([start, start + len(value.encode()), owned[part]["class"]])
         rebuilt += value
-    return result if rebuilt == source else None
+    return rebuilt, result
 
 
 def _class(value):
@@ -398,24 +447,25 @@ def observe_cli(binary, path, source, work):
             "report": json.loads((out / "agent/report.json").read_text())}
 
 
-def observe_mcp(host, path, source):
-    # One host per document: a process can bind the PDF library only once.
+def observe_mcp(host, path):
+    """The text the adapter read, or None after a refusal, and the observation."""
+    # One host per document, so that no result depends on an earlier document.
     run = subprocess.run([host], input=f"{path}\n", stdout=subprocess.PIPE, text=True, check=True)
     reply = json.loads(run.stdout)
     if "error" in reply:
-        return refusal(reply["error"], path)
+        return None, refusal(reply["error"], path)
     body = reply["body"].removesuffix("\n")
-    spans = covered_from_entries(source, body, reply["entries"])
+    text, spans = rebuild(body, reply["entries"])
     restored = reply["restored"]
-    return {"spans": spans and [[a, b, _class(c)] for a, b, c in spans] if spans else spans,
-            "body": stable(body), "restore_exact": restored is not None and restored.removesuffix("\n") == source,
-            "manifest_valid": spans is not None and reply["audit"] == [1, 1, 0], "report": reply["metadata"]}
+    return text, {"spans": [[a, b, _class(c)] for a, b, c in spans], "body": stable(body),
+                  "restore_exact": restored is not None and restored.removesuffix("\n") == text,
+                  "manifest_valid": reply["audit"] == [1, 1, 0], "report": reply["metadata"]}
 
 
 def observe_controls(binary, work, earlier=None):
-    """Clean and restore non-PDF input through the CLI and the daemon.
+    """Clean and restore text and JSON input through the CLI and the daemon.
 
-    The PDF change must leave every one of these results alone. `earlier` holds
+    A document change must leave every one of these results alone. `earlier` holds
     the other side's controls, whose session files this binary must restore too.
     """
     def run(arguments, data):
@@ -481,25 +531,33 @@ def capture(gaze, host, pdfium, uids=None, base=None):
     env = {**os.environ, "GAZE_DISABLE_OS_KEYSTORE": "1", "DYLD_LIBRARY_PATH": str(pdfium.parent),
            "LD_LIBRARY_PATH": str(pdfium.parent)}
     os.environ.update(env)
-    rows, provenance = {}, json.loads((gaze.parent / "build.json").read_text())
+    rows, pictures, rasterize = {}, hashlib.sha256(), Rasterizer(pdfium)
+    provenance = json.loads((gaze.parent / "build.json").read_text())
     binaries = {"gaze": sha256(gaze.read_bytes()), "host": sha256(host.read_bytes())}
     if provenance["binaries"] != binaries:
         raise ValueError("the binaries are not the ones this build recorded")
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory).resolve()
         for case in corpus:
-            path = work / ("input.png" if case.image else "input.pdf")
-            path.write_bytes(render(case))
-            text = case.document.text
-            row = rows[case.document.uid] = {"cli": observe_cli(gaze, path, text, work),
-                                             "mcp": observe_mcp(host, path, text)}
-            for name in PATHS:
-                if "refused" not in row[name] and row[name]["spans"] is None:
-                    raise ValueError(f"{case.document.uid}: {name} output does not rebuild the source text: "
-                                     f"{row[name]['body']!r}")
+            path = work / f"input.{case.surface}"
+            data = render(case, rasterize)
+            path.write_bytes(data)
+            if case.surface == "png":
+                pictures.update(hashlib.sha256(data).digest())
+            text, mcp = observe_mcp(host, path)
+            if text is None:
+                text = case.document.text
+            # Only OCR may read other text than the page shows. `gate` leaves such a case out of the byte score.
+            if case.surface == "pdf" and text != case.document.text:
+                raise ValueError(f"{case.document.uid}: mcp output does not rebuild the source text: {mcp['body']!r}")
+            cli = observe_cli(gaze, path, text, work)
+            if "refused" not in cli and cli["spans"] is None:
+                raise ValueError(f"{case.document.uid}: cli output does not rebuild the source text: {cli['body']!r}; "
+                                 f"mcp refusal: {mcp.get('refused')!r}")
+            rows[case.document.uid] = {"text": text, "cli": cli, "mcp": mcp}
         controls = observe_controls(gaze, work, base and base["controls"])
     tesseract = subprocess.check_output(["tesseract", "--version"], text=True, stderr=subprocess.STDOUT).splitlines()[0]
-    return {"schema": 1, "corpus_sha256": digest, "complete": not uids,
+    return {"schema": 2, "corpus_sha256": digest, "pictures_sha256": pictures.hexdigest(), "complete": not uids,
             "harness": {path.name: sha256(path.read_bytes()) for path in
                         (Path(__file__), HOST, Path(agentic.__file__), Path(score.__file__),
                          Path(capture_identity.__file__))},
@@ -604,7 +662,7 @@ def failed_checks(decision):
 REPORT_STRINGS = {"pdf", "png", "image", "vector_pdf", "ocr", "tesseract", "mixed", "eng", "vector-pdf"}
 
 
-def source_text_visible(case, row):
+def source_text_visible(text, row):
     """Whether agent-visible output shows source text or an unexpected report string."""
     def strings(value):
         if isinstance(value, dict):
@@ -613,33 +671,37 @@ def source_text_visible(case, row):
             return [text for item in value for text in strings(item)]
         return [value] if isinstance(value, str) else []
 
-    raw = case.document.text.encode()
+    raw = text.encode()
     literal = score.subtract_intervals([(0, len(raw))], score.merge_intervals((s, e) for s, e, _ in row["spans"]))
     classes = {span[2] for span in row["spans"]}
     return (any(raw[start:end].strip() for start, end in literal)
             or not {text.lower() for text in strings(row["report"])} <= REPORT_STRINGS | classes)
 
 
-def compare_cases(base, candidate, corpus):
+def compare_cases(base, candidate, corpus, surface):
     """Case-by-case identity, separate from the byte score.
 
+    Every case of the other file type must give the same result on both sides.
     Recognized spans are compared with the base CLI, which holds the document
     recognizers' spans alone. The base MCP response also carries tokens its host
     pipeline adds to literal text afterwards. Those are counted separately.
     """
     result = {}
     for path in PATHS:
-        changed, uncovered, images, visible, refused, host = Counter(), [], [], [], {}, Counter()
+        changed, uncovered, others, visible, refused, host = Counter(), [], [], [], {}, Counter()
+        unrestored, invalid = [], []
         for case in corpus:
             uid = case.document.uid
             a, b = base["rows"][uid][path], candidate["rows"][uid][path]
-            if case.image:
-                images += [uid] if a != b else []
+            if case.surface != surface:
+                others += [uid] if a != b else []
                 continue
             if "refused" in a or "refused" in b:
                 refused[uid] = [a.get("refused"), b.get("refused")]
                 continue
-            visible += [uid] if source_text_visible(case, b) else []
+            unrestored += [] if b["restore_exact"] else [uid]
+            invalid += [] if b["manifest_valid"] else [uid]
+            visible += [uid] if source_text_visible(candidate["rows"][uid]["text"], b) else []
             recognized = base["rows"][uid]["cli"]
             if "refused" in recognized:
                 refused[uid] = [recognized["refused"], None]
@@ -654,8 +716,10 @@ def compare_cases(base, candidate, corpus):
         result[path] = {"recognized_span_changes": dict(sorted(changed.items())), "refused_cases": refused,
                         "base_host_pass_spans": dict(sorted(host.items())),
                         "cases_with_lost_coverage": uncovered, "candidate_cases_with_visible_text": visible,
-                        "image_cases": sum(case.image for case in corpus),
-                        "image_cases_changed": images}
+                        "candidate_cases_not_restored": unrestored,
+                        "candidate_cases_with_invalid_manifest": invalid,
+                        "other_cases": sum(case.surface != surface for case in corpus),
+                        "other_cases_changed": others}
     return result
 
 
@@ -664,8 +728,8 @@ def comparable(row):
     return {key: value for key, value in row.items() if key not in ("owner_files", "restores_earlier")}
 
 
-def gate(base, candidate):
-    for field in ("schema", "corpus_sha256", "harness", "environment"):
+def gate(base, candidate, surface):
+    for field in ("schema", "corpus_sha256", "pictures_sha256", "harness", "environment"):
         if base[field] != candidate[field]:
             raise ValueError(f"the sides differ in {field}")
     if not base["complete"] or not candidate["complete"]:
@@ -678,7 +742,16 @@ def gate(base, candidate):
     uids = {case.document.uid for case in corpus}
     if set(base["rows"]) != uids or set(candidate["rows"]) != uids:
         raise ValueError("a side does not cover the corpus")
-    documents = [case.document for case in corpus if not case.image]
+    # OCR runs before anything this gate measures, so both sides must have read the same text.
+    if any(row["text"] != candidate["rows"][uid]["text"] for uid, row in base["rows"].items()):
+        raise ValueError("the sides read different text from the same input, or one side refused it over MCP")
+    if any(case.surface == "pdf" and base["rows"][case.document.uid]["text"] != case.document.text for case in corpus):
+        raise ValueError("a PDF row does not hold the text of its document")
+    members = [case.document for case in corpus if case.surface == surface]
+    # The labels hold only where the text was read exactly. The case checks below cover every case.
+    documents = [document for document in members if base["rows"][document.uid]["text"] == document.text]
+    misread = Counter(LAYER_NAMES[document.cell.split("|")[0]] for document in members)
+    misread.subtract(LAYER_NAMES[document.cell.split("|")[0]] for document in documents)
     contracts = {"v2": agentic.load_contract(ROOT), "v1": score.SCORED_LABEL_CONTRACT_V1}
     gates = {}
     for version, contract in contracts.items():
@@ -693,14 +766,16 @@ def gate(base, candidate):
                                  if not (row["json_restored"][1] and row["session_restored"][1] and row["overwritten"][3]
                                          and row["overwrite_restored"][1] and row["daemon_restored"]
                                          and row.get("restores_earlier"))]}
-    compared = compare_cases(base, candidate, corpus)
-    failures = [f"non-PDF controls {key}" for key in ("changed", "not_restored") if controls[key]]
+    compared = compare_cases(base, candidate, corpus, surface)
+    failures = [f"text controls {key}" for key in ("changed", "not_restored") if controls[key]]
     failures += [f"{path} {key}" for path in PATHS for key in
                  ("recognized_span_changes", "refused_cases", "cases_with_lost_coverage",
-                  "candidate_cases_with_visible_text", "image_cases_changed") if compared[path][key]]
+                  "candidate_cases_with_visible_text", "candidate_cases_not_restored",
+                  "candidate_cases_with_invalid_manifest", "other_cases_changed") if compared[path][key]]
     measured = {document.cell.split("|")[1] for document in documents if document.cell.startswith("D|")}
     return {"layer_names": LAYER_NAMES, "revisions": {"base": base["revision"], "candidate": candidate["revision"]},
-            "non_pdf_controls": controls,
+            "surface": surface, "scored_cases": len(documents), "misread_cases": dict(misread),
+            "text_controls": controls,
             "credit_guard_families_without_a_case": sorted(set(agentic.guard_families(agentic.GENERATOR_VERSION)) - measured),
             "binaries": {"base": base["binaries"], "candidate": candidate["binaries"]},
             "gates": gates, "failed_identity_checks": failures, "cases": compared}
@@ -719,7 +794,8 @@ def markdown(result):
                   f"{decision['reason']}"]
         lines += ["", "Credit guard bytes: " + ", ".join(
             f"{family} {row['base']} → {row['candidate']}" for family, row in sorted(decision["credit_guard"].items()))]
-    rest = {key: result[key] for key in ("revisions", "failed_identity_checks", "non_pdf_controls", "credit_guard_families_without_a_case", "cases")}
+    rest = {key: result[key] for key in ("revisions", "surface", "scored_cases", "misread_cases", "failed_identity_checks",
+                                         "text_controls", "credit_guard_families_without_a_case", "cases")}
     lines += ["", "```json", json.dumps(rest, indent=2), "```"]
     return "\n".join(lines) + "\n"
 
@@ -728,6 +804,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     sub = commands.add_parser("write", help="write the corpus files for inspection")
+    sub.add_argument("--pdfium", type=Path, required=True, help="path of the pdfium library file")
     sub.add_argument("--output", type=Path, required=True)
     sub = commands.add_parser("build")
     sub.add_argument("--runtime-root", type=Path, required=True)
@@ -741,13 +818,14 @@ def main(argv=None):
     sub = commands.add_parser("gate")
     sub.add_argument("base", type=Path)
     sub.add_argument("candidate", type=Path)
+    sub.add_argument("--surface", choices=SURFACES, required=True, help="the input type the change is about")
     sub.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     if args.command == "write":
         args.output.mkdir(parents=True, exist_ok=True)
-        corpus = cases()
+        corpus, rasterize = cases(), Rasterizer(args.pdfium.resolve())
         for case in corpus:
-            (args.output / f"{case.document.uid}{'.png' if case.image else '.pdf'}").write_bytes(render(case))
+            (args.output / f"{case.document.uid}.{case.surface}").write_bytes(render(case, rasterize))
         print(len(corpus), corpus_sha256(corpus))
     elif args.command == "build":
         build(args.runtime_root, args.output)
@@ -756,7 +834,7 @@ def main(argv=None):
                          args.pdfium.resolve(), args.uid, json.loads(args.base.read_text()) if args.base else None)
         args.output.write_text(json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n")
     else:
-        result = gate(json.loads(args.base.read_text()), json.loads(args.candidate.read_text()))
+        result = gate(json.loads(args.base.read_text()), json.loads(args.candidate.read_text()), args.surface)
         args.output.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
         print(markdown(result))
         return int(any(decision["failed_checks"] for decision in result["gates"].values())
