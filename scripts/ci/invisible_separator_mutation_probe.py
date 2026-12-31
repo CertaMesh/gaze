@@ -90,7 +90,7 @@ def main():
             before = "fn is_default_ignorable(ch: char) -> bool {"
             reject(f"mapping_{cp:x}", SOURCE, before,
                    before + f"\n    if ch == '\\u{{{cp:x}}}' {{ return false; }}",
-                   "every_default_ignorable_inside_values_keeps_all_source_bytes", codepoint=cp)
+                   "separator_inside_a_value_keeps_every_source_byte", codepoint=cp)
         reject("nb_hyphen", SOURCE, "        '\\u{2011}' => '-',\n", "",
                "nonbreaking_hyphen_identifiers_keep_exact_source_spans", "invisible_separators")
         reject("postcode_run_guard", REGEX_SOURCE,
@@ -124,7 +124,7 @@ def main():
         reject("source_boundaries", REGEX_SOURCE,
                "let additional = self.scanned_spans_in_view(input, source_spans, Some(regex));",
                "let additional = self.scanned_spans_in_view(input, source_spans, None);",
-               "mixed_outer_and_inner_separators_keep_complete_values_protected", codepoint=0x200B)
+               "inner_and_outer_separators_together_are_protected", codepoint=0x200B)
         reject("hard_boundary", REGEX_SOURCE,
                "                    .scanned_spans_in_view(&view.text, None, None)\n",
                "                    .scanned_spans_in_view(&view.text, None, None)\n                    .into_iter()\n                    .filter(|_| false)\n                    .collect::<Vec<_>>()\n",
@@ -173,7 +173,7 @@ def main():
                "adopter_ignorable_literals_and_class_members_keep_matching", "legacy_source_boundaries")
         reject("inner_gap_skip", SOURCE_REGEX,
                r'r"(?:{}(?u:\u{{2060}})*)"', r'r"{}"',
-               "mixed_outer_and_inner_separators_keep_complete_values_protected")
+               "inner_and_outer_separators_together_are_protected")
         reject("anchored_name_components", ANCHOR_SOURCE,
                "let view = boundary_view.as_ref()?;",
                "let view = boundary_view.as_ref().filter(|_| false)?;",
